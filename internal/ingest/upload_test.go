@@ -25,6 +25,7 @@ import (
 // relPath (default "2026/<filename>").
 type recordingUploader struct {
 	fakeClient
+	noTus
 	calls      []branchdam.UploadOptions
 	bodies     [][]byte
 	beforeRead func(opts branchdam.UploadOptions)
@@ -900,3 +901,22 @@ func TestUploadStreamCancelStopsBeforeHeldSidecars(t *testing.T) {
 		t.Errorf("result files = %d, want the 2 masters handled before the cancel", len(res.Files))
 	}
 }
+
+// noTus gives a fake uploader the tus methods it never reaches: these fakes
+// run with files far below the resumable threshold, so a call means the
+// routing is wrong.
+type noTus struct{}
+
+var errNoTusFake = errors.New("test fake: no tus")
+
+func (noTus) TusCreate(context.Context, int64, branchdam.UploadOptions) (string, error) {
+	return "", errNoTusFake
+}
+
+func (noTus) TusOffset(context.Context, string) (int64, error) { return 0, errNoTusFake }
+
+func (noTus) TusPatch(context.Context, string, io.Reader, int64, int64, branchdam.UploadOptions) (*branchdam.UploadResponse, error) {
+	return nil, errNoTusFake
+}
+
+func (noTus) TusDelete(context.Context, string) error { return errNoTusFake }

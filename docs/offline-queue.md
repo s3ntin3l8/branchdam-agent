@@ -470,6 +470,45 @@ one step, `upload_status` (`PENDING` → `DONE` \| `FAILED`); `node_created`, `a
 - **Counts.** A `PENDING` upload counts as "waiting to upload" (`AwaitingUpload`, `PendingBytes`); a
   `FAILED` one counts in `Failed` and appears in the tray's failed-rows list with step `upload`.
 
+#### Resumable uploads (tus)
+
+A file of at least `ingest.resumableUploadMinBytes` (default 256 MiB when `0` or unset; a negative
+value disables this) goes through branchDAM's tus endpoint (`/api/v1/agent/uploads/tus`,
+branchDAM `docs/agent-api.md` §4.1) instead of one `POST /api/v1/agent/upload`, so a dropped
+connection or a stalled mount resumes from the server's offset instead of starting over. Smaller
+files keep the single-request upload. Both paths read the verified local copy, opened afresh and
+seeked to the offset for every `PATCH` -- never the card (invariant 1) -- and send its BLAKE3 as
+the upload's `blake3` metadata.
+
+- **Queued uploads (`drainUploadOne`) resume across passes and restarts.** The upload is created and
+  its URL written to the row's `upload_resume_url` (`SetUploadResumeURL`) *before* the first byte is
+  sent (invariant 3); if that write fails the upload is DELETEd and the row is retried next pass
+  without counting an attempt. A later pass -- in the same process or after a restart -- asks the
+  server for its offset (`HEAD`) and sends only the rest. A transient error (network, stall,
+  401/429/5xx) backs off like the single-request upload and keeps the URL.
+- **Online uploads (`IngestCard` in upload mode) resume within the pass only:** there is no row to
+  hold the URL. After a transient error the agent re-reads the offset once and sends the rest once;
+  if that fails too the partial is DELETEd and the file reports an error, as before.
+- **Expiry.** The server forgets a partial upload after 24 h idle; its URL then answers `404`. The
+  agent clears the URL and creates a fresh upload, once per attempt.
+- **Cap.** A device may hold at most 8 partial uploads (`429` beyond that, handled as a transient
+  error). The agent therefore DELETEs every upload it gives up on: one the server rejects for good
+  (`400`/`403`/`413`, which also fails the row), an online one whose in-pass resume failed, and a
+  queued one whose local copy changed or vanished (the row fails, as for a single-request upload).
+- **Lost completions.** The final `PATCH` makes the server ingest the file before it answers. If
+  that answer is lost, a retried `PATCH` (or a `HEAD` showing every byte held) completes without the
+  result headers. The agent then looks the node up with `check-content` on the BLAKE3: only a
+  definitive `found` match with a node completes the upload; otherwise the row stays `PENDING` with
+  its URL and asks again next pass. It never sends another `PATCH` for an upload the server already
+  holds in full. Every completion -- normal, deduplicated or found by hash -- goes through the same
+  BLAKE3 check, `MarkUploadDone` (which clears the URL) and move as a single-request upload.
+- **Older servers.** A server without tus answers the create `404`/`405`; the agent uses the
+  single-request upload for that file and the rest of the pass (one IngestCard or Drain pass, not
+  for good, so an upgraded server gets tus on the next pass). A server without branchdam#832 sends no
+  `X-Relative-Path` (and no `relativePath` from `check-content`): a queued copy then stays where it
+  is (WARN), and an online copy is placed at the agent's own planned path (WARN) rather than thrown
+  away -- the node is uploaded either way.
+
 ## Soft-Delete Trash Buffer Lifecycle
 
 When an agent emits `EVENT_NODE_DELETED` (or when files are deleted from the DAM):

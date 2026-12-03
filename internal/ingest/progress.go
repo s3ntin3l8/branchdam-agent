@@ -139,6 +139,9 @@ type drainOptions struct {
 	// uploadGate, when set, is asked before every queued upload whether the
 	// link is metered (see WithUploadGate).
 	uploadGate func() (metered bool, err error)
+	// resumableMinBytes is config.IngestConfig.ResumableUploadMinBytes for
+	// the upload phase (see WithResumableUploadMinBytes); 0 is the default.
+	resumableMinBytes int64
 }
 
 // WithUploadContext bounds Drain's upload phase with ctx instead of the
@@ -159,6 +162,15 @@ func WithUploadContext(ctx context.Context) DrainOption {
 // turns metered mid-pass holds the remaining uploads.
 func WithUploadGate(gate func() (metered bool, err error)) DrainOption {
 	return func(o *drainOptions) { o.uploadGate = gate }
+}
+
+// WithResumableUploadMinBytes sets the size from which Drain's upload phase
+// sends a queued upload over tus, resuming across passes from the row's
+// saved URL: config.IngestConfig.ResumableUploadMinBytes, with the same
+// meaning (0 is config.DefaultResumableUploadMinBytes, negative disables
+// tus). Without the option the default applies.
+func WithResumableUploadMinBytes(n int64) DrainOption {
+	return func(o *drainOptions) { o.resumableMinBytes = n }
 }
 
 // WithDrainProgress reports byte-progress samples during Drain's phase 2

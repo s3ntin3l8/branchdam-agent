@@ -909,3 +909,31 @@ ingest:
 		t.Error("expected AutoEject to be true")
 	}
 }
+
+func TestLoadIngestResumableUploadMinBytes(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte("ingest:\n  resumableUploadMinBytes: -1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Ingest.ResumableUploadMinBytes != -1 {
+		t.Errorf("resumableUploadMinBytes = %d, want -1", cfg.Ingest.ResumableUploadMinBytes)
+	}
+
+	for _, tc := range []struct {
+		in      int64
+		want    int64
+		enabled bool
+	}{
+		{0, DefaultResumableUploadMinBytes, true},
+		{1 << 20, 1 << 20, true},
+		{-1, 0, false},
+	} {
+		if got, ok := ResumableUploadThreshold(tc.in); got != tc.want || ok != tc.enabled {
+			t.Errorf("ResumableUploadThreshold(%d) = %d, %v; want %d, %v", tc.in, got, ok, tc.want, tc.enabled)
+		}
+	}
+}

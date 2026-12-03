@@ -186,6 +186,11 @@ func (e *Engine) reconcileQueuedUpload(ctx context.Context, it uploadItem, w Wri
 	if !found {
 		return
 	}
+	if rec.UploadResumeURL != "" && e.Uploader != nil {
+		// The row's own tus upload, from an earlier Drain pass, is moot now:
+		// free its slot rather than leave it to the server's expiry.
+		tusAbandon(durable, e.Uploader, rec.UploadResumeURL)
+	}
 	localPath := rec.LocalPath
 	if movedFrom != "" && rec.LocalPath == movedFrom {
 		localPath = finalLocal
@@ -196,7 +201,7 @@ func (e *Engine) reconcileQueuedUpload(ctx context.Context, it uploadItem, w Wri
 }
 
 // uploadDrainer is what Drain's upload phase needs from the client: the
-// same Upload call the engine's upload mode makes. Drain discovers it with a
+// same Upload and tus calls the engine's upload mode makes. Drain discovers it with a
 // type assertion (like NewEngine) so a client without it -- a test fake --
 // simply has no upload phase.
 type uploadDrainer = uploader
@@ -218,6 +223,10 @@ type uploadDrainer = uploader
 // or missing copy fails the row rather than uploading bytes the recorded
 // BLAKE3 no longer describes.
 //
+// A row of at least the resumable threshold (WithResumableUploadMinBytes)
+// goes over tus, its upload URL recorded on the row before the first byte
+// (drainTusUpload) so the next pass resumes it from the server's offset.
+//
 // uploadCtx bounds the streaming itself and is deliberately not the pass's
 // context: the tray's pass deadline is minutes, a video upload can be longer.
 // The marks after an upload use a context that outlives cancellation, so a
@@ -227,6 +236,10 @@ func drainUploads(ctx context.Context, up uploadDrainer, store *queue.Store, row
 	if uctx == nil {
 		uctx = ctx
 	}
+	// One tus state per pass: the "server has no tus" latch must not
+	// outlive it (a server upgraded meanwhile gets tus on the next pass).
+	ts := &drainTusState{minBytes: o.resumableMinBytes}
+	ts.checker, _ = up.(contentChecker)
 	for _, r := range rows {
 		if r.UploadStatus != queue.StatusPending || r.UploadNextAttemptUnix > nowT.Unix() {
 			continue
@@ -241,16 +254,45 @@ func drainUploads(ctx context.Context, up uploadDrainer, store *queue.Store, row
 				return
 			}
 		}
-		drainUploadOne(uctx, up, store, r, nowT, o, stats)
+		drainUploadOne(uctx, up, store, r, nowT, o, ts, stats)
 	}
 }
 
-func drainUploadOne(uctx context.Context, up uploadDrainer, store *queue.Store, r queue.Record, nowT time.Time, o drainOptions, stats *DrainStats) {
+// drainTusState is one Drain pass's tus routing: the threshold, the
+// check-content client that resolves a committed upload with no result,
+// and the latch set once the server answered a create with "not
+// supported".
+type drainTusState struct {
+	minBytes int64
+	checker  contentChecker
+	off      bool
+}
+
+func (ts *drainTusState) use(size int64) bool {
+	return ts != nil && !ts.off && tusThreshold(ts.minBytes, size)
+}
+
+func drainUploadOne(uctx context.Context, up uploadDrainer, store *queue.Store, r queue.Record, nowT time.Time, o drainOptions, ts *drainTusState, stats *DrainStats) {
 	durable := context.WithoutCancel(uctx)
 	fail := func(msg string) {
 		if err := store.MarkUploadFailed(durable, r.NodeUUID, msg); err == nil {
 			stats.UploadsFailed++
 		}
+	}
+	attempt := func(msg string) {
+		_ = store.MarkUploadAttempt(durable, r.NodeUUID, msg, backoffFor(r.UploadAttempts+1, nowT))
+	}
+	// failStale fails a row whose local copy can no longer be sent. A tus
+	// upload in progress for it is abandoned first: its bytes no longer
+	// describe the copy, and the partial holds one of the server's slots.
+	failStale := func(msg string) {
+		if r.UploadResumeURL != "" {
+			tusAbandon(uctx, up, r.UploadResumeURL)
+			if err := store.ClearUploadResumeURL(durable, r.NodeUUID); err != nil {
+				slog.Warn("drain: could not clear an abandoned tus upload URL", "node", r.NodeUUID, "err", err)
+			}
+		}
+		fail(msg)
 	}
 
 	name := r.UploadName
@@ -279,35 +321,76 @@ func drainUploadOne(uctx context.Context, up uploadDrainer, store *queue.Store, 
 	// it and is caught by the server's check of the BLAKE3 the upload sends.
 	info, err := os.Stat(r.LocalPath)
 	if err != nil {
-		fail(fmt.Sprintf("local copy unavailable: %v", err))
+		failStale(fmt.Sprintf("local copy unavailable: %v", err))
 		return
 	}
 	if !info.Mode().IsRegular() || info.Size() != r.SizeBytes || info.ModTime().Unix() != r.MtimeUnix {
-		fail("local copy changed since it was queued")
+		failStale("local copy changed since it was queued")
 		return
 	}
 
-	f, err := os.Open(r.LocalPath) //nolint:gosec // r.LocalPath is the agent's own local edit copy
-	if err != nil {
-		_ = store.MarkUploadAttempt(durable, r.NodeUUID, fmt.Sprintf("open local copy: %v", err), backoffFor(r.UploadAttempts+1, nowT))
-		return
-	}
-	defer func() { _ = f.Close() }()
-
-	body := &progressReader{r: f}
-	if o.progress != nil {
-		body.onBytes = func(n int64) {
-			o.progress(ProgressEvent{Path: r.LocalPath, Phase: ProgressPhaseUploading, BytesDone: n, TotalBytes: r.SizeBytes})
-		}
-	}
-	resp, err := up.Upload(uctx, body, branchdam.UploadOptions{
+	opts := branchdam.UploadOptions{
 		Filename:         name,
 		CameraModel:      r.CameraModel,
 		CaptureTimestamp: r.CaptureTimestamp,
 		Blake3Hash:       r.FullHash,
 		SourcePathHash:   r.SourcePathHash,
 		SizeBytes:        r.SizeBytes,
-	})
+	}
+	var onBytes func(int64)
+	if o.progress != nil {
+		onBytes = func(n int64) {
+			o.progress(ProgressEvent{Path: r.LocalPath, Phase: ProgressPhaseUploading, BytesDone: n, TotalBytes: r.SizeBytes})
+		}
+	}
+
+	if ts.use(r.SizeBytes) {
+		resp, err := drainTusUpload(uctx, up, store, r, opts, ts, onBytes)
+		switch {
+		case err == nil:
+			finishDrainedUpload(durable, store, r, resp, stats, fail)
+			return
+		case errors.Is(err, branchdam.ErrTusUnsupported):
+			slog.Info("drain: the server does not support resumable uploads; using single-request uploads for the rest of this pass", "err", err)
+			ts.off = true
+			// Nothing was sent: fall through to the single-request upload.
+		case uctx.Err() != nil:
+			return // shutting down: not a failed attempt; the URL is kept
+		case errors.Is(err, errTusNotPersisted):
+			slog.Warn("drain: could not record the tus upload URL; the upload was abandoned before any byte was sent", "node", r.NodeUUID, "err", err)
+			return
+		case errors.Is(err, branchdam.ErrTusUploadRejected), errors.Is(err, errTusBadOffset):
+			fail(err.Error()) // already DELETEd and forgotten
+			return
+		case errors.Is(err, branchdam.ErrTusUploadGone),
+			errors.Is(err, branchdam.ErrTusOffsetMismatch),
+			errors.Is(err, errTusUnresolved):
+			attempt(err.Error()) // the URL (if any) is kept for the next pass
+			return
+		default:
+			handleDrainUploadErr(err, fail, attempt)
+			return
+		}
+	}
+
+	if r.UploadResumeURL != "" {
+		// A tus upload from an earlier pass that this one sends as a single
+		// request (the threshold was raised, tus disabled, or the server no
+		// longer has tus): free its slot. Already gone is fine.
+		tusAbandon(uctx, up, r.UploadResumeURL)
+		if cerr := store.ClearUploadResumeURL(durable, r.NodeUUID); cerr != nil {
+			slog.Warn("drain: could not clear an abandoned tus upload URL", "node", r.NodeUUID, "err", cerr)
+		}
+	}
+
+	f, err := os.Open(r.LocalPath) //nolint:gosec // r.LocalPath is the agent's own local edit copy
+	if err != nil {
+		attempt(fmt.Sprintf("open local copy: %v", err))
+		return
+	}
+	defer func() { _ = f.Close() }()
+
+	resp, err := up.Upload(uctx, &progressReader{r: f, onBytes: onBytes}, opts)
 	// Closed before anything below can rename the file: Windows refuses to
 	// rename a file that is still open. (The deferred Close above stays as
 	// the safety net for the early returns; a second Close is harmless.)
@@ -316,14 +399,59 @@ func drainUploadOne(uctx context.Context, up uploadDrainer, store *queue.Store, 
 		if uctx.Err() != nil {
 			return // shutting down: not a failed attempt
 		}
-		var httpErr *branchdam.HTTPError
-		if errors.Is(err, branchdam.ErrUploadHashMismatch) || (errors.As(err, &httpErr) && httpErr.Classification() == branchdam.ClassificationFatal) {
-			fail(err.Error())
-			return
-		}
-		_ = store.MarkUploadAttempt(durable, r.NodeUUID, err.Error(), backoffFor(r.UploadAttempts+1, nowT))
+		handleDrainUploadErr(err, fail, attempt)
 		return
 	}
+	finishDrainedUpload(durable, store, r, resp, stats, fail)
+}
+
+// handleDrainUploadErr is the queued upload's error policy for everything
+// but a shutdown and the tus-specific outcomes: a hash mismatch or a fatal
+// status fails the row, anything else (network, stall, 401/429/5xx) counts
+// an attempt and backs off.
+func handleDrainUploadErr(err error, fail, attempt func(string)) {
+	var httpErr *branchdam.HTTPError
+	if errors.Is(err, branchdam.ErrUploadHashMismatch) || (errors.As(err, &httpErr) && httpErr.Classification() == branchdam.ClassificationFatal) {
+		fail(err.Error())
+		return
+	}
+	attempt(err.Error())
+}
+
+// drainTusUpload runs a queued row's tus upload: it resumes the row's saved
+// URL from the server's offset, or creates an upload and records its URL on
+// the row before the first byte is sent (invariant 3), so a later pass --
+// after a restart too -- resumes it. A URL the server no longer has, or one
+// it rejected, is cleared from the row; on every other error it is kept.
+func drainTusUpload(uctx context.Context, up uploadDrainer, store *queue.Store, r queue.Record, opts branchdam.UploadOptions, ts *drainTusState, onBytes func(int64)) (*branchdam.UploadResponse, error) {
+	durable := context.WithoutCancel(uctx)
+	t := &tusRun{
+		up:       up,
+		checker:  ts.checker,
+		path:     r.LocalPath,
+		size:     r.SizeBytes,
+		opts:     opts,
+		fullHash: r.FullHash,
+		onBytes:  onBytes,
+		url:      r.UploadResumeURL,
+		onCreated: func(url string) error {
+			return store.SetUploadResumeURL(durable, r.NodeUUID, url)
+		},
+		onForget: func() {
+			if err := store.ClearUploadResumeURL(durable, r.NodeUUID); err != nil {
+				slog.Warn("drain: could not clear a tus upload URL", "node", r.NodeUUID, "err", err)
+			}
+		},
+	}
+	return t.run(uctx)
+}
+
+// finishDrainedUpload is the tail every completed queued upload goes
+// through, single-request or tus (normal, deduplicated or resolved by
+// check-content): the BLAKE3 check, the re-insert race check,
+// MarkUploadDone (which also clears a tus URL), then the move to the
+// server's relativePath.
+func finishDrainedUpload(durable context.Context, store *queue.Store, r queue.Record, resp *branchdam.UploadResponse, stats *DrainStats, fail func(string)) {
 	if resp.Blake3Hash != "" && !strings.EqualFold(resp.Blake3Hash, r.FullHash) {
 		fail(fmt.Sprintf("server stored BLAKE3 %s for node %s at %s, local copy is %s -- the server copy differs and should be removed",
 			resp.Blake3Hash, resp.NodeUUID, resp.RelativePath, r.FullHash))
@@ -382,6 +510,12 @@ func drainUploadOne(uctx context.Context, up uploadDrainer, store *queue.Store, 
 // it is unexpected; the upload counts regardless and nothing is overwritten).
 func plannedUploadMove(r queue.Record, relativePath string) string {
 	if r.LocalEditRoot == "" {
+		return ""
+	}
+	if relativePath == "" {
+		// A server without branchdam#832 (no X-Relative-Path on a tus
+		// completion, no relativePath from check-content).
+		slog.Warn("drain: uploaded, but the server reported no relativePath; the local copy stays where it is", "local", r.LocalPath)
 		return ""
 	}
 	rel, err := safeRelativePath(relativePath)

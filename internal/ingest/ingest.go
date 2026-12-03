@@ -63,10 +63,21 @@ type contentChecker interface {
 	CheckContent(ctx context.Context, q branchdam.ContentCheckQuery) (branchdam.ContentCheckResult, error)
 }
 
-// uploader is the subset of *branchdam.Client's surface Engine needs for direct HTTP streaming ingest.
+// uploader is the subset of *branchdam.Client's surface Engine needs for
+// direct HTTP streaming ingest: the single-request Upload, and the tus
+// resumable-upload calls used for files of at least
+// IngestConfig.ResumableUploadMinBytes (tus.go).
 type uploader interface {
 	Upload(ctx context.Context, body io.Reader, opts branchdam.UploadOptions) (*branchdam.UploadResponse, error)
+	TusCreate(ctx context.Context, sizeBytes int64, opts branchdam.UploadOptions) (string, error)
+	TusOffset(ctx context.Context, uploadURL string) (int64, error)
+	TusPatch(ctx context.Context, uploadURL string, body io.Reader, offset, sizeBytes int64, opts branchdam.UploadOptions) (*branchdam.UploadResponse, error)
+	TusDelete(ctx context.Context, uploadURL string) error
 }
+
+// The real client must keep satisfying uploader: NewEngine and Drain find it
+// by type assertion, which would otherwise fail silently.
+var _ uploader = (*branchdam.Client)(nil)
 
 // Engine drives one full ingest run over a card's contents: metadata
 // extraction, the dual-copy verified write, DJI .srt GPS handling, and
