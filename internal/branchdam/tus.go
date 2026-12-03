@@ -47,7 +47,12 @@ var (
 	// ErrTusOffsetMismatch is returned (wrapped) on 409 (the server's
 	// offset differs from the one sent, or the upload is already
 	// complete), and when a PATCH answered 204 short of the full length.
-	// Re-read the offset with TusOffset and resume from there.
+	// Re-read the offset with TusOffset: if it is below the upload length,
+	// resume from there. If it equals the upload length, the bytes are
+	// already committed (a final PATCH retried after a lost 204 gets 409
+	// ERR_UPLOAD_COMPLETE); do not resume -- a zero-byte PATCH at that
+	// offset 409s again -- but look the node up by hash, as for
+	// ErrTusResultUnknown.
 	ErrTusOffsetMismatch = errors.New("branchdam: tus upload offset mismatch")
 	// ErrTusUploadRejected is returned (wrapped) on 400, 403 or 413: the
 	// server refused this upload for good (invalid metadata, filename or
@@ -336,8 +341,23 @@ func (c *Client) TusPatch(ctx context.Context, uploadURL string, body io.Reader,
 // Auth follows Upload: the key is read once, sent as X-API-Key (no
 // signing -- the server exempts this path), and reported to observeAuth.
 // No retry with a reverted key happens here; the caller retries.
+//
+// The response read runs under the idle watchdog, as in Upload and
+// TusPatch: the upload client has no total deadline and
+// ResponseHeaderTimeout bounds only the header wait, so a peer that sends
+// headers and then stalls the body ends the request with a wrapped
+// ErrUploadStalled instead of holding it until ctx ends.
 func (c *Client) tusDo(ctx context.Context, method, target string, set func(http.Header)) (*http.Response, []byte, error) {
-	req, err := http.NewRequestWithContext(ctx, method, target, nil)
+	upCtx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	idle := c.uploadIdleTimeout
+	if idle <= 0 {
+		idle = DefaultUploadIdleTimeout
+	}
+	onIdle := func() {
+		cancel(fmt.Errorf("%w: no response bytes for %s", ErrUploadStalled, idle))
+	}
+	req, err := http.NewRequestWithContext(upCtx, method, target, nil)
 	if err != nil {
 		return nil, nil, fmt.Errorf("build request: %w", err)
 	}
@@ -353,8 +373,13 @@ func (c *Client) tusDo(ctx context.Context, method, target string, set func(http
 	}
 	defer func() { _ = resp.Body.Close() }()
 	c.observeAuth(ctx, apiKey, resp.StatusCode)
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxUploadResponseBytes))
+	watched := newIdleReader(io.LimitReader(resp.Body, maxUploadResponseBytes), idle, onIdle)
+	defer watched.stop()
+	body, err := io.ReadAll(watched)
 	if err != nil {
+		if cause := context.Cause(upCtx); cause != nil && errors.Is(cause, ErrUploadStalled) {
+			return nil, nil, fmt.Errorf("read response: %w", cause)
+		}
 		return nil, nil, fmt.Errorf("read response: %w", err)
 	}
 	return resp, body, nil

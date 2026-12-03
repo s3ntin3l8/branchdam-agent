@@ -589,6 +589,48 @@ func TestTusPatchStalls(t *testing.T) {
 	})
 }
 
+// TestTusDoResponseStalls covers the bodiless requests: a server that
+// sends the headers of a create or delete response and then stops
+// delivering the body ends the call with ErrUploadStalled, not a hang
+// until ctx ends.
+func TestTusDoResponseStalls(t *testing.T) {
+	for _, method := range []string{http.MethodPost, http.MethodDelete} {
+		t.Run(method, func(t *testing.T) {
+			ts, srv := newTusServer(t)
+			release := make(chan struct{})
+			t.Cleanup(func() { close(release) })
+			c := New(srv.URL, "k", WithUploadIdleTimeout(200*time.Millisecond))
+			u, err := c.TusCreate(context.Background(), 3, UploadOptions{Filename: "a.jpg"})
+			if err != nil {
+				t.Fatalf("TusCreate: %v", err)
+			}
+			ts.override = func(w http.ResponseWriter, r *http.Request) bool {
+				if r.Method != method {
+					return false
+				}
+				w.Header().Set("Content-Length", "100")
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = w.Write([]byte("partial"))
+				w.(http.Flusher).Flush()
+				<-release
+				return true
+			}
+			start := time.Now()
+			if method == http.MethodPost {
+				_, err = c.TusCreate(context.Background(), 3, UploadOptions{Filename: "b.jpg"})
+			} else {
+				err = c.TusDelete(context.Background(), u)
+			}
+			if !errors.Is(err, ErrUploadStalled) {
+				t.Fatalf("err = %v, want ErrUploadStalled", err)
+			}
+			if el := time.Since(start); el > 10*time.Second {
+				t.Errorf("stall detected after %s", el)
+			}
+		})
+	}
+}
+
 // TestTusPatchRefusalRevertsKey mirrors TestUploadRefusalRevertsKey: a
 // PATCH refused on the newly adopted key is not replayed, but sends the
 // client back to the old key, which is written back once accepted. A 403
