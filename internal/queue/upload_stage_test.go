@@ -54,8 +54,8 @@ func TestMigrateV3ToV4AddsTheUploadStage(t *testing.T) {
 	}
 	defer func() { _ = s.Close() }()
 	var version int
-	if err := s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 4 {
-		t.Fatalf("user_version = %d, err = %v, want 4", version, err)
+	if err := s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != currentSchemaVersion {
+		t.Fatalf("user_version = %d, err = %v, want %d", version, err, currentSchemaVersion)
 	}
 	rec, ok, err := s.ByNodeUUID(context.Background(), "v3-uuid")
 	if err != nil || !ok {
@@ -79,7 +79,7 @@ func TestMigrationRollsBackWhole(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.applyMigration(4, `ALTER TABLE queue_nodes ADD COLUMN scratch TEXT; THIS IS NOT SQL;`); err == nil {
+	if err := s.applyMigration(currentSchemaVersion, `ALTER TABLE queue_nodes ADD COLUMN scratch TEXT; THIS IS NOT SQL;`); err == nil {
 		t.Fatal("applyMigration of broken SQL succeeded")
 	}
 	var version int

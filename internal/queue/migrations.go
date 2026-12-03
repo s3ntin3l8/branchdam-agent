@@ -119,6 +119,18 @@ ALTER TABLE queue_nodes ADD COLUMN server_node_uuid TEXT NOT NULL DEFAULT '';
 ALTER TABLE queue_nodes ADD COLUMN server_relative_path TEXT NOT NULL DEFAULT '';
 `,
 	},
+	{
+		// upload_resume_url: the tus upload URL
+		// (.../api/v1/agent/uploads/tus/<id>) of an OriginUpload row's
+		// upload in progress, so Drain can resume it after a restart.
+		// '' means "no upload in progress" -- exact for every earlier row.
+		// An older binary ignores the column; a row it finishes keeps a
+		// stale URL on a DONE row, which nothing reads.
+		fromVersion: 4,
+		sql: `
+ALTER TABLE queue_nodes ADD COLUMN upload_resume_url TEXT NOT NULL DEFAULT '';
+`,
+	},
 }
 
 // migrate reads PRAGMA user_version and applies every pending migration to
@@ -126,12 +138,22 @@ ALTER TABLE queue_nodes ADD COLUMN server_relative_path TEXT NOT NULL DEFAULT ''
 // user_version bump commit together, so a crash mid-migration re-runs it
 // whole against the old schema.
 func (s *Store) migrate() error {
+	return s.migrateTo(migrations, currentSchemaVersion)
+}
+
+// migrateTo is migrate against an explicit migration list and target
+// version, so a test can run the logic of an older binary (a shorter list
+// and a lower currentSchemaVersion) against a newer queue.db.
+func (s *Store) migrateTo(list []struct {
+	fromVersion int
+	sql         string
+}, target int) error {
 	var version int
 	if err := s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 		return fmt.Errorf("queue: read user_version: %w", err)
 	}
 
-	for _, m := range migrations {
+	for _, m := range list {
 		if version != m.fromVersion {
 			continue
 		}
@@ -141,8 +163,8 @@ func (s *Store) migrate() error {
 		version = m.fromVersion + 1
 	}
 
-	if version < currentSchemaVersion {
-		return fmt.Errorf("queue: unknown schema version %d (expected %d)", version, currentSchemaVersion)
+	if version < target {
+		return fmt.Errorf("queue: unknown schema version %d (expected %d)", version, target)
 	}
 	return nil
 }

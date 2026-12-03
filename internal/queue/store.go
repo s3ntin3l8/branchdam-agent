@@ -34,7 +34,7 @@ import (
 // currentSchemaVersion is the latest schema version Open/migrate must bring
 // a queue.db to. Bump this and add a migration entry to the migrations
 // slice whenever the schema changes in a backward-incompatible way.
-const currentSchemaVersion = 4
+const currentSchemaVersion = 5
 
 // Status values for the three independent per-step columns.
 const (
@@ -175,6 +175,10 @@ type Record struct {
 	// nodeUuid and relativePath, set when the upload is DONE.
 	ServerNodeUUID     string
 	ServerRelativePath string
+	// UploadResumeURL is the tus upload URL of an upload in progress on a
+	// PENDING row, so Drain can resume it after a restart; "" means no
+	// upload in progress. MarkUploadDone/MarkUploadFailed clear it.
+	UploadResumeURL string
 }
 
 // Done reports whether every step this record needs has reached a terminal
@@ -714,7 +718,7 @@ func (s *Store) MarkUploadAttempt(ctx context.Context, nodeUUID, errMsg string, 
 // Drain never reattempts it; ResetFailed re-queues it.
 func (s *Store) MarkUploadFailed(ctx context.Context, nodeUUID, errMsg string) error {
 	_, err := s.db.ExecContext(ctx,
-		`UPDATE queue_nodes SET upload_status = ?, upload_last_error = ? WHERE node_uuid = ? AND upload_status = ?`,
+		`UPDATE queue_nodes SET upload_status = ?, upload_last_error = ?, upload_resume_url = '' WHERE node_uuid = ? AND upload_status = ?`,
 		StatusFailed, errMsg, nodeUUID, StatusPending)
 	if err != nil {
 		return fmt.Errorf("queue: mark upload failed for %s: %w", nodeUUID, err)
@@ -732,7 +736,8 @@ func (s *Store) MarkUploadFailed(ctx context.Context, nodeUUID, errMsg string) e
 // (the second must leave the local copy alone).
 func (s *Store) MarkUploadDone(ctx context.Context, nodeUUID, serverNodeUUID, serverRelativePath, localPath string) (bool, error) {
 	res, err := s.db.ExecContext(ctx,
-		`UPDATE queue_nodes SET upload_status = ?, server_node_uuid = ?, server_relative_path = ?, local_path = ?, upload_last_error = ''
+		`UPDATE queue_nodes SET upload_status = ?, server_node_uuid = ?, server_relative_path = ?, local_path = ?, upload_last_error = '',
+	upload_resume_url = ''
 WHERE node_uuid = ? AND upload_status IN (?, ?)`,
 		StatusDone, serverNodeUUID, serverRelativePath, localPath, nodeUUID, StatusPending, StatusFailed)
 	if err != nil {
@@ -743,6 +748,39 @@ WHERE node_uuid = ? AND upload_status IN (?, ?)`,
 		return false, fmt.Errorf("queue: mark upload done for %s: rows affected: %w", nodeUUID, err)
 	}
 	return n > 0, nil
+}
+
+// SetUploadResumeURL records the tus upload URL of nodeUUID's upload in
+// progress. It applies only to a PENDING upload and returns an error when
+// no such row matched, so a caller never believes it persisted a URL it did
+// not.
+func (s *Store) SetUploadResumeURL(ctx context.Context, nodeUUID, url string) error {
+	res, err := s.db.ExecContext(ctx,
+		`UPDATE queue_nodes SET upload_resume_url = ? WHERE node_uuid = ? AND upload_status = ?`,
+		url, nodeUUID, StatusPending)
+	if err != nil {
+		return fmt.Errorf("queue: set upload resume url for %s: %w", nodeUUID, err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("queue: set upload resume url for %s: rows affected: %w", nodeUUID, err)
+	}
+	if n == 0 {
+		return fmt.Errorf("queue: set upload resume url for %s: no pending upload row", nodeUUID)
+	}
+	return nil
+}
+
+// ClearUploadResumeURL forgets nodeUUID's tus upload URL (a 404, a terminal
+// error, a stale URL). It is idempotent: clearing an already-empty URL, or
+// a row that does not exist, is not an error. It has no status predicate
+// because it only blanks this one column, whatever the row's state.
+func (s *Store) ClearUploadResumeURL(ctx context.Context, nodeUUID string) error {
+	if _, err := s.db.ExecContext(ctx,
+		`UPDATE queue_nodes SET upload_resume_url = '' WHERE node_uuid = ?`, nodeUUID); err != nil {
+		return fmt.Errorf("queue: clear upload resume url for %s: %w", nodeUUID, err)
+	}
+	return nil
 }
 
 // uploadRowBy returns the newest OriginUpload row matching where (a clause
@@ -1030,7 +1068,7 @@ const selectCols = `SELECT
 	upload_status, upload_attempts, upload_next_attempt_unix, upload_last_error,
 	upload_name, camera_model, capture_timestamp, source_path_hash,
 	master_node_uuid, sidecar_tail, sidecar_by_name, local_edit_root,
-	server_node_uuid, server_relative_path
+	server_node_uuid, server_relative_path, upload_resume_url
 FROM queue_nodes`
 
 // rowScanner is the subset of *sql.Row / *sql.Rows this package needs, so
@@ -1060,7 +1098,7 @@ func scan(s rowScanner) (Record, error) {
 		&r.UploadStatus, &r.UploadAttempts, &r.UploadNextAttemptUnix, &r.UploadLastError,
 		&r.UploadName, &r.CameraModel, &r.CaptureTimestamp, &r.SourcePathHash,
 		&r.MasterNodeUUID, &r.SidecarTail, &r.SidecarByName, &r.LocalEditRoot,
-		&r.ServerNodeUUID, &r.ServerRelativePath,
+		&r.ServerNodeUUID, &r.ServerRelativePath, &r.UploadResumeURL,
 	)
 	return r, err
 }
