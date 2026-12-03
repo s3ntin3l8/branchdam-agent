@@ -892,7 +892,7 @@ the cost. See Known gaps.
 ### Sigstore attestation
 
 The release workflow (`.github/workflows/release-binaries.yml`) signs every published asset
-with Cosign v2.6.1 `cosign sign-blob --yes` (keyless OIDC mode, pinned to
+with Cosign v2.6.5 `cosign sign-blob --yes` (keyless OIDC mode, pinned to
 `https://token.actions.githubusercontent.com` as the OIDC issuer and to this repo's workflow
 URL as the certificate SAN). `internal/selfupdate.Apply` runs the matching keyless
 verification in-process via `github.com/sigstore/sigstore-go` before
