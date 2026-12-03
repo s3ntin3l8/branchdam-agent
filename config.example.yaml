@@ -79,6 +79,13 @@ ingest:
   # holds neither archiveRoot nor localEditRoot is ever ejected; manual tray
   # ingests never eject. Default false (opt-in).
   autoEject: false
+  # Upload mode (uploadStream: true) and queued uploads send a file of at
+  # least this many bytes through branchDAM's tus resumable-upload endpoint,
+  # so a dropped connection resumes from the server's offset instead of
+  # starting over (see docs/offline-queue.md, "Resumable uploads (tus)").
+  # Smaller files use the single-request upload. 0 or unset means 256 MiB;
+  # -1 disables resumable uploads.
+  # resumableUploadMinBytes: 268435456
   # The desktop environment's PATH may not include Homebrew on macOS. Set an
   # absolute path there, commonly /opt/homebrew/bin/exiftool.
   # exiftoolPath: "/opt/homebrew/bin/exiftool"

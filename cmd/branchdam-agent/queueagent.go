@@ -111,10 +111,14 @@ type queueDrainer struct {
 	// so a link that turns metered mid-pass holds the rest. The tray passes
 	// Runner.UploadGate. Nil sends every queued upload.
 	uploadGate func() (metered bool, err error)
+	// resumableMinBytes is ingest.resumableUploadMinBytes: the size from
+	// which a queued upload goes over tus (ingest.WithResumableUploadMinBytes;
+	// 0 is the default, negative disables tus).
+	resumableMinBytes int64
 }
 
 func (d *queueDrainer) Drain(ctx context.Context) (tray.DrainSummary, error) {
-	var opts []ingest.DrainOption
+	opts := []ingest.DrainOption{ingest.WithResumableUploadMinBytes(d.resumableMinBytes)}
 	if d.uploadCtx != nil {
 		opts = append(opts, ingest.WithUploadContext(d.uploadCtx))
 	}

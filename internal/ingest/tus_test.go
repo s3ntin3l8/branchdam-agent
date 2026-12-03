@@ -1,0 +1,644 @@
+package ingest
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/s3ntin3l8/branchdam-agent/internal/branchdam"
+	"github.com/s3ntin3l8/branchdam-agent/internal/config"
+	"github.com/s3ntin3l8/branchdam-agent/internal/queue"
+)
+
+const (
+	tusFakeMount = "/api/v1/agent/uploads/tus"
+	tusFakeDir   = "2026/2026-08-29/"
+)
+
+// tusFakeUpload is one upload the fake server holds.
+type tusFakeUpload struct {
+	length   int64
+	data     []byte
+	filename string
+	node     string
+}
+
+// tusFake is a stub branchDAM implementing the tus subset of agent-api §4.1
+// (create, HEAD, PATCH, DELETE), check-content, the single-request
+// /upload, and a handshake for everything else.
+type tusFake struct {
+	t   *testing.T
+	srv *httptest.Server
+
+	mu      sync.Mutex
+	uploads map[string]*tusFakeUpload
+	nextID  int
+	// Request log, one entry per request: "CREATE", "HEAD <id>",
+	// "PATCH <id> <offset>", "DELETE <id>", "UPLOAD", "CHECK".
+	log []string
+	// patchBytes is how many body bytes each PATCH added, in order.
+	patchBytes []int64
+
+	// noTus answers a create 404 (a server older than tus).
+	noTus bool
+	// cuts: the next len(cuts) PATCHes each accept that many bytes and then
+	// drop the connection (one entry consumed per PATCH).
+	cuts []int64
+	// patchStatus, when it returns non-zero, answers the PATCH with that
+	// status instead of accepting it.
+	patchStatus func(u *tusFakeUpload) int
+	// noResult completes the upload but sends no result headers (a final
+	// PATCH retried after a lost 204).
+	noResult bool
+	// noRelPath leaves X-Relative-Path and check-content's relativePath out
+	// (a server without branchdam#832).
+	noRelPath bool
+	// staleHeads: that many HEADs report offset 0 whatever is held.
+	staleHeads int
+	// checkFound makes check-content report a node for the queried hash.
+	checkFound bool
+}
+
+func newTusFake(t *testing.T) *tusFake {
+	t.Helper()
+	f := &tusFake{t: t, uploads: make(map[string]*tusFakeUpload)}
+	f.srv = httptest.NewServer(http.HandlerFunc(f.serve))
+	t.Cleanup(f.srv.Close)
+	return f
+}
+
+func (f *tusFake) client() *branchdam.Client {
+	return branchdam.New(f.srv.URL, "test-key", branchdam.WithUploadIdleTimeout(5*time.Second))
+}
+
+func (f *tusFake) record(s string) {
+	f.log = append(f.log, s)
+}
+
+// count returns how many log entries start with prefix.
+func (f *tusFake) count(prefix string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n := 0
+	for _, s := range f.log {
+		if strings.HasPrefix(s, prefix) {
+			n++
+		}
+	}
+	return n
+}
+
+func (f *tusFake) resetLog() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.log, f.patchBytes = nil, nil
+}
+
+func (f *tusFake) set(fn func(f *tusFake)) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	fn(f)
+}
+
+// expireAll forgets every upload (the server's 24 h idle expiry).
+func (f *tusFake) expireAll() {
+	f.set(func(f *tusFake) { f.uploads = make(map[string]*tusFakeUpload) })
+}
+
+func (f *tusFake) serve(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	switch {
+	case r.URL.Path == tusFakeMount && r.Method == http.MethodPost:
+		f.record("CREATE")
+		if f.noTus {
+			http.NotFound(w, r)
+			return
+		}
+		length, err := strconv.ParseInt(r.Header.Get("Upload-Length"), 10, 64)
+		if err != nil {
+			http.Error(w, "bad length", http.StatusBadRequest)
+			return
+		}
+		f.nextID++
+		id := fmt.Sprintf("up%d", f.nextID)
+		f.uploads[id] = &tusFakeUpload{length: length, filename: tusMetaValue(r.Header.Get("Upload-Metadata"), "filename")}
+		w.Header().Set("Location", tusFakeMount+"/"+id)
+		w.WriteHeader(http.StatusCreated)
+	case strings.HasPrefix(r.URL.Path, tusFakeMount+"/"):
+		f.serveUpload(w, r, strings.TrimPrefix(r.URL.Path, tusFakeMount+"/"))
+	case r.URL.Path == "/api/v1/agent/upload":
+		f.record("UPLOAD")
+		body, _ := io.ReadAll(r.Body)
+		resp := map[string]any{
+			"nodeUuid": "srv-single", "status": "UPLOADED", "bytesWritten": len(body),
+			"blake3Hash": blake3Bytes(body), "relativePath": tusFakeDir + r.Header.Get("X-Filename"),
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(resp)
+	case r.URL.Path == "/api/v1/agent/check-content":
+		f.record("CHECK")
+		res := map[string]any{"found": false, "possibleMatch": false}
+		if f.checkFound {
+			res = map[string]any{"found": true, "possibleMatch": true, "nodeUuid": "srv-checked", "lifecycleState": "ACTIVE"}
+			for _, u := range f.uploads {
+				if !f.noRelPath && blake3Bytes(u.data) == r.URL.Query().Get("fullHash") {
+					res["relativePath"] = tusFakeDir + u.filename
+				}
+			}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(res)
+	default:
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true,"serverVersion":"0.5.0","serverTimeUnix":1,"pendingEventsCount":0}`))
+	}
+}
+
+func (f *tusFake) serveUpload(w http.ResponseWriter, r *http.Request, id string) {
+	u := f.uploads[id]
+	w.Header().Set("Tus-Resumable", "1.0.0")
+	switch r.Method {
+	case http.MethodHead:
+		f.record("HEAD " + id)
+		if u == nil {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		off := int64(len(u.data))
+		if f.staleHeads > 0 {
+			f.staleHeads--
+			off = 0
+		}
+		w.Header().Set("Upload-Offset", strconv.FormatInt(off, 10))
+		w.Header().Set("Upload-Length", strconv.FormatInt(u.length, 10))
+		w.WriteHeader(http.StatusOK)
+	case http.MethodDelete:
+		f.record("DELETE " + id)
+		if u == nil {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		delete(f.uploads, id)
+		w.WriteHeader(http.StatusNoContent)
+	case http.MethodPatch:
+		f.record("PATCH " + id + " " + r.Header.Get("Upload-Offset"))
+		if u == nil {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		if r.Header.Get("Upload-Offset") != strconv.FormatInt(int64(len(u.data)), 10) {
+			f.patchBytes = append(f.patchBytes, 0)
+			w.WriteHeader(http.StatusConflict)
+			return
+		}
+		if f.patchStatus != nil {
+			if st := f.patchStatus(u); st != 0 {
+				f.patchBytes = append(f.patchBytes, 0)
+				w.WriteHeader(st)
+				return
+			}
+		}
+		if len(f.cuts) > 0 {
+			n := f.cuts[0]
+			f.cuts = f.cuts[1:]
+			got, _ := io.ReadAll(io.LimitReader(r.Body, n))
+			u.data = append(u.data, got...)
+			f.patchBytes = append(f.patchBytes, int64(len(got)))
+			conn, _, err := w.(http.Hijacker).Hijack()
+			if err != nil {
+				f.t.Errorf("hijack: %v", err)
+				return
+			}
+			_ = conn.Close()
+			return
+		}
+		got, _ := io.ReadAll(r.Body)
+		u.data = append(u.data, got...)
+		f.patchBytes = append(f.patchBytes, int64(len(got)))
+		w.Header().Set("Upload-Offset", strconv.Itoa(len(u.data)))
+		if int64(len(u.data)) == u.length && !f.noResult {
+			u.node = "srv-tus-" + id
+			w.Header().Set("X-Node-Uuid", u.node)
+			w.Header().Set("X-Upload-Status", "UPLOADED")
+			w.Header().Set("X-Blake3-Hash", blake3Bytes(u.data))
+			if !f.noRelPath {
+				w.Header().Set("X-Relative-Path", tusFakeDir+u.filename)
+			}
+		}
+		w.WriteHeader(http.StatusNoContent)
+	default:
+		w.WriteHeader(http.StatusMethodNotAllowed)
+	}
+}
+
+func tusMetaValue(meta, key string) string {
+	for _, pair := range strings.Split(meta, ",") {
+		k, v, _ := strings.Cut(strings.TrimSpace(pair), " ")
+		if k == key {
+			b, _ := base64.StdEncoding.DecodeString(v)
+			return string(b)
+		}
+	}
+	return ""
+}
+
+// tusPayload is a card file's content: large enough to cut mid-way.
+var tusPayload = strings.Repeat("0123456789abcdef", 4096) // 64 KiB
+
+const tusCut = 10000
+
+// queuedTusRow queues one metered-deferred upload row for tusPayload and
+// returns its node and the local copy's path.
+func queuedTusRow(t *testing.T, store *queue.Store, localRoot string) (node, local string) {
+	t.Helper()
+	card := filepath.Join(t.TempDir(), "card")
+	writeUploadCardFile(t, card, "IMG_0001.JPG", tusPayload, time.Time{})
+	node = ingestOne(t, meteredQueueEngine(t, localRoot, store), card)[0].UploadQueueID
+	return node, filepath.Join(localRoot, "2026", "IMG_0001.JPG")
+}
+
+func drainTus(t *testing.T, f *tusFake, store *queue.Store, now time.Time, minBytes int64) DrainStats {
+	t.Helper()
+	stats, err := Drain(context.Background(), f.client(), store, "agent-1", fixedNow(now), WithResumableUploadMinBytes(minBytes))
+	if err != nil {
+		t.Fatalf("Drain: %v", err)
+	}
+	return stats
+}
+
+// TestDrainTusInterruptThenResume: a cut PATCH leaves the row PENDING with
+// its URL; the next pass (with the store reopened, for a restart) HEADs and
+// sends exactly the rest, and the row ends DONE with the copy at the
+// server's path.
+func TestDrainTusInterruptThenResume(t *testing.T) {
+	for _, restart := range []bool{false, true} {
+		t.Run(fmt.Sprintf("restart=%v", restart), func(t *testing.T) {
+			localRoot := filepath.Join(t.TempDir(), "local")
+			store, dbPath := openUploadQueue(t)
+			node, _ := queuedTusRow(t, store, localRoot)
+			f := newTusFake(t)
+			f.set(func(f *tusFake) { f.cuts = []int64{tusCut} })
+
+			now := time.Now()
+			drainTus(t, f, store, now, 1)
+			r := rowByNode(t, store, node)
+			if r.UploadStatus != queue.StatusPending || r.UploadResumeURL == "" || r.UploadAttempts != 1 {
+				t.Fatalf("after the cut: row = %+v, want PENDING with a URL and one attempt", r)
+			}
+			if f.count("UPLOAD") != 0 {
+				t.Fatal("the single-request upload was used")
+			}
+
+			if restart {
+				if err := store.Close(); err != nil {
+					t.Fatal(err)
+				}
+				var err error
+				store, err = queue.Open(dbPath)
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = store.Close() })
+			}
+			f.resetLog()
+			drainTus(t, f, store, now.Add(time.Hour), 1)
+
+			if f.count("CREATE") != 0 || f.count("HEAD") != 1 || f.count("PATCH") != 1 || f.count("PATCH up1 "+strconv.Itoa(tusCut)) != 1 {
+				t.Fatalf("resume requests = %v, want one HEAD and one PATCH at offset %d", f.log, tusCut)
+			}
+			f.set(func(f *tusFake) {
+				if got := f.patchBytes[0]; got != int64(len(tusPayload)-tusCut) {
+					t.Errorf("resume sent %d bytes, want %d", got, len(tusPayload)-tusCut)
+				}
+				if string(f.uploads["up1"].data) != tusPayload {
+					t.Error("the server's bytes differ from the file")
+				}
+			})
+			r = rowByNode(t, store, node)
+			want := filepath.Join(localRoot, "2026", "2026-08-29", "IMG_0001.JPG")
+			if r.UploadStatus != queue.StatusDone || r.ServerNodeUUID != "srv-tus-up1" || r.UploadResumeURL != "" || r.LocalPath != want {
+				t.Fatalf("row = %+v", r)
+			}
+			if b, err := os.ReadFile(want); err != nil || string(b) != tusPayload {
+				t.Errorf("local copy at the server's path: %v", err)
+			}
+		})
+	}
+}
+
+// TestDrainTusGoneOnResume: a saved URL the server no longer has is
+// cleared, a fresh upload is created, and the row ends DONE.
+func TestDrainTusGoneOnResume(t *testing.T) {
+	localRoot := filepath.Join(t.TempDir(), "local")
+	store, _ := openUploadQueue(t)
+	node, _ := queuedTusRow(t, store, localRoot)
+	f := newTusFake(t)
+	f.set(func(f *tusFake) { f.cuts = []int64{tusCut} })
+	now := time.Now()
+	drainTus(t, f, store, now, 1)
+	if r := rowByNode(t, store, node); r.UploadResumeURL == "" {
+		t.Fatalf("no URL saved: %+v", r)
+	}
+
+	f.expireAll()
+	f.resetLog()
+	drainTus(t, f, store, now.Add(time.Hour), 1)
+	if f.count("HEAD up1") != 1 || f.count("CREATE") != 1 || f.count("PATCH up2 0") != 1 {
+		t.Fatalf("requests = %v, want HEAD (404), a fresh create, and a PATCH from 0", f.log)
+	}
+	r := rowByNode(t, store, node)
+	if r.UploadStatus != queue.StatusDone || r.ServerNodeUUID != "srv-tus-up2" || r.UploadResumeURL != "" {
+		t.Fatalf("row = %+v", r)
+	}
+}
+
+// TestDrainTusRejectedFinalPatch: a 400 on the final PATCH DELETEs the
+// upload, clears the URL, and fails the row.
+func TestDrainTusRejectedFinalPatch(t *testing.T) {
+	localRoot := filepath.Join(t.TempDir(), "local")
+	store, _ := openUploadQueue(t)
+	node, local := queuedTusRow(t, store, localRoot)
+	f := newTusFake(t)
+	f.set(func(f *tusFake) { f.patchStatus = func(*tusFakeUpload) int { return http.StatusBadRequest } })
+	stats := drainTus(t, f, store, time.Now(), 1)
+	if f.count("DELETE up1") != 1 {
+		t.Errorf("requests = %v, want a DELETE", f.log)
+	}
+	r := rowByNode(t, store, node)
+	if r.UploadStatus != queue.StatusFailed || r.UploadResumeURL != "" || stats.UploadsFailed != 1 {
+		t.Fatalf("row = %+v stats = %+v", r, stats)
+	}
+	if _, err := os.Stat(local); err != nil {
+		t.Errorf("the local copy must survive: %v", err)
+	}
+}
+
+// TestDrainTusResultUnknown: a completed upload without result headers is
+// resolved only by a check-content match; until then the row stays PENDING
+// with its URL. The next pass HEADs offset == size and sends no bytes.
+func TestDrainTusResultUnknown(t *testing.T) {
+	localRoot := filepath.Join(t.TempDir(), "local")
+	store, _ := openUploadQueue(t)
+	node, _ := queuedTusRow(t, store, localRoot)
+	f := newTusFake(t)
+	f.set(func(f *tusFake) { f.noResult = true })
+	now := time.Now()
+	drainTus(t, f, store, now, 1)
+	r := rowByNode(t, store, node)
+	if f.count("CHECK") != 1 || r.UploadStatus != queue.StatusPending || r.UploadResumeURL == "" || r.UploadAttempts != 1 {
+		t.Fatalf("unresolved: row = %+v log = %v, want PENDING with its URL after one check-content", r, f.log)
+	}
+
+	f.resetLog()
+	f.set(func(f *tusFake) { f.checkFound = true })
+	drainTus(t, f, store, now.Add(time.Hour), 1)
+	if f.count("PATCH") != 0 || f.count("HEAD") != 1 || f.count("CHECK") != 1 {
+		t.Fatalf("requests = %v, want HEAD then check-content, no PATCH", f.log)
+	}
+	r = rowByNode(t, store, node)
+	want := filepath.Join(localRoot, "2026", "2026-08-29", "IMG_0001.JPG")
+	if r.UploadStatus != queue.StatusDone || r.ServerNodeUUID != "srv-checked" || r.LocalPath != want || r.UploadResumeURL != "" {
+		t.Fatalf("row = %+v", r)
+	}
+}
+
+// TestDrainTusAlreadyCompleteConflict: a HEAD that is behind (offset 0) and
+// a PATCH the server answers 409 because it already holds every byte:
+// re-HEAD, no bytes sent, completed through check-content -- never a
+// failed attempt loop.
+func TestDrainTusAlreadyCompleteConflict(t *testing.T) {
+	localRoot := filepath.Join(t.TempDir(), "local")
+	store, _ := openUploadQueue(t)
+	node, _ := queuedTusRow(t, store, localRoot)
+	f := newTusFake(t)
+	f.set(func(f *tusFake) { f.noResult = true })
+	now := time.Now()
+	drainTus(t, f, store, now, 1) // all bytes committed, result unknown
+
+	f.resetLog()
+	f.set(func(f *tusFake) { f.checkFound, f.staleHeads = true, 1 })
+	drainTus(t, f, store, now.Add(time.Hour), 1)
+	if f.count("HEAD") != 2 || f.count("PATCH up1 0") != 1 || f.count("CHECK") != 1 {
+		t.Fatalf("requests = %v, want HEAD, a 409 PATCH, HEAD, check-content", f.log)
+	}
+	f.set(func(f *tusFake) {
+		if len(f.patchBytes) != 1 || f.patchBytes[0] != 0 {
+			t.Errorf("PATCH bytes = %v, want none taken", f.patchBytes)
+		}
+	})
+	if r := rowByNode(t, store, node); r.UploadStatus != queue.StatusDone || r.ServerNodeUUID != "srv-checked" {
+		t.Fatalf("row = %+v", r)
+	}
+}
+
+// TestDrainTusStaleURLOnChangedCopy: a changed local copy with a saved URL
+// DELETEs the upload, clears the URL, and fails the row.
+func TestDrainTusStaleURLOnChangedCopy(t *testing.T) {
+	localRoot := filepath.Join(t.TempDir(), "local")
+	store, _ := openUploadQueue(t)
+	node, local := queuedTusRow(t, store, localRoot)
+	f := newTusFake(t)
+	f.set(func(f *tusFake) { f.cuts = []int64{tusCut} })
+	now := time.Now()
+	drainTus(t, f, store, now, 1)
+
+	later := time.Now().Add(2 * time.Hour)
+	if err := os.Chtimes(local, later, later); err != nil {
+		t.Fatal(err)
+	}
+	f.resetLog()
+	drainTus(t, f, store, now.Add(time.Hour), 1)
+	if f.count("DELETE up1") != 1 || f.count("PATCH") != 0 {
+		t.Fatalf("requests = %v, want only a DELETE", f.log)
+	}
+	if r := rowByNode(t, store, node); r.UploadStatus != queue.StatusFailed || r.UploadResumeURL != "" {
+		t.Fatalf("row = %+v", r)
+	}
+}
+
+// TestDrainTusNoRelativePath: a completion without X-Relative-Path leaves
+// the copy where it is and still finishes the row.
+func TestDrainTusNoRelativePath(t *testing.T) {
+	localRoot := filepath.Join(t.TempDir(), "local")
+	store, _ := openUploadQueue(t)
+	node, local := queuedTusRow(t, store, localRoot)
+	f := newTusFake(t)
+	f.set(func(f *tusFake) { f.noRelPath = true })
+	stats := drainTus(t, f, store, time.Now(), 1)
+	r := rowByNode(t, store, node)
+	if stats.UploadsDone != 1 || r.UploadStatus != queue.StatusDone || r.LocalPath != local || r.ServerRelativePath != "" {
+		t.Fatalf("row = %+v stats = %+v", r, stats)
+	}
+	if _, err := os.Stat(local); err != nil {
+		t.Errorf("the copy must stay put: %v", err)
+	}
+}
+
+// TestDrainTusThresholdAndOldServer: below the threshold, with tus disabled,
+// or against a server without tus, a queued upload uses /upload.
+func TestDrainTusThresholdAndOldServer(t *testing.T) {
+	cases := []struct {
+		name       string
+		minBytes   int64
+		noTus      bool
+		wantCreate int
+	}{
+		{"below threshold", int64(len(tusPayload)) + 1, false, 0},
+		{"disabled", -1, false, 0},
+		{"default threshold", 0, false, 0},
+		{"old server", 1, true, 1},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			localRoot := filepath.Join(t.TempDir(), "local")
+			store, _ := openUploadQueue(t)
+			node, _ := queuedTusRow(t, store, localRoot)
+			f := newTusFake(t)
+			f.set(func(f *tusFake) { f.noTus = tc.noTus })
+			drainTus(t, f, store, time.Now(), tc.minBytes)
+			if f.count("UPLOAD") != 1 || f.count("CREATE") != tc.wantCreate || f.count("PATCH") != 0 {
+				t.Fatalf("requests = %v", f.log)
+			}
+			if r := rowByNode(t, store, node); r.UploadStatus != queue.StatusDone || r.ServerNodeUUID != "srv-single" {
+				t.Fatalf("row = %+v", r)
+			}
+		})
+	}
+}
+
+// tusEngine is an upload-mode engine on the real client against f.
+func tusEngine(f *tusFake, localRoot string, minBytes int64) *Engine {
+	e := NewEngine(f.client(), "test-agent", config.IngestConfig{
+		LocalEditRoot:           localRoot,
+		UploadStream:            true,
+		PathTemplate:            "2026/{original_name}",
+		ResumableUploadMinBytes: minBytes,
+	}, nil)
+	e.Exiftool = &Exiftool{}
+	e.IsMetered = func() (bool, error) { return false, nil }
+	return e
+}
+
+func ingestTusCard(t *testing.T, e *Engine, names ...string) []FileResult {
+	t.Helper()
+	card := filepath.Join(t.TempDir(), "card")
+	for _, n := range names {
+		writeUploadCardFile(t, card, n, tusPayload+n, time.Time{})
+	}
+	return ingestOne(t, e, card)
+}
+
+// TestIngestTusOnlineInterrupt: one in-pass resume completes the file; when
+// the resume fails too, the partial is DELETEd and the file reports an
+// error.
+func TestIngestTusOnlineInterrupt(t *testing.T) {
+	t.Run("resumed", func(t *testing.T) {
+		localRoot := filepath.Join(t.TempDir(), "local")
+		f := newTusFake(t)
+		f.set(func(f *tusFake) { f.cuts = []int64{tusCut} })
+		fr := ingestTusCard(t, tusEngine(f, localRoot, 1), "IMG_0001.JPG")[0]
+		if fr.Err != nil || fr.NodeUUID != "srv-tus-up1" {
+			t.Fatalf("Err = %v node = %q log = %v", fr.Err, fr.NodeUUID, f.log)
+		}
+		if f.count("HEAD up1") != 1 || f.count("PATCH up1 "+strconv.Itoa(tusCut)) != 1 || f.count("DELETE") != 0 || f.count("UPLOAD") != 0 {
+			t.Fatalf("requests = %v", f.log)
+		}
+		want := filepath.Join(localRoot, "2026", "2026-08-29", "IMG_0001.JPG")
+		if fr.LocalPath != want {
+			t.Errorf("LocalPath = %q, want %q", fr.LocalPath, want)
+		}
+		if _, err := os.Stat(want); err != nil {
+			t.Error(err)
+		}
+	})
+	t.Run("resume fails", func(t *testing.T) {
+		localRoot := filepath.Join(t.TempDir(), "local")
+		f := newTusFake(t)
+		f.set(func(f *tusFake) { f.cuts = []int64{tusCut, tusCut} })
+		fr := ingestTusCard(t, tusEngine(f, localRoot, 1), "IMG_0001.JPG")[0]
+		if fr.Err == nil {
+			t.Fatal("want an error")
+		}
+		if f.count("PATCH") != 2 || f.count("DELETE up1") != 1 {
+			t.Fatalf("requests = %v, want two PATCHes and a DELETE", f.log)
+		}
+		noAgentTemps(t, localRoot)
+	})
+}
+
+// TestIngestTusOnlineRouting: below the threshold or with tus disabled only
+// /upload is used; against a server without tus the first create's 404
+// latches tus off for the rest of the pass.
+func TestIngestTusOnlineRouting(t *testing.T) {
+	cases := []struct {
+		name       string
+		minBytes   int64
+		noTus      bool
+		wantCreate int
+	}{
+		{"below threshold", int64(len(tusPayload)) + 100, false, 0},
+		{"disabled", -1, false, 0},
+		{"old server", 1, true, 1},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			localRoot := filepath.Join(t.TempDir(), "local")
+			f := newTusFake(t)
+			f.set(func(f *tusFake) { f.noTus = tc.noTus })
+			files := ingestTusCard(t, tusEngine(f, localRoot, tc.minBytes), "IMG_0001.JPG", "IMG_0002.JPG")
+			for _, fr := range files {
+				if fr.Err != nil {
+					t.Errorf("%s: %v", fr.SourcePath, fr.Err)
+				}
+			}
+			if f.count("UPLOAD") != 2 || f.count("CREATE") != tc.wantCreate || f.count("PATCH") != 0 {
+				t.Fatalf("requests = %v", f.log)
+			}
+		})
+	}
+}
+
+// TestIngestTusOnlineNoRelativePath: a completion without X-Relative-Path
+// places the verified copy at the agent's own planned path, with no error.
+func TestIngestTusOnlineNoRelativePath(t *testing.T) {
+	localRoot := filepath.Join(t.TempDir(), "local")
+	f := newTusFake(t)
+	f.set(func(f *tusFake) { f.noRelPath = true })
+	fr := ingestTusCard(t, tusEngine(f, localRoot, 1), "IMG_0001.JPG")[0]
+	want := filepath.Join(localRoot, "2026", "IMG_0001.JPG")
+	if fr.Err != nil || fr.LocalPath != want || fr.NodeUUID != "srv-tus-up1" {
+		t.Fatalf("Err = %v LocalPath = %q node = %q", fr.Err, fr.LocalPath, fr.NodeUUID)
+	}
+	if b, err := os.ReadFile(want); err != nil || string(b) != tusPayload+"IMG_0001.JPG" {
+		t.Errorf("planned copy: %v", err)
+	}
+	noAgentTemps(t, localRoot)
+}
+
+// TestIngestTusOnlineRejectedDeletes: a terminal 400 DELETEs the partial
+// and fails the file without a resume.
+func TestIngestTusOnlineRejectedDeletes(t *testing.T) {
+	localRoot := filepath.Join(t.TempDir(), "local")
+	f := newTusFake(t)
+	f.set(func(f *tusFake) { f.patchStatus = func(*tusFakeUpload) int { return http.StatusForbidden } })
+	fr := ingestTusCard(t, tusEngine(f, localRoot, 1), "IMG_0001.JPG")[0]
+	if !errors.Is(fr.Err, branchdam.ErrTusUploadRejected) {
+		t.Fatalf("Err = %v", fr.Err)
+	}
+	if f.count("PATCH") != 1 || f.count("DELETE up1") != 1 || f.count("HEAD") != 0 {
+		t.Fatalf("requests = %v", f.log)
+	}
+}

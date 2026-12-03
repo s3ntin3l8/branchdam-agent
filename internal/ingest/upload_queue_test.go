@@ -18,6 +18,7 @@ import (
 // call: the fake /upload endpoint of Drain's upload phase.
 type drainUploadClient struct {
 	fakeDrainClient
+	noTus
 	uploads    []branchdam.UploadOptions
 	bodies     [][]byte
 	relPath    func(opts branchdam.UploadOptions) string

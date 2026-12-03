@@ -538,6 +538,31 @@ type IngestConfig struct {
 	// AutoEject unmounts and ejects the card volume after a successful verified ingest.
 	// Defaults to false (opt-in).
 	AutoEject bool `yaml:"autoEject"`
+	// ResumableUploadMinBytes is the size from which upload mode
+	// (UploadStream, and Drain's queued uploads) sends a file through
+	// branchDAM's tus resumable-upload endpoint instead of one
+	// POST /api/v1/agent/upload, so an interrupted upload resumes from the
+	// server's offset rather than starting over. 0 (unset) means
+	// DefaultResumableUploadMinBytes (256 MiB); a negative value disables
+	// tus, so every file uses the single-request upload.
+	ResumableUploadMinBytes int64 `yaml:"resumableUploadMinBytes"`
+}
+
+// DefaultResumableUploadMinBytes is IngestConfig.ResumableUploadMinBytes's
+// fallback when unset (0): 256 MiB.
+const DefaultResumableUploadMinBytes int64 = 256 << 20
+
+// ResumableUploadThreshold resolves a ResumableUploadMinBytes value: the
+// size from which a file goes through tus, and whether tus is enabled at
+// all (false for a negative value).
+func ResumableUploadThreshold(minBytes int64) (threshold int64, enabled bool) {
+	switch {
+	case minBytes < 0:
+		return 0, false
+	case minBytes == 0:
+		return DefaultResumableUploadMinBytes, true
+	}
+	return minBytes, true
 }
 
 // DefaultPreflightTimeoutSecs is IngestConfig.PreflightTimeoutSecs's fallback

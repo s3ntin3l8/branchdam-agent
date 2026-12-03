@@ -43,6 +43,7 @@ func (f *fakeClient) PostNodeCreatedWithUUID(_ context.Context, _ string, payloa
 
 type fakeUploaderClient struct {
 	fakeClient
+	noTus
 	uploadCalls []branchdam.UploadOptions
 	uploadResp  *branchdam.UploadResponse
 	uploadErr   error

@@ -101,6 +101,11 @@ func safeRelativePath(rel string) (string, error) {
 type uploadPass struct {
 	masters  map[string]masterRef
 	sidecars []string
+	// tusOff latches tus off for the rest of this pass once the server
+	// answered a create with "not supported" (a server older than tus):
+	// this and every later file use the single-request Upload. Per pass,
+	// so a server upgraded meanwhile gets tus again on the next card.
+	tusOff bool
 }
 
 type masterRef struct {
@@ -203,6 +208,9 @@ type uploadItem struct {
 	// noQueue keeps a deferral out of queue.db: a sidecar whose master was
 	// deferred without a row must not be uploaded alone, detached from it.
 	noQueue bool
+	// pass is the IngestCard pass the item belongs to (its tus latch); nil
+	// means no latch.
+	pass *uploadPass
 }
 
 // ingestFileUpload handles one non-sidecar file in uploadStream mode and
@@ -241,6 +249,7 @@ func (e *Engine) ingestFileUpload(ctx context.Context, srcPath string, pass *upl
 		cameraModel:      cameraModel,
 		captureTimestamp: captureTimestamp,
 		vars:             vars,
+		pass:             pass,
 	})
 
 	m := &uploadedMaster{
@@ -289,6 +298,7 @@ func (e *Engine) uploadSidecar(ctx context.Context, srcPath string, pass *upload
 		uploadName:       filepath.Base(srcPath),
 		captureTimestamp: srcInfo.ModTime().Unix(),
 		vars:             buildTemplateVars(nil, srcPath, srcInfo.ModTime()),
+		pass:             pass,
 	}
 
 	master, name := pass.masterFor(srcPath)
@@ -500,14 +510,25 @@ func (e *Engine) streamUpload(ctx context.Context, fr FileResult, it uploadItem)
 	fr.NodeUUID = upResp.NodeUUID
 	fr.ArchivePath = upResp.RelativePath
 
-	rel, err := safeRelativePath(upResp.RelativePath)
-	if err != nil {
-		_ = os.Remove(tmpPath)
-		e.reconcileQueuedUpload(ctx, it, fr.Write, upResp, "", "")
-		fr.Err = fmt.Errorf("place local copy of %s (node %s uploaded): %w", it.srcPath, upResp.NodeUUID, err)
-		return fr
+	var localPath string
+	if upResp.RelativePath == "" {
+		// A server without branchdam#832 (no X-Relative-Path on a tus
+		// completion, no relativePath from check-content). The node is
+		// uploaded, so the verified copy is kept -- at the agent's own
+		// planned path.
+		slog.Warn("upload: the server reported no relativePath; placing the local copy at the agent's own path",
+			"path", it.srcPath, "node", upResp.NodeUUID, "local", plannedLocal)
+		localPath = plannedLocal
+	} else {
+		rel, err := safeRelativePath(upResp.RelativePath)
+		if err != nil {
+			_ = os.Remove(tmpPath)
+			e.reconcileQueuedUpload(ctx, it, fr.Write, upResp, "", "")
+			fr.Err = fmt.Errorf("place local copy of %s (node %s uploaded): %w", it.srcPath, upResp.NodeUUID, err)
+			return fr
+		}
+		localPath = filepath.Join(e.Ingest.LocalEditRoot, rel)
 	}
-	localPath := filepath.Join(e.Ingest.LocalEditRoot, rel)
 	fr.LocalPath = localPath
 
 	if movedFrom := e.moveDeferredCopy(ctx, it, localPath, fr.Write.FullHash, fr.Write.SizeBytes); movedFrom != "" {
@@ -654,14 +675,11 @@ func setDeferredSweepHashBudget(n int64) (restore func()) {
 // moveDeferredCopy's sweep of one name.
 const maxDeferredSuffixGap = 8
 
-// uploadLocalCopy streams the verified local copy at p to the server.
+// uploadLocalCopy streams the verified local copy at p to the server: a
+// file of at least the resumable threshold over tus (tusUploadLocalCopy),
+// anything else -- or everything, once the pass found a server without tus
+// -- as one Upload.
 func (e *Engine) uploadLocalCopy(ctx context.Context, p string, w WriteResult, it uploadItem) (*branchdam.UploadResponse, error) {
-	f, err := os.Open(p) //nolint:gosec // p is the agent's own verified temp copy under LocalEditRoot
-	if err != nil {
-		return nil, fmt.Errorf("open local copy: %w", err)
-	}
-	defer func() { _ = f.Close() }()
-
 	opts := branchdam.UploadOptions{
 		Filename:         it.uploadName,
 		CameraModel:      it.cameraModel,
@@ -670,11 +688,27 @@ func (e *Engine) uploadLocalCopy(ctx context.Context, p string, w WriteResult, i
 		SourcePathHash:   sourcePathHash(it.srcPath),
 		SizeBytes:        w.SizeBytes,
 	}
-	body := &progressReader{r: f}
-	if o := applyWriteOptions(e.progressOpts(ctx, it.srcPath, ProgressPhaseUploading, w.SizeBytes)); o.onBytes != nil {
-		body.onBytes = o.onBytes
+	onBytes := applyWriteOptions(e.progressOpts(ctx, it.srcPath, ProgressPhaseUploading, w.SizeBytes)).onBytes
+
+	var (
+		resp *branchdam.UploadResponse
+		err  error
+		done bool
+	)
+	if (it.pass == nil || !it.pass.tusOff) && tusThreshold(e.Ingest.ResumableUploadMinBytes, w.SizeBytes) {
+		resp, err = e.tusUploadLocalCopy(ctx, p, w, opts, onBytes)
+		done = true
+		if errors.Is(err, branchdam.ErrTusUnsupported) {
+			slog.Info("upload: the server does not support resumable uploads; using single-request uploads for the rest of this pass", "err", err)
+			if it.pass != nil {
+				it.pass.tusOff = true
+			}
+			done = false
+		}
 	}
-	resp, err := e.Uploader.Upload(ctx, body, opts)
+	if !done {
+		resp, err = e.singleUploadLocalCopy(ctx, p, opts, onBytes)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -683,6 +717,51 @@ func (e *Engine) uploadLocalCopy(ctx context.Context, p string, w WriteResult, i
 			resp.Blake3Hash, resp.NodeUUID, resp.RelativePath, w.FullHash)
 	}
 	return resp, nil
+}
+
+// singleUploadLocalCopy sends the local copy at p as one Upload.
+func (e *Engine) singleUploadLocalCopy(ctx context.Context, p string, opts branchdam.UploadOptions, onBytes func(int64)) (*branchdam.UploadResponse, error) {
+	f, err := os.Open(p) //nolint:gosec // p is the agent's own verified temp copy under LocalEditRoot
+	if err != nil {
+		return nil, fmt.Errorf("open local copy: %w", err)
+	}
+	defer func() { _ = f.Close() }()
+	return e.Uploader.Upload(ctx, &progressReader{r: f, onBytes: onBytes}, opts)
+}
+
+// tusUploadLocalCopy sends the local copy at p over tus. There is no queue
+// row, so the URL lives for this call only: after a transient error it
+// resumes once from the server's offset, and an upload it gives up on is
+// DELETEd (best effort) so the partial does not hold one of the server's
+// slots. An upload whose bytes are all committed is not deleted.
+func (e *Engine) tusUploadLocalCopy(ctx context.Context, p string, w WriteResult, opts branchdam.UploadOptions, onBytes func(int64)) (*branchdam.UploadResponse, error) {
+	t := &tusRun{
+		up:              e.Uploader,
+		checker:         e.contentChecker(),
+		path:            p,
+		size:            w.SizeBytes,
+		opts:            opts,
+		fullHash:        w.FullHash,
+		onBytes:         onBytes,
+		resumeTransient: true,
+	}
+	resp, err := t.run(ctx)
+	if err != nil && t.url != "" && !errors.Is(err, errTusUnresolved) && !errors.Is(err, branchdam.ErrUploadHashMismatch) {
+		t.abandon(ctx, t.url)
+	}
+	return resp, err
+}
+
+// contentChecker is the client that answers check-content: the uploader
+// (the real *branchdam.Client is both), else the event client.
+func (e *Engine) contentChecker() contentChecker {
+	if c, ok := e.Uploader.(contentChecker); ok {
+		return c
+	}
+	if c, ok := e.Client.(contentChecker); ok {
+		return c
+	}
+	return nil
 }
 
 // localPHash fills fr.PHash from the local edit copy (never the card).

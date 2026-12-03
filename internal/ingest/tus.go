@@ -1,0 +1,258 @@
+package ingest
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"time"
+
+	"github.com/s3ntin3l8/branchdam-agent/internal/branchdam"
+	"github.com/s3ntin3l8/branchdam-agent/internal/config"
+)
+
+// Resumable uploads over tus (branchDAM docs/agent-api.md §4.1). A file of
+// at least the configured threshold (config.IngestConfig.
+// ResumableUploadMinBytes) is sent with TusCreate/TusPatch instead of one
+// Upload, so a dropped connection or a stalled mount resumes from the
+// server's offset instead of starting over:
+//
+//   - online (uploadLocalCopy) the URL lives only for the pass: one in-pass
+//     resume after a transient error, then the partial is DELETEd;
+//   - queued (drainUploadOne) the URL is persisted on the row
+//     (queue.Store.SetUploadResumeURL) before the first byte is sent, so the
+//     next pass -- after a restart too -- resumes from the server's offset.
+//
+// Both paths run the same state machine (tusRun.run), the one
+// branchdam-mobile's engine runs, so both clients behave alike.
+
+// errTusNotPersisted: the upload was created but its URL could not be
+// recorded on the queue row. The upload has been DELETEd (best effort) and
+// no byte was sent; the row is retried next pass without counting an
+// attempt.
+var errTusNotPersisted = errors.New("ingest: could not record the tus upload URL")
+
+// errTusUnresolved: the server holds every byte (a final PATCH whose result
+// was lost, or an offset equal to the size) but check-content did not (yet)
+// report the node. The upload is not abandoned: the next attempt asks again.
+var errTusUnresolved = errors.New("ingest: the tus upload holds every byte, but the server has not reported its node yet")
+
+// tusDeleteTimeout bounds a best-effort DELETE of an abandoned upload. It
+// runs detached from the caller's context, so a cancelled ingest still
+// frees its partial (the server holds at most 8 per device).
+const tusDeleteTimeout = 30 * time.Second
+
+// tusThreshold reports whether a file of size bytes goes through tus under
+// the ResumableUploadMinBytes value minBytes.
+func tusThreshold(minBytes, size int64) bool {
+	threshold, enabled := config.ResumableUploadThreshold(minBytes)
+	return enabled && size >= threshold
+}
+
+// tusRun is one attempt at one file's tus upload.
+type tusRun struct {
+	up uploader
+	// checker resolves a committed upload whose result is unknown by its
+	// BLAKE3; nil leaves such an upload unresolved.
+	checker contentChecker
+	// path is the verified local copy. It is opened afresh for every PATCH
+	// and read from the offset: never the card (invariant 1), and never a
+	// handle an abandoned (stalled) PATCH may still be reading.
+	path     string
+	size     int64
+	opts     branchdam.UploadOptions
+	fullHash string
+	// onBytes, when set, gets absolute progress (offset + bytes sent).
+	onBytes func(done int64)
+
+	// url is the upload being sent: on entry a saved URL to resume ("" for
+	// none); after run, the URL still in play ("" once forgotten).
+	url string
+	// onCreated records a freshly created URL before any byte is sent; an
+	// error abandons the upload (errTusNotPersisted). nil records nothing.
+	onCreated func(url string) error
+	// onForget drops a URL that is gone or rejected. nil does nothing.
+	onForget func()
+	// resumeTransient re-reads the offset and PATCHes once more after a
+	// transient error (the online path). The queued path keeps the URL for
+	// the next pass instead.
+	resumeTransient bool
+}
+
+// run drives the state machine:
+//
+//   - a saved URL is resumed from the server's offset (HEAD); none, or one
+//     the server no longer has, creates a fresh upload -- at most once per
+//     attempt;
+//   - an offset mismatch re-reads the offset and PATCHes once more;
+//   - an offset equal to the size, or a final PATCH with no result, is
+//     resolved by check-content on the BLAKE3, never by another PATCH;
+//   - a rejected upload is DELETEd and forgotten;
+//   - anything else is returned with the URL kept (t.url).
+func (t *tusRun) run(ctx context.Context) (*branchdam.UploadResponse, error) {
+	var (
+		offset           int64
+		created          bool
+		mismatchRetried  bool
+		transientResumed bool
+	)
+	needHead := t.url != ""
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		switch {
+		case t.url == "":
+			if err := t.create(ctx); err != nil {
+				return nil, err
+			}
+			created, offset, needHead = true, 0, false
+		case needHead:
+			off, err := t.up.TusOffset(ctx, t.url)
+			if err != nil {
+				if errors.Is(err, branchdam.ErrTusUploadGone) {
+					t.forget()
+					if !created {
+						continue // expired or unknown: start a fresh upload
+					}
+				}
+				return nil, err
+			}
+			offset, needHead = off, false
+		}
+
+		switch {
+		case offset == t.size:
+			// Every byte is already committed: a PATCH would only 409.
+			return t.resolve(ctx)
+		case offset > t.size:
+			return nil, fmt.Errorf("ingest: tus server reports offset %d beyond the file's %d bytes", offset, t.size)
+		}
+
+		resp, err := t.patch(ctx, offset)
+		switch {
+		case err == nil:
+			return resp, nil
+		case errors.Is(err, branchdam.ErrTusResultUnknown):
+			return t.resolve(ctx)
+		case errors.Is(err, branchdam.ErrTusOffsetMismatch):
+			if mismatchRetried {
+				return nil, err
+			}
+			mismatchRetried, needHead = true, true
+		case errors.Is(err, branchdam.ErrTusUploadGone):
+			t.forget()
+			if created {
+				return nil, err
+			}
+		case errors.Is(err, branchdam.ErrTusUploadRejected):
+			t.abandon(ctx, t.url)
+			t.forget()
+			return nil, err
+		case t.resumeTransient && !transientResumed && tusResumable(ctx, err):
+			slog.Info("upload: resuming an interrupted tus upload", "path", t.path, "err", err)
+			transientResumed, needHead = true, true
+		default:
+			return nil, err
+		}
+	}
+}
+
+// create starts a fresh upload and records its URL before any byte is sent
+// (invariant 3: the intent is durable before the network carries data).
+func (t *tusRun) create(ctx context.Context) error {
+	u, err := t.up.TusCreate(ctx, t.size, t.opts)
+	if err != nil {
+		return err
+	}
+	if t.onCreated != nil {
+		if perr := t.onCreated(u); perr != nil {
+			t.abandon(ctx, u)
+			return fmt.Errorf("%w: %w", errTusNotPersisted, perr)
+		}
+	}
+	t.url = u
+	return nil
+}
+
+// patch sends the rest of the file from offset, on a fresh handle.
+func (t *tusRun) patch(ctx context.Context, offset int64) (*branchdam.UploadResponse, error) {
+	f, err := os.Open(t.path) //nolint:gosec // t.path is the agent's own verified local copy
+	if err != nil {
+		return nil, fmt.Errorf("open local copy: %w", err)
+	}
+	defer func() { _ = f.Close() }()
+	if _, err := f.Seek(offset, io.SeekStart); err != nil {
+		return nil, fmt.Errorf("seek local copy to %d: %w", offset, err)
+	}
+	body := &progressReader{r: f, total: offset, onBytes: t.onBytes}
+	return t.up.TusPatch(ctx, t.url, body, offset, t.size, t.opts)
+}
+
+// resolve looks a committed upload up by its BLAKE3. Only a definitive
+// full-hash match with a node completes it; a PossibleMatch never does.
+func (t *tusRun) resolve(ctx context.Context) (*branchdam.UploadResponse, error) {
+	if t.checker == nil {
+		return nil, fmt.Errorf("%w (no check-content client)", errTusUnresolved)
+	}
+	res, err := t.checker.CheckContent(ctx, branchdam.ContentCheckQuery{FullHash: t.fullHash})
+	if err != nil {
+		return nil, fmt.Errorf("%w: check-content: %w", errTusUnresolved, err)
+	}
+	if !res.Found || res.NodeUUID == "" {
+		return nil, errTusUnresolved
+	}
+	slog.Info("upload: resolved a completed tus upload by its hash", "path", t.path, "node", res.NodeUUID)
+	return &branchdam.UploadResponse{
+		NodeUUID:     res.NodeUUID,
+		Status:       "UPLOADED",
+		Blake3Hash:   t.fullHash,
+		RelativePath: res.RelativePath,
+	}, nil
+}
+
+func (t *tusRun) forget() {
+	t.url = ""
+	if t.onForget != nil {
+		t.onForget()
+	}
+}
+
+// abandon DELETEs an upload, best effort, on a context detached from ctx's
+// cancellation, so the partial stops holding one of the server's slots.
+func (t *tusRun) abandon(ctx context.Context, url string) {
+	tusAbandon(ctx, t.up, url)
+}
+
+func tusAbandon(ctx context.Context, up uploader, url string) {
+	if url == "" {
+		return
+	}
+	dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), tusDeleteTimeout)
+	defer cancel()
+	if err := up.TusDelete(dctx, url); err != nil {
+		slog.Warn("upload: could not delete an abandoned tus upload; the server expires it after 24 h idle", "err", err)
+	}
+}
+
+// tusResumable reports whether err is one a resume can get past: a network
+// error, a stall, or a transient status (401, 429, 5xx). Not a shutdown, a
+// hash mismatch, an unsupported server, a fatal status, or an upload whose
+// URL could not be recorded.
+func tusResumable(ctx context.Context, err error) bool {
+	if ctx.Err() != nil {
+		return false
+	}
+	switch {
+	case errors.Is(err, branchdam.ErrUploadHashMismatch),
+		errors.Is(err, branchdam.ErrTusUnsupported),
+		errors.Is(err, branchdam.ErrTusUploadRejected),
+		errors.Is(err, errTusNotPersisted),
+		errors.Is(err, errTusUnresolved):
+		return false
+	}
+	var httpErr *branchdam.HTTPError
+	return !errors.As(err, &httpErr) || httpErr.Classification() != branchdam.ClassificationFatal
+}

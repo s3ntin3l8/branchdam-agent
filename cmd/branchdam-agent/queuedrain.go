@@ -81,7 +81,7 @@ func runQueueDrainCmd(args []string) int {
 	// tray in front of it to skip the pass.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	passOpts := []ingest.DrainOption{ingest.WithUploadContext(ctx)}
+	passOpts := []ingest.DrainOption{ingest.WithUploadContext(ctx), ingest.WithResumableUploadMinBytes(cfg.Ingest.ResumableUploadMinBytes)}
 	if cfg.Ingest.PauseUploadOnMetered {
 		passOpts = append(passOpts, ingest.WithUploadGate(netgate.IsMetered))
 	}
