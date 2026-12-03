@@ -359,7 +359,7 @@ func drainUploadOne(uctx context.Context, up uploadDrainer, store *queue.Store, 
 		case errors.Is(err, errTusNotPersisted):
 			slog.Warn("drain: could not record the tus upload URL; the upload was abandoned before any byte was sent", "node", r.NodeUUID, "err", err)
 			return
-		case errors.Is(err, branchdam.ErrTusUploadRejected):
+		case errors.Is(err, branchdam.ErrTusUploadRejected), errors.Is(err, errTusBadOffset):
 			fail(err.Error()) // already DELETEd and forgotten
 			return
 		case errors.Is(err, branchdam.ErrTusUploadGone),

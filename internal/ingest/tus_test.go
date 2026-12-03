@@ -69,6 +69,14 @@ type tusFake struct {
 	staleHeads int
 	// checkFound makes check-content report a node for the queried hash.
 	checkFound bool
+	// checkState is the found node's lifecycleState (default ACTIVE).
+	checkState string
+	// headStatus, when non-zero, answers every HEAD with that status.
+	headStatus int
+	// headExtra is added to the offset every HEAD reports.
+	headExtra int64
+	// patchBody is the body sent with a patchStatus answer.
+	patchBody string
 }
 
 func newTusFake(t *testing.T) *tusFake {
@@ -154,7 +162,11 @@ func (f *tusFake) serve(w http.ResponseWriter, r *http.Request) {
 		// must never complete an upload.
 		res := map[string]any{"found": false, "possibleMatch": true, "nodeUuid": "srv-maybe"}
 		if f.checkFound {
-			res = map[string]any{"found": true, "possibleMatch": true, "nodeUuid": "srv-checked", "lifecycleState": "ACTIVE"}
+			state := f.checkState
+			if state == "" {
+				state = "ACTIVE"
+			}
+			res = map[string]any{"found": true, "possibleMatch": true, "nodeUuid": "srv-checked", "lifecycleState": state}
 			for _, u := range f.uploads {
 				if !f.noRelPath && blake3Bytes(u.data) == r.URL.Query().Get("fullHash") {
 					res["relativePath"] = tusFakeDir + u.filename
@@ -179,7 +191,11 @@ func (f *tusFake) serveUpload(w http.ResponseWriter, r *http.Request, id string)
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
-		off := int64(len(u.data))
+		if f.headStatus != 0 {
+			w.WriteHeader(f.headStatus)
+			return
+		}
+		off := int64(len(u.data)) + f.headExtra
 		if f.staleHeads > 0 {
 			f.staleHeads--
 			off = 0
@@ -209,7 +225,11 @@ func (f *tusFake) serveUpload(w http.ResponseWriter, r *http.Request, id string)
 		if f.patchStatus != nil {
 			if st := f.patchStatus(u); st != 0 {
 				f.patchBytes = append(f.patchBytes, 0)
+				if f.patchBody != "" {
+					w.Header().Set("Content-Type", "application/problem+json")
+				}
 				w.WriteHeader(st)
+				_, _ = io.WriteString(w, f.patchBody)
 				return
 			}
 		}
@@ -671,4 +691,55 @@ func TestDrainTusSavedURLSentAsSingleUpload(t *testing.T) {
 	if r := rowByNode(t, store, node); r.UploadStatus != queue.StatusDone || r.UploadResumeURL != "" {
 		t.Fatalf("row = %+v", r)
 	}
+}
+
+// TestDrainTusTerminalOutcomesDelete: an upload that can never complete --
+// a saved URL whose HEAD is refused, a fatal status on PATCH, an offset
+// beyond the file -- is DELETEd and the row fails; a trashed node found by
+// hash never completes a lost result.
+func TestDrainTusTerminalOutcomesDelete(t *testing.T) {
+	cases := []struct {
+		name  string
+		setup func(f *tusFake)
+	}{
+		{"HEAD 403", func(f *tusFake) { f.headStatus = http.StatusForbidden }},
+		{"offset beyond size", func(f *tusFake) { f.headExtra = int64(len(tusPayload)) }},
+		{"fatal PATCH 422", func(f *tusFake) {
+			f.patchStatus = func(*tusFakeUpload) int { return http.StatusUnprocessableEntity }
+			f.patchBody = `{"title":"Unprocessable Entity","status":422,"detail":"bad upload"}`
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			localRoot := filepath.Join(t.TempDir(), "local")
+			store, _ := openUploadQueue(t)
+			node, _ := queuedTusRow(t, store, localRoot)
+			f := newTusFake(t)
+			f.set(func(f *tusFake) { f.cuts = []int64{tusCut} })
+			now := time.Now()
+			drainTus(t, f, store, now, 1) // a saved URL with a partial
+
+			f.resetLog()
+			f.set(tc.setup)
+			drainTus(t, f, store, now.Add(time.Hour), 1)
+			if f.count("DELETE up1") != 1 {
+				t.Errorf("requests = %v, want a DELETE", f.log)
+			}
+			if r := rowByNode(t, store, node); r.UploadStatus != queue.StatusFailed || r.UploadResumeURL != "" {
+				t.Fatalf("row = %+v, want FAILED with no URL", r)
+			}
+		})
+	}
+
+	t.Run("trashed node by hash", func(t *testing.T) {
+		localRoot := filepath.Join(t.TempDir(), "local")
+		store, _ := openUploadQueue(t)
+		node, _ := queuedTusRow(t, store, localRoot)
+		f := newTusFake(t)
+		f.set(func(f *tusFake) { f.noResult, f.checkFound, f.checkState = true, true, "TRASHED" })
+		drainTus(t, f, store, time.Now(), 1)
+		if r := rowByNode(t, store, node); r.UploadStatus != queue.StatusPending || r.UploadResumeURL == "" {
+			t.Fatalf("row = %+v, want PENDING with its URL", r)
+		}
+	})
 }

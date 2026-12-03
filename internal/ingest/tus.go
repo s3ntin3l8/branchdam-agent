@@ -39,6 +39,10 @@ var errTusNotPersisted = errors.New("ingest: could not record the tus upload URL
 // report the node. The upload is not abandoned: the next attempt asks again.
 var errTusUnresolved = errors.New("ingest: the tus upload holds every byte, but the server has not reported its node yet")
 
+// errTusBadOffset: the server reports holding more bytes than the file has.
+// The upload can never complete; it is abandoned and the row fails.
+var errTusBadOffset = errors.New("ingest: tus server reports an offset beyond the file's size")
+
 // tusDeleteTimeout bounds a best-effort DELETE of an abandoned upload. It
 // runs detached from the caller's context, so a cancelled ingest still
 // frees its partial (the server holds at most 8 per device).
@@ -112,11 +116,14 @@ func (t *tusRun) run(ctx context.Context) (*branchdam.UploadResponse, error) {
 		case needHead:
 			off, err := t.up.TusOffset(ctx, t.url)
 			if err != nil {
-				if errors.Is(err, branchdam.ErrTusUploadGone) {
+				switch {
+				case errors.Is(err, branchdam.ErrTusUploadGone):
 					t.forget()
 					if !created {
 						continue // expired or unknown: start a fresh upload
 					}
+				case tusTerminal(err):
+					t.drop(ctx)
 				}
 				return nil, err
 			}
@@ -128,7 +135,8 @@ func (t *tusRun) run(ctx context.Context) (*branchdam.UploadResponse, error) {
 			// Every byte is already committed: a PATCH would only 409.
 			return t.resolve(ctx)
 		case offset > t.size:
-			return nil, fmt.Errorf("ingest: tus server reports offset %d beyond the file's %d bytes", offset, t.size)
+			t.drop(ctx)
+			return nil, fmt.Errorf("%w: %d of %d bytes", errTusBadOffset, offset, t.size)
 		}
 
 		resp, err := t.patch(ctx, offset)
@@ -147,9 +155,10 @@ func (t *tusRun) run(ctx context.Context) (*branchdam.UploadResponse, error) {
 			if created {
 				return nil, err
 			}
-		case errors.Is(err, branchdam.ErrTusUploadRejected):
-			t.abandon(ctx, t.url)
-			t.forget()
+		case tusTerminal(err):
+			// Rejected (400/403/413) or another fatal status: the upload
+			// can never complete, so free its slot.
+			t.drop(ctx)
 			return nil, err
 		case t.resumeTransient && !transientResumed && tusResumable(ctx, err):
 			slog.Info("upload: resuming an interrupted tus upload", "path", t.path, "err", err)
@@ -201,7 +210,8 @@ func (t *tusRun) resolve(ctx context.Context) (*branchdam.UploadResponse, error)
 	if err != nil {
 		return nil, fmt.Errorf("%w: check-content: %w", errTusUnresolved, err)
 	}
-	if !res.Found || res.NodeUUID == "" {
+	if !res.Found || res.NodeUUID == "" || !isLiveLifecycleState(res.LifecycleState) {
+		// A trashed node with these bytes is not this upload's result.
 		return nil, errTusUnresolved
 	}
 	slog.Info("upload: resolved a completed tus upload by its hash", "path", t.path, "node", res.NodeUUID)
@@ -211,6 +221,12 @@ func (t *tusRun) resolve(ctx context.Context) (*branchdam.UploadResponse, error)
 		Blake3Hash:   t.fullHash,
 		RelativePath: res.RelativePath,
 	}, nil
+}
+
+// drop abandons the upload in play and forgets its URL.
+func (t *tusRun) drop(ctx context.Context) {
+	t.abandon(ctx, t.url)
+	t.forget()
 }
 
 func (t *tusRun) forget() {
@@ -235,6 +251,23 @@ func tusAbandon(ctx context.Context, up uploader, url string) {
 	if err := up.TusDelete(dctx, url); err != nil {
 		slog.Warn("upload: could not delete an abandoned tus upload; the server expires it after 24 h idle", "err", err)
 	}
+}
+
+// tusTerminal reports whether a HEAD or PATCH error ends the upload for
+// good: a rejection (400/403/413), or any other status the classifier calls
+// fatal. Not a hash mismatch: the server then holds every byte, and the
+// node is reported for removal rather than the upload deleted.
+func tusTerminal(err error) bool {
+	if errors.Is(err, branchdam.ErrTusUploadRejected) {
+		return true
+	}
+	if errors.Is(err, branchdam.ErrUploadHashMismatch) ||
+		errors.Is(err, branchdam.ErrTusUploadGone) ||
+		errors.Is(err, branchdam.ErrTusOffsetMismatch) {
+		return false
+	}
+	var httpErr *branchdam.HTTPError
+	return errors.As(err, &httpErr) && httpErr.Classification() == branchdam.ClassificationFatal
 }
 
 // tusResumable reports whether err is one a resume can get past: a network
