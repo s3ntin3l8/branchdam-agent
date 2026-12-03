@@ -46,7 +46,7 @@ type tusFake struct {
 	uploads map[string]*tusFakeUpload
 	nextID  int
 	// Request log, one entry per request: "CREATE", "HEAD <id>",
-	// "PATCH <id> <offset>", "DELETE <id>", "UPLOAD", "CHECK".
+	// "PATCH <id> <offset>", "DELETE <id>", "UPLOAD", "CHECK <fullHash>".
 	log []string
 	// patchBytes is how many body bytes each PATCH added, in order.
 	patchBytes []int64
@@ -77,6 +77,17 @@ type tusFake struct {
 	headExtra int64
 	// patchBody is the body sent with a patchStatus answer.
 	patchBody string
+	// known maps a full BLAKE3 to the relativePath of a live node the
+	// server already holds: check-content reports it as found (without
+	// the relativePath under noRelPath). Checked before checkFound.
+	known map[string]string
+	// checkStatus, when non-zero, answers check-content with that status.
+	checkStatus int
+	// checkDrop drops every check-content connection (a transport error).
+	checkDrop bool
+	// maybeRel answers check-content found:false, possibleMatch:true with a
+	// node and this safe relativePath: never a hit.
+	maybeRel string
 }
 
 func newTusFake(t *testing.T) *tusFake {
@@ -157,11 +168,38 @@ func (f *tusFake) serve(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(resp)
 	case r.URL.Path == "/api/v1/agent/check-content":
-		f.record("CHECK")
+		hash := r.URL.Query().Get("fullHash")
+		f.record("CHECK " + hash)
+		if f.checkDrop {
+			conn, _, err := w.(http.Hijacker).Hijack()
+			if err != nil {
+				f.t.Errorf("hijack: %v", err)
+				return
+			}
+			_ = conn.Close()
+			return
+		}
+		if f.checkStatus != 0 {
+			w.WriteHeader(f.checkStatus)
+			return
+		}
 		// Not found, but a pre-screen-style possible match with a node:
 		// must never complete an upload.
 		res := map[string]any{"found": false, "possibleMatch": true, "nodeUuid": "srv-maybe"}
-		if f.checkFound {
+		if f.maybeRel != "" {
+			res["relativePath"] = f.maybeRel
+			res["lifecycleState"] = "ACTIVE"
+		}
+		if rel, ok := f.known[hash]; ok && hash != "" {
+			state := f.checkState
+			if state == "" {
+				state = "ACTIVE"
+			}
+			res = map[string]any{"found": true, "possibleMatch": true, "nodeUuid": "srv-known", "lifecycleState": state}
+			if !f.noRelPath {
+				res["relativePath"] = rel
+			}
+		} else if f.checkFound {
 			state := f.checkState
 			if state == "" {
 				state = "ACTIVE"
@@ -420,8 +458,9 @@ func TestDrainTusResultUnknown(t *testing.T) {
 	now := time.Now()
 	drainTus(t, f, store, now, 1)
 	r := rowByNode(t, store, node)
-	if f.count("CHECK") != 1 || r.UploadStatus != queue.StatusPending || r.UploadResumeURL == "" || r.UploadAttempts != 1 {
-		t.Fatalf("unresolved: row = %+v log = %v, want PENDING with its URL after one check-content", r, f.log)
+	// Two lookups: the pre-screen before the create, the resolve after it.
+	if f.count("CHECK") != 2 || r.UploadStatus != queue.StatusPending || r.UploadResumeURL == "" || r.UploadAttempts != 1 {
+		t.Fatalf("unresolved: row = %+v log = %v, want PENDING with its URL after two check-contents", r, f.log)
 	}
 
 	f.resetLog()
@@ -639,7 +678,9 @@ func TestIngestTusOnlineInterrupt(t *testing.T) {
 		if fr.Err != nil || fr.NodeUUID != "srv-checked" {
 			t.Fatalf("Err = %v node = %q log = %v", fr.Err, fr.NodeUUID, f.log)
 		}
-		if f.count("PATCH") != 1 || f.count("CHECK") != 1 || f.count("DELETE") != 0 || f.count("UPLOAD") != 0 {
+		// Two lookups: the pre-screen before the create (no relativePath
+		// yet: fall through) and the resolve after the final PATCH.
+		if f.count("PATCH") != 1 || f.count("CHECK") != 2 || f.count("DELETE") != 0 || f.count("UPLOAD") != 0 {
 			t.Fatalf("requests = %v", f.log)
 		}
 		want := filepath.Join(localRoot, "2026", "2026-08-29", "IMG_0001.JPG")

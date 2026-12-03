@@ -102,7 +102,7 @@ description: Correctness invariants for branchdam-agent (SD-card ingest, dual-wr
 ## Ingest extras
 
 - **Never overwrite or delete a file the agent did not create.** `CopyToArchive` hitting a conflicting archive file ends the row in terminal `archive_copy FAILED`; offline ingest takes the next suffix instead of removing an unclaimed destination file; upload never overwrites a different local file at `relativePath`.
-- **Content dedup** (`checkContentDedup`, invariant 16) runs after the copy and before `Verify`, on in-flight hashes, with a per-file timeout (5 s online, 2 s offline); every failure falls open. Upload mode runs no `checkContentDedup` and relies on the server's `DEDUPLICATED`. The offline fallback when the NAS is unreachable is gated on `queueReader != nil`.
+- **Content dedup** (`checkContentDedup`, invariant 16) runs after the copy and before `Verify`, on in-flight hashes, with a per-file timeout (5 s online, 2 s offline); every failure falls open. Upload mode runs no `checkContentDedup` and relies on the server's `DEDUPLICATED`, except for a file routed through tus: before creating the upload (and only with no saved resume URL), `tusPreScreen` sends the in-flight `fullHash` to check-content. A live `found` with a safe `relativePath` is handled as `DEDUPLICATED`; anything else falls open to tus. It shares the pass's `dedupState` latch and the `preflightTimeoutSecs` bound, where `-1` disables it. The offline fallback when the NAS is unreachable is gated on `queueReader != nil`.
 
 ## Self-update (`internal/selfupdate`, `cmd/branchdam-agent`)
 

@@ -480,6 +480,16 @@ files keep the single-request upload. Both paths read the verified local copy, o
 seeked to the offset for every `PATCH` -- never the card (invariant 1) -- and send its BLAKE3 as
 the upload's `blake3` metadata.
 
+- **Pre-screen (`tusPreScreen`, invariant 16).** A single-request upload is deduplicated before the
+  server reads the body, but a tus upload only at completion. So before *creating* a tus upload,
+  online and queued, the agent asks `check-content` with the BLAKE3 alone. A definitive `found` with
+  a node in a live state and a safe `relativePath` is handled as a `200 DEDUPLICATED`: no tus
+  request is sent, and the copy is placed (or the row finished) as for any completion. Anything
+  else falls through to the tus upload: an error, a timeout, not found, `possibleMatch` alone, or no
+  `relativePath` (a server without branchdam#832). The request is bounded by
+  `ingest.preflightTimeoutSecs` (5 s online, 2 s in Drain; `-1` disables it), and a transport
+  error, `404`/`501`, `401`/`403` or `429` skips it for the rest of the pass. A queued row with a
+  saved URL resumes without asking.
 - **Queued uploads (`drainUploadOne`) resume across passes and restarts.** The upload is created and
   its URL written to the row's `upload_resume_url` (`SetUploadResumeURL`) *before* the first byte is
   sent (invariant 3); if that write fails the upload is DELETEd and the row is retried next pass

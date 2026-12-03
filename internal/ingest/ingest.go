@@ -328,7 +328,9 @@ func (e *Engine) IngestCard(ctx context.Context, cardRoot string) (CardResult, e
 			// uploadStream mode (upload.go): sidecars wait for every
 			// master so they can follow it. checkContentDedup does not
 			// run: the server dedups by the X-Blake3-Hash the upload
-			// carries, computed in flight from the single card read.
+			// carries, computed in flight from the single card read; a
+			// file sent over tus is pre-screened by its full hash first
+			// (tusPreScreen), since tus dedups only at completion.
 			if isSidecarExt(extNoDot(path)) {
 				upload.sidecars = append(upload.sidecars, path)
 				return nil
@@ -933,10 +935,7 @@ func (e *Engine) contentCheckCall(ctx context.Context, defaultTimeoutSecs int) (
 	if !ok {
 		return nil, false
 	}
-	timeout := time.Duration(defaultTimeoutSecs) * time.Second
-	if e.Ingest.PreflightTimeoutSecs > 0 {
-		timeout = time.Duration(e.Ingest.PreflightTimeoutSecs) * time.Second
-	}
+	timeout := preflightTimeout(e.Ingest.PreflightTimeoutSecs, defaultTimeoutSecs)
 	return func(q branchdam.ContentCheckQuery) (branchdam.ContentCheckResult, error) {
 		cCtx, cancel := context.WithTimeout(ctx, timeout)
 		defer cancel()

@@ -115,10 +115,15 @@ type queueDrainer struct {
 	// which a queued upload goes over tus (ingest.WithResumableUploadMinBytes;
 	// 0 is the default, negative disables tus).
 	resumableMinBytes int64
+	// preflightTimeoutSecs is ingest.preflightTimeoutSecs: the bound on
+	// the check-content pre-screen before a queued tus upload
+	// (ingest.WithPreflightTimeoutSecs; 0 is the default, negative
+	// disables it).
+	preflightTimeoutSecs int
 }
 
 func (d *queueDrainer) Drain(ctx context.Context) (tray.DrainSummary, error) {
-	opts := []ingest.DrainOption{ingest.WithResumableUploadMinBytes(d.resumableMinBytes)}
+	opts := []ingest.DrainOption{ingest.WithResumableUploadMinBytes(d.resumableMinBytes), ingest.WithPreflightTimeoutSecs(d.preflightTimeoutSecs)}
 	if d.uploadCtx != nil {
 		opts = append(opts, ingest.WithUploadContext(d.uploadCtx))
 	}

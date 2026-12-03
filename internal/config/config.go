@@ -530,6 +530,9 @@ type IngestConfig struct {
 	// DefaultPreflightTimeoutSecs (5s) and offline ingest defaults to
 	// DefaultOfflinePreflightTimeoutSecs (2s). It bounds each request (the
 	// fast-hash pre-screen and, on a possible match, the full-hash confirm).
+	// It also bounds the full-hash lookup upload mode makes before creating
+	// a tus upload (online, and in Drain where the default is
+	// DefaultOfflinePreflightTimeoutSecs).
 	// Set to -1 to disable the check entirely (server-side dedup is still active).
 	PreflightTimeoutSecs int `yaml:"preflightTimeoutSecs"`
 	// PauseUploadOnMetered defers network-touching operations (upload-stream bytes,

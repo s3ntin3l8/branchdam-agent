@@ -142,6 +142,9 @@ type drainOptions struct {
 	// resumableMinBytes is config.IngestConfig.ResumableUploadMinBytes for
 	// the upload phase (see WithResumableUploadMinBytes); 0 is the default.
 	resumableMinBytes int64
+	// preflightTimeoutSecs is config.IngestConfig.PreflightTimeoutSecs for
+	// the tus pre-screen (see WithPreflightTimeoutSecs); 0 is the default.
+	preflightTimeoutSecs int
 }
 
 // WithUploadContext bounds Drain's upload phase with ctx instead of the
@@ -171,6 +174,15 @@ func WithUploadGate(gate func() (metered bool, err error)) DrainOption {
 // tus). Without the option the default applies.
 func WithResumableUploadMinBytes(n int64) DrainOption {
 	return func(o *drainOptions) { o.resumableMinBytes = n }
+}
+
+// WithPreflightTimeoutSecs bounds the check-content pre-screen Drain's
+// upload phase runs before creating a tus upload (one with no saved URL):
+// config.IngestConfig.PreflightTimeoutSecs, with the same meaning (0 is
+// config.DefaultOfflinePreflightTimeoutSecs, negative disables the
+// pre-screen). Without the option the default applies.
+func WithPreflightTimeoutSecs(n int) DrainOption {
+	return func(o *drainOptions) { o.preflightTimeoutSecs = n }
 }
 
 // WithDrainProgress reports byte-progress samples during Drain's phase 2

@@ -66,8 +66,9 @@ ingest:
   requireUnbuffered: false
   # Per-request timeout for the content dedup check against the server
   # (GET /api/v1/agent/check-content), run on the hashes computed while
-  # copying. Defaults to 5 seconds when <= 0 (2s in offline mode). Set to -1
-  # to disable the check entirely.
+  # copying, and for the same lookup before a tus upload in upload mode.
+  # Defaults to 5 seconds when <= 0 (2s in offline mode and in the queue
+  # drain). Set to -1 to disable the check entirely.
   # preflightTimeoutSecs: 5
   # Defer upload-stream bytes and queue drain HTTP calls when on a metered
   # or hotspot connection (e.g. cellular, tethered). A deferred upload keeps
