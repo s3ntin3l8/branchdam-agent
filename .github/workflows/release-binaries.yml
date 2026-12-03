@@ -309,7 +309,7 @@ jobs:
           # v3 defaults to bundle output and ignores the detached .sig/.cert
           # flags consumed by internal/selfupdate. Keep that wire contract
           # stable until the updater intentionally migrates to bundles.
-          cosign-release: v2.6.1
+          cosign-release: v2.6.5
       - name: Sign release assets (Sigstore keyless)
         run: |
           set -euo pipefail

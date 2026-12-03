@@ -141,8 +141,8 @@ func TestReleaseWorkflowMatchesUpdaterAttestationContract(t *testing.T) {
 		t.Fatal("release workflow is missing attest job")
 	}
 	install, _ := workflowStep(t, attest, "Install cosign")
-	if got := fmt.Sprint(install.With["cosign-release"]); got != "v2.6.1" {
-		t.Errorf("cosign-release = %q, want v2.6.1", got)
+	if got := fmt.Sprint(install.With["cosign-release"]); got != "v2.6.5" {
+		t.Errorf("cosign-release = %q, want v2.6.5", got)
 	}
 	sign, signIndex := workflowStep(t, attest, "Sign release assets (Sigstore keyless)")
 	for _, want := range []string{
