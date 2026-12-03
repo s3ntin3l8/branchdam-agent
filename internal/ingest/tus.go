@@ -92,7 +92,11 @@ func tusPreScreen(ctx context.Context, checker contentChecker, timeout time.Dura
 		dedup.noteError(err)
 		return nil
 	}
-	if !res.Found || res.NodeUUID == "" || !isLiveLifecycleState(res.LifecycleState) {
+	if !res.Found || res.NodeUUID == "" {
+		return nil
+	}
+	if !isLiveLifecycleState(res.LifecycleState) {
+		slog.Info("upload: the server holds this file in a node that is not live; uploading over tus", "path", path, "node", res.NodeUUID, "lifecycleState", res.LifecycleState)
 		return nil
 	}
 	if _, err := safeRelativePath(res.RelativePath); err != nil {

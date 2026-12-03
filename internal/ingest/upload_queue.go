@@ -360,8 +360,17 @@ func drainUploadOne(uctx context.Context, up uploadDrainer, store *queue.Store, 
 		// resumes instead -- the server already has part of it.
 		if r.UploadResumeURL == "" {
 			if hit := tusPreScreen(uctx, ts.checker, ts.preflight, &ts.dedup, r.LocalPath, r.FullHash); hit != nil {
-				finishDrainedUpload(durable, store, r, hit, stats, fail)
-				return
+				// A hit sends no bytes, so the server's check of the
+				// BLAKE3 never runs, and the size/mtime tripwire above
+				// misses a same-size rewrite. Re-hash the copy before
+				// accepting the hit; on a mismatch or error, upload it
+				// over tus, whose hash check fails the row as before.
+				vr, verr := Verify(r.LocalPath, r.FullHash)
+				if verr == nil && vr.Verified {
+					finishDrainedUpload(durable, store, r, hit, stats, fail)
+					return
+				}
+				slog.Warn("drain: the server already holds this file, but the local copy no longer matches its recorded BLAKE3; uploading over tus", "node", r.NodeUUID, "path", r.LocalPath, "err", verr)
 			}
 		}
 		resp, err := drainTusUpload(uctx, up, store, r, opts, ts, onBytes)

@@ -489,7 +489,9 @@ the upload's `blake3` metadata.
   `relativePath` (a server without branchdam#832). The request is bounded by
   `ingest.preflightTimeoutSecs` (5 s online, 2 s in Drain; `-1` disables it), and a transport
   error, `404`/`501`, `401`/`403` or `429` skips it for the rest of the pass. A queued row with a
-  saved URL resumes without asking.
+  saved URL resumes without asking. A queued hit is accepted only after the local copy is re-hashed
+  (`Verify`) against the row's recorded BLAKE3; a mismatch falls through to the tus upload, whose
+  server-side hash check fails the row.
 - **Queued uploads (`drainUploadOne`) resume across passes and restarts.** The upload is created and
   its URL written to the row's `upload_resume_url` (`SetUploadResumeURL`) *before* the first byte is
   sent (invariant 3); if that write fails the upload is DELETEd and the row is retried next pass

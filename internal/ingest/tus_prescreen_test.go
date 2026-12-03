@@ -177,6 +177,43 @@ func TestDrainTusPreScreenHit(t *testing.T) {
 	}
 }
 
+// TestDrainTusPreScreenRewrittenCopy: a queued copy rewritten with the same
+// size and mtime since it was queued slips past the stat tripwire; a
+// pre-screen hit on the recorded hash must not finish the row from it. The
+// copy is re-hashed, the hit is refused, and the file goes over tus, whose
+// hash check fails the row; the rewritten copy never reaches the server's
+// relativePath.
+func TestDrainTusPreScreenRewrittenCopy(t *testing.T) {
+	localRoot := filepath.Join(t.TempDir(), "local")
+	store, _ := openUploadQueue(t)
+	node, local := queuedTusRow(t, store, localRoot)
+	info, err := os.Stat(local)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rewritten := []byte(tusPayload)
+	rewritten[0] ^= 0xff
+	if err := os.WriteFile(local, rewritten, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(local, info.ModTime(), info.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	f := newTusFake(t)
+	f.set(func(f *tusFake) { f.known = map[string]string{blake3Bytes([]byte(tusPayload)): preScreenRel} })
+	stats := drainTus(t, f, store, time.Now(), 1)
+	if f.count("CHECK") < 1 || f.count("CREATE") != 1 {
+		t.Fatalf("requests = %v, want the hit refused and a tus upload", f.log)
+	}
+	r := rowByNode(t, store, node)
+	if stats.UploadsDone != 0 || r.UploadStatus == queue.StatusDone || r.ServerNodeUUID == "srv-known" {
+		t.Fatalf("row = %+v stats = %+v, want the row not finished from the pre-screen", r, stats)
+	}
+	if _, err := os.Stat(filepath.Join(localRoot, filepath.FromSlash(preScreenRel))); !os.IsNotExist(err) {
+		t.Errorf("the rewritten copy must not be placed at the server's path: %v", err)
+	}
+}
+
 // TestDrainTusPreScreenFallsThrough: not found, a 500, or a hit without
 // relativePath uploads the queued row over tus as before.
 func TestDrainTusPreScreenFallsThrough(t *testing.T) {
