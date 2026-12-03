@@ -106,19 +106,9 @@ func newUploadHTTPClient() *http.Client {
 // response headers do not arrive within DefaultUploadResponseTimeout of
 // the body being sent.
 func (c *Client) Upload(ctx context.Context, body io.Reader, opts UploadOptions) (*UploadResponse, error) {
-	if opts.SourcePathHash != "" {
-		h := strings.ToLower(strings.TrimSpace(opts.SourcePathHash))
-		if len(h) != 64 || !isHex(h) {
-			return nil, fmt.Errorf("branchdam: invalid SourcePathHash: must be 64 lowercase hex characters")
-		}
-		opts.SourcePathHash = h
-	}
-	if opts.Blake3Hash != "" {
-		h := strings.ToLower(strings.TrimSpace(opts.Blake3Hash))
-		if len(h) != 64 || !isHex(h) {
-			return nil, fmt.Errorf("branchdam: invalid Blake3Hash: must be 64 lowercase hex characters")
-		}
-		opts.Blake3Hash = h
+	opts, err := normalizeUploadHashes(opts)
+	if err != nil {
+		return nil, err
 	}
 	if body == nil {
 		body = http.NoBody

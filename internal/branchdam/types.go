@@ -21,7 +21,7 @@ import "encoding/json"
 // the fixtures call for; TestContractSourceMatchesContractVersion fails if
 // the two disagree, and conformance_test.go asserts it matches the committed
 // golden fixture.
-const ContractVersion = "branchdam@6db0cfaf2f8daa493ebe177c11170bd6fe2715a1"
+const ContractVersion = "branchdam@c89f87cb7dfa50919c30373983994312cdd15da6"
 
 // Event type constants, matching the event_queue.event_type CHECK
 // constraint (internal/agent/types.go in branchdam).
@@ -357,10 +357,10 @@ type NodeStatusResponse struct {
 // ContentCheckResult is the response body for GET /api/v1/agent/check-content.
 //
 // Found is true only for a definitive full-hash match, and only then are
-// NodeUUID, FilePath and LifecycleState set. PossibleMatch answers the fast
-// pre-screen (a fastHash, and size when both sides know it, matches a live
-// ACTIVE or HIDDEN node); on a full-hash request it mirrors Found. Servers
-// predating the pre-screen never send it.
+// NodeUUID, FilePath, LifecycleState and RelativePath set. PossibleMatch
+// answers the fast pre-screen (a fastHash, and size when both sides know
+// it, matches a live ACTIVE or HIDDEN node); on a full-hash request it
+// mirrors Found. Servers predating the pre-screen never send it.
 type ContentCheckResult struct {
 	Found          bool   `json:"found"`
 	PossibleMatch  bool   `json:"possibleMatch"`
@@ -368,6 +368,10 @@ type ContentCheckResult struct {
 	FilePath       string `json:"filePath,omitempty"`
 	LifecycleState string `json:"lifecycleState,omitempty"`
 	IndexingStatus string `json:"indexingStatus,omitempty"`
+	// RelativePath is the found node's path relative to its storage
+	// location root (branchdam#832), set only when Found. Servers before
+	// it never send it.
+	RelativePath string `json:"relativePath,omitempty"`
 }
 
 // AgentScratchStorageDTO mirrors the scratchStorage sub-object of
