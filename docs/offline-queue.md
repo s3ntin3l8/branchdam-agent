@@ -417,6 +417,16 @@ one step, `upload_status` (`PENDING` → `DONE` \| `FAILED`); `node_created`, `a
   its master's row (`master_node_uuid`, `sidecar_tail`, `sidecar_by_name`) and Drain names it from
   the master's `server_relative_path` -- the same rule as a card re-insert. A sidecar whose master
   was deferred *without* a row is not queued either: a row would upload it detached.
+- **Resume URL (schema v5).** `upload_resume_url` holds the tus upload URL
+  (`…/api/v1/agent/uploads/tus/<id>`) of a `PENDING` row's upload in progress, so a resumed Drain
+  can continue it after a restart; `''` means "no upload in progress" and is what every row
+  written before v5 migrates to. `SetUploadResumeURL` writes it only on a `PENDING` upload row and
+  errors when no row matched; `ClearUploadResumeURL` empties it and is idempotent;
+  `MarkUploadDone`, `MarkUploadFailed` and the upload reset of `ResetFailed`/`ResetFailedNode` empty
+  it in the same `UPDATE`, so a `PENDING` row's URL is either live or empty. *Rollback:* an older
+  binary on a v5 database ignores the column, so a row it finishes with its own `MarkUploadDone`
+  keeps its URL on a `DONE` row. That is harmless: nothing reads the URL of a non-`PENDING` row,
+  and the server reclaims the partial upload after 24 h.
 - **Drain's upload phase** runs last in a pass, for `MEDIA` and `SIDECAR` rows alike. A row is held
   back while a sidecar's master is still `PENDING` (including while it backs off) and fails with it
   if the master `FAILED`. Before streaming it re-stats the local copy: a size or mtime that differs
