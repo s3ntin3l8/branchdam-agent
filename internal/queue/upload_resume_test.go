@@ -234,3 +234,39 @@ func TestClearUploadResumeURLIsIdempotent(t *testing.T) {
 		t.Errorf("ClearUploadResumeURL changed upload_status to %s", r.UploadStatus)
 	}
 }
+
+// TestResetFailedClearsUploadResumeURL: a FAILED row can still carry a URL
+// when an older binary (a self-update rollback) failed it with its own
+// MarkUploadFailed, which has no such SET. ResetFailed must not re-queue
+// that row to PENDING -- the one state Drain reads the URL in -- with a
+// URL whose partial the server may already have reclaimed.
+func TestResetFailedClearsUploadResumeURL(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+	for _, id := range []string{"all", "node"} {
+		if err := s.InsertPending(ctx, uploadRecord(id, id+".jpg")); err != nil {
+			t.Fatal(err)
+		}
+		// What an older binary leaves behind: FAILED, URL still set.
+		if _, err := s.db.ExecContext(ctx,
+			`UPDATE queue_nodes SET upload_status = ?, upload_resume_url = ? WHERE node_uuid = ?`,
+			StatusFailed, testResumeURL, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if c, err := s.ResetFailedNode(ctx, "node"); err != nil || c.Uploads != 1 {
+		t.Fatalf("ResetFailedNode: counts=%+v err=%v", c, err)
+	}
+	if c, err := s.ResetFailed(ctx); err != nil || c.Uploads != 1 {
+		t.Fatalf("ResetFailed: counts=%+v err=%v", c, err)
+	}
+	for _, id := range []string{"all", "node"} {
+		r, _, _ := s.ByNodeUUID(ctx, id)
+		if r.UploadStatus != StatusPending {
+			t.Errorf("%s: upload_status = %s, want PENDING", id, r.UploadStatus)
+		}
+		if r.UploadResumeURL != "" {
+			t.Errorf("%s: UploadResumeURL = %q, want empty", id, r.UploadResumeURL)
+		}
+	}
+}

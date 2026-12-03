@@ -909,7 +909,8 @@ WHERE rebase_status = ?`+nodeFilter,
 	}
 
 	res, err = tx.ExecContext(ctx,
-		`UPDATE queue_nodes SET upload_status = ?, upload_attempts = 0, upload_next_attempt_unix = 0
+		`UPDATE queue_nodes SET upload_status = ?, upload_attempts = 0, upload_next_attempt_unix = 0,
+    upload_resume_url = ''
 WHERE upload_status = ?`+nodeFilter,
 		StatusPending, StatusFailed, nodeUUID, nodeUUID)
 	if err != nil {

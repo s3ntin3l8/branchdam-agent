@@ -422,7 +422,8 @@ one step, `upload_status` (`PENDING` → `DONE` \| `FAILED`); `node_created`, `a
   can continue it after a restart; `''` means "no upload in progress" and is what every row
   written before v5 migrates to. `SetUploadResumeURL` writes it only on a `PENDING` upload row and
   errors when no row matched; `ClearUploadResumeURL` empties it and is idempotent;
-  `MarkUploadDone` and `MarkUploadFailed` empty it in the same `UPDATE`. *Rollback:* an older
+  `MarkUploadDone`, `MarkUploadFailed` and the upload reset of `ResetFailed`/`ResetFailedNode` empty
+  it in the same `UPDATE`, so a `PENDING` row's URL is either live or empty. *Rollback:* an older
   binary on a v5 database ignores the column, so a row it finishes with its own `MarkUploadDone`
   keeps its URL on a `DONE` row. That is harmless: nothing reads the URL of a non-`PENDING` row,
   and the server reclaims the partial upload after 24 h.
