@@ -186,6 +186,11 @@ func (e *Engine) reconcileQueuedUpload(ctx context.Context, it uploadItem, w Wri
 	if !found {
 		return
 	}
+	if rec.UploadResumeURL != "" && e.Uploader != nil {
+		// The row's own tus upload, from an earlier Drain pass, is moot now:
+		// free its slot rather than leave it to the server's expiry.
+		tusAbandon(durable, e.Uploader, rec.UploadResumeURL)
+	}
 	localPath := rec.LocalPath
 	if movedFrom != "" && rec.LocalPath == movedFrom {
 		localPath = finalLocal
@@ -365,6 +370,16 @@ func drainUploadOne(uctx context.Context, up uploadDrainer, store *queue.Store, 
 		default:
 			handleDrainUploadErr(err, fail, attempt)
 			return
+		}
+	}
+
+	if r.UploadResumeURL != "" {
+		// A tus upload from an earlier pass that this one sends as a single
+		// request (the threshold was raised, tus disabled, or the server no
+		// longer has tus): free its slot. Already gone is fine.
+		tusAbandon(uctx, up, r.UploadResumeURL)
+		if cerr := store.ClearUploadResumeURL(durable, r.NodeUUID); cerr != nil {
+			slog.Warn("drain: could not clear an abandoned tus upload URL", "node", r.NodeUUID, "err", cerr)
 		}
 	}
 

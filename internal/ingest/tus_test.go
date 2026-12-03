@@ -150,7 +150,9 @@ func (f *tusFake) serve(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(resp)
 	case r.URL.Path == "/api/v1/agent/check-content":
 		f.record("CHECK")
-		res := map[string]any{"found": false, "possibleMatch": false}
+		// Not found, but a pre-screen-style possible match with a node:
+		// must never complete an upload.
+		res := map[string]any{"found": false, "possibleMatch": true, "nodeUuid": "srv-maybe"}
 		if f.checkFound {
 			res = map[string]any{"found": true, "possibleMatch": true, "nodeUuid": "srv-checked", "lifecycleState": "ACTIVE"}
 			for _, u := range f.uploads {
@@ -598,7 +600,8 @@ func TestIngestTusOnlineRouting(t *testing.T) {
 			localRoot := filepath.Join(t.TempDir(), "local")
 			f := newTusFake(t)
 			f.set(func(f *tusFake) { f.noTus = tc.noTus })
-			files := ingestTusCard(t, tusEngine(f, localRoot, tc.minBytes), "IMG_0001.JPG", "IMG_0002.JPG")
+			e := tusEngine(f, localRoot, tc.minBytes)
+			files := ingestTusCard(t, e, "IMG_0001.JPG", "IMG_0002.JPG")
 			for _, fr := range files {
 				if fr.Err != nil {
 					t.Errorf("%s: %v", fr.SourcePath, fr.Err)
@@ -606,6 +609,12 @@ func TestIngestTusOnlineRouting(t *testing.T) {
 			}
 			if f.count("UPLOAD") != 2 || f.count("CREATE") != tc.wantCreate || f.count("PATCH") != 0 {
 				t.Fatalf("requests = %v", f.log)
+			}
+			// The latch is per pass: the next card asks the server again.
+			f.resetLog()
+			ingestTusCard(t, e, "IMG_0003.JPG")
+			if f.count("CREATE") != tc.wantCreate {
+				t.Errorf("second pass requests = %v, want %d create(s)", f.log, tc.wantCreate)
 			}
 		})
 	}
@@ -640,5 +649,26 @@ func TestIngestTusOnlineRejectedDeletes(t *testing.T) {
 	}
 	if f.count("PATCH") != 1 || f.count("DELETE up1") != 1 || f.count("HEAD") != 0 {
 		t.Fatalf("requests = %v", f.log)
+	}
+}
+
+// TestDrainTusSavedURLSentAsSingleUpload: a row with a saved URL that this
+// pass sends as one request (tus since disabled) DELETEs the partial first.
+func TestDrainTusSavedURLSentAsSingleUpload(t *testing.T) {
+	localRoot := filepath.Join(t.TempDir(), "local")
+	store, _ := openUploadQueue(t)
+	node, _ := queuedTusRow(t, store, localRoot)
+	f := newTusFake(t)
+	f.set(func(f *tusFake) { f.cuts = []int64{tusCut} })
+	now := time.Now()
+	drainTus(t, f, store, now, 1)
+
+	f.resetLog()
+	drainTus(t, f, store, now.Add(time.Hour), -1)
+	if f.count("DELETE up1") != 1 || f.count("UPLOAD") != 1 || f.count("PATCH") != 0 {
+		t.Fatalf("requests = %v, want a DELETE and one single-request upload", f.log)
+	}
+	if r := rowByNode(t, store, node); r.UploadStatus != queue.StatusDone || r.UploadResumeURL != "" {
+		t.Fatalf("row = %+v", r)
 	}
 }
