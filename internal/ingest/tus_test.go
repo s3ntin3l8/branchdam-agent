@@ -541,6 +541,35 @@ func TestDrainTusThresholdAndOldServer(t *testing.T) {
 	}
 }
 
+// TestDrainTusOldServerLatchesForPass: the first create's 404 latches tus
+// off for the rest of the Drain pass, so a second at-or-above-threshold row
+// goes straight to /upload without another create.
+func TestDrainTusOldServerLatchesForPass(t *testing.T) {
+	localRoot := filepath.Join(t.TempDir(), "local")
+	store, _ := openUploadQueue(t)
+	card := filepath.Join(t.TempDir(), "card")
+	writeUploadCardFile(t, card, "IMG_0001.JPG", tusPayload+"1", time.Time{})
+	writeUploadCardFile(t, card, "IMG_0002.JPG", tusPayload+"2", time.Time{})
+	files := ingestOne(t, meteredQueueEngine(t, localRoot, store), card)
+	if len(files) != 2 {
+		t.Fatalf("files = %+v", files)
+	}
+	f := newTusFake(t)
+	f.set(func(f *tusFake) { f.noTus = true })
+	stats := drainTus(t, f, store, time.Now(), 1)
+	if f.count("CREATE") != 1 || f.count("UPLOAD") != 2 || f.count("PATCH") != 0 {
+		t.Fatalf("requests = %v, want one create and two single-request uploads", f.log)
+	}
+	if stats.UploadsDone != 2 {
+		t.Fatalf("stats = %+v", stats)
+	}
+	for _, fr := range files {
+		if r := rowByNode(t, store, fr.UploadQueueID); r.UploadStatus != queue.StatusDone {
+			t.Errorf("row = %+v", r)
+		}
+	}
+}
+
 // tusEngine is an upload-mode engine on the real client against f.
 func tusEngine(f *tusFake, localRoot string, minBytes int64) *Engine {
 	e := NewEngine(f.client(), "test-agent", config.IngestConfig{
@@ -596,6 +625,39 @@ func TestIngestTusOnlineInterrupt(t *testing.T) {
 		}
 		if f.count("PATCH") != 2 || f.count("DELETE up1") != 1 {
 			t.Fatalf("requests = %v, want two PATCHes and a DELETE", f.log)
+		}
+		noAgentTemps(t, localRoot)
+	})
+	// A committed final PATCH without result headers resolves by hash: only
+	// a live found node completes the file, and the fully committed upload
+	// is never DELETEd.
+	t.Run("result unknown, found", func(t *testing.T) {
+		localRoot := filepath.Join(t.TempDir(), "local")
+		f := newTusFake(t)
+		f.set(func(f *tusFake) { f.noResult, f.checkFound = true, true })
+		fr := ingestTusCard(t, tusEngine(f, localRoot, 1), "IMG_0001.JPG")[0]
+		if fr.Err != nil || fr.NodeUUID != "srv-checked" {
+			t.Fatalf("Err = %v node = %q log = %v", fr.Err, fr.NodeUUID, f.log)
+		}
+		if f.count("PATCH") != 1 || f.count("CHECK") != 1 || f.count("DELETE") != 0 || f.count("UPLOAD") != 0 {
+			t.Fatalf("requests = %v", f.log)
+		}
+		want := filepath.Join(localRoot, "2026", "2026-08-29", "IMG_0001.JPG")
+		if fr.LocalPath != want {
+			t.Errorf("LocalPath = %q, want %q", fr.LocalPath, want)
+		}
+		noAgentTemps(t, localRoot)
+	})
+	t.Run("result unknown, not found", func(t *testing.T) {
+		localRoot := filepath.Join(t.TempDir(), "local")
+		f := newTusFake(t)
+		f.set(func(f *tusFake) { f.noResult = true })
+		fr := ingestTusCard(t, tusEngine(f, localRoot, 1), "IMG_0001.JPG")[0]
+		if fr.Err == nil {
+			t.Fatalf("want an error; node = %q log = %v", fr.NodeUUID, f.log)
+		}
+		if f.count("CHECK") < 1 || f.count("DELETE") != 0 || f.count("UPLOAD") != 0 {
+			t.Fatalf("requests = %v", f.log)
 		}
 		noAgentTemps(t, localRoot)
 	})
