@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/s3ntin3l8/branchdam-agent/internal/branchdam"
+	"github.com/s3ntin3l8/branchdam-agent/internal/config"
 	"github.com/s3ntin3l8/branchdam-agent/internal/queue"
 )
 
@@ -226,6 +227,9 @@ type uploadDrainer = uploader
 // A row of at least the resumable threshold (WithResumableUploadMinBytes)
 // goes over tus, its upload URL recorded on the row before the first byte
 // (drainTusUpload) so the next pass resumes it from the server's offset.
+// A row with no saved URL is first pre-screened with check-content
+// (tusPreScreen, bounded by WithPreflightTimeoutSecs): a file the server
+// already holds is finished as DEDUPLICATED without sending it.
 //
 // uploadCtx bounds the streaming itself and is deliberately not the pass's
 // context: the tray's pass deadline is minutes, a video upload can be longer.
@@ -238,7 +242,10 @@ func drainUploads(ctx context.Context, up uploadDrainer, store *queue.Store, row
 	}
 	// One tus state per pass: the "server has no tus" latch must not
 	// outlive it (a server upgraded meanwhile gets tus on the next pass).
-	ts := &drainTusState{minBytes: o.resumableMinBytes}
+	ts := &drainTusState{
+		minBytes:  o.resumableMinBytes,
+		preflight: preflightTimeout(o.preflightTimeoutSecs, config.DefaultOfflinePreflightTimeoutSecs),
+	}
 	ts.checker, _ = up.(contentChecker)
 	for _, r := range rows {
 		if r.UploadStatus != queue.StatusPending || r.UploadNextAttemptUnix > nowT.Unix() {
@@ -259,13 +266,16 @@ func drainUploads(ctx context.Context, up uploadDrainer, store *queue.Store, row
 }
 
 // drainTusState is one Drain pass's tus routing: the threshold, the
-// check-content client that resolves a committed upload with no result,
-// and the latch set once the server answered a create with "not
-// supported".
+// check-content client that resolves a committed upload with no result
+// and pre-screens a new one (tusPreScreen), the pre-screen's timeout and
+// per-pass latch, and the latch set once the server answered a create
+// with "not supported".
 type drainTusState struct {
-	minBytes int64
-	checker  contentChecker
-	off      bool
+	minBytes  int64
+	checker   contentChecker
+	preflight time.Duration
+	dedup     dedupState
+	off       bool
 }
 
 func (ts *drainTusState) use(size int64) bool {
@@ -345,6 +355,40 @@ func drainUploadOne(uctx context.Context, up uploadDrainer, store *queue.Store, 
 	}
 
 	if ts.use(r.SizeBytes) {
+		// Before creating an upload, ask whether the server already holds
+		// the file: tus dedups only at completion. A row with a saved URL
+		// resumes instead -- the server already has part of it.
+		if r.UploadResumeURL == "" {
+			if hit := tusPreScreen(uctx, ts.checker, ts.preflight, &ts.dedup, r.LocalPath, r.FullHash); hit != nil {
+				// A hit sends no bytes, so the server's check of the
+				// BLAKE3 never runs, and the size/mtime tripwire above
+				// misses a same-size rewrite. Re-hash the copy before
+				// accepting the hit. A mismatch means the copy can never
+				// verify, so the row fails here rather than after a
+				// full tus upload the server would reject; a read error
+				// falls through to tus, whose hash check decides.
+				vopts := []WriteOption{WithContext(uctx)}
+				if o.progress != nil {
+					vopts = append(vopts, WithProgress(func(n int64) {
+						o.progress(ProgressEvent{Path: r.LocalPath, Phase: ProgressPhaseVerifying, BytesDone: n, TotalBytes: r.SizeBytes})
+					}))
+				}
+				vr, verr := Verify(r.LocalPath, r.FullHash, vopts...)
+				switch {
+				case verr == nil && vr.Verified:
+					finishDrainedUpload(durable, store, r, hit, stats, fail)
+					return
+				case verr == nil:
+					slog.Warn("drain: the server already holds this file, but the local copy no longer matches its recorded BLAKE3", "node", r.NodeUUID, "path", r.LocalPath, "want", r.FullHash, "got", vr.Hash)
+					failStale("local copy changed since it was queued")
+					return
+				case uctx.Err() != nil:
+					return // shutting down: not a failed attempt
+				default:
+					slog.Warn("drain: the server already holds this file, but the local copy could not be re-hashed; uploading over tus", "node", r.NodeUUID, "path", r.LocalPath, "err", verr)
+				}
+			}
+		}
 		resp, err := drainTusUpload(uctx, up, store, r, opts, ts, onBytes)
 		switch {
 		case err == nil:

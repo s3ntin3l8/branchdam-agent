@@ -55,6 +55,76 @@ func tusThreshold(minBytes, size int64) bool {
 	return enabled && size >= threshold
 }
 
+// tusPreScreen asks check-content whether the server already holds a file
+// it is about to send over tus. A single-request upload is deduplicated by
+// the server before it reads the body, but a tus upload only at completion,
+// after every byte -- so a large file the server already has would be sent
+// again in full. The full BLAKE3 is already known (computed in flight,
+// invariant 1), so the lookup sends it alone, with no fast-hash pre-screen.
+//
+// A hit is a definitive Found with a node, in a live lifecycle state, whose
+// relativePath is safe to place the local copy under; it comes back as the
+// DEDUPLICATED response a single-request upload would have had, for the
+// same placement and queue bookkeeping as a tus completion. PossibleMatch
+// alone is never a hit. Anything else -- no checker, the pre-flight
+// disabled (timeout < 0), the pass's dedupState latched, an error, not
+// found, a trashed node, no or an unsafe relativePath (a server before
+// branchdam#832) -- returns nil and the caller uploads as usual (fail
+// open). A failed request may latch dedup.unavailable for the rest of the
+// pass, as checkContentDedup's do.
+//
+// Callers run it only before creating an upload: a saved resume URL means
+// the server already holds part of the file, and resuming is cheaper.
+func tusPreScreen(ctx context.Context, checker contentChecker, timeout time.Duration, dedup *dedupState, path, fullHash string) *branchdam.UploadResponse {
+	if checker == nil || timeout < 0 || dedup == nil || dedup.unavailable || fullHash == "" {
+		return nil
+	}
+	cCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	res, err := checker.CheckContent(cCtx, branchdam.ContentCheckQuery{FullHash: fullHash})
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil // shutting down: says nothing about the server
+		}
+		// Log before noteError, as checkContentDedup does: the failure
+		// that latches is the one logged at Warn.
+		slog.Warn("upload: check-content pre-screen failed; uploading over tus (fail-open)", "path", path, "err", err)
+		dedup.noteError(err)
+		return nil
+	}
+	if !res.Found || res.NodeUUID == "" {
+		return nil
+	}
+	if !isLiveLifecycleState(res.LifecycleState) {
+		slog.Info("upload: the server holds this file in a node that is not live; uploading over tus", "path", path, "node", res.NodeUUID, "lifecycleState", res.LifecycleState)
+		return nil
+	}
+	if _, err := safeRelativePath(res.RelativePath); err != nil {
+		slog.Info("upload: the server already holds this file but reported no usable relativePath; uploading over tus", "path", path, "node", res.NodeUUID, "err", err)
+		return nil
+	}
+	slog.Info("upload: the server already holds this file; skipping the tus upload", "path", path, "node", res.NodeUUID, "relativePath", res.RelativePath)
+	return &branchdam.UploadResponse{
+		NodeUUID:     res.NodeUUID,
+		Status:       "DEDUPLICATED",
+		Blake3Hash:   fullHash,
+		RelativePath: res.RelativePath,
+	}
+}
+
+// preflightTimeout is the per-request bound for a check-content pre-flight:
+// cfgSecs (IngestConfig.PreflightTimeoutSecs) when positive, defaultSecs
+// when 0, and negative (disabled) when cfgSecs is negative.
+func preflightTimeout(cfgSecs, defaultSecs int) time.Duration {
+	switch {
+	case cfgSecs < 0:
+		return -1
+	case cfgSecs > 0:
+		return time.Duration(cfgSecs) * time.Second
+	}
+	return time.Duration(defaultSecs) * time.Second
+}
+
 // tusRun is one attempt at one file's tus upload.
 type tusRun struct {
 	up uploader

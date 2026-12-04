@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 
 	"github.com/s3ntin3l8/branchdam-agent/internal/branchdam"
+	"github.com/s3ntin3l8/branchdam-agent/internal/config"
 	"github.com/s3ntin3l8/branchdam-agent/internal/netgate"
 	"github.com/s3ntin3l8/branchdam-agent/internal/phash"
 )
@@ -28,7 +29,10 @@ import (
 //  3. uploads the verified local copy -- not the card -- with
 //     X-Blake3-Hash set, so the server checks the bytes it stored against
 //     the hash of what left the card, and can answer a known file with a
-//     200 DEDUPLICATED without receiving it at all;
+//     200 DEDUPLICATED without receiving it at all. A file sent over tus
+//     (at least ResumableUploadMinBytes) is deduplicated only at completion,
+//     so it is first looked up by that hash with check-content
+//     (tusPreScreen) and, when the server already holds it, not sent;
 //  4. renames the temp file to LocalEditRoot/<server relativePath>, after
 //     refusing any relativePath that is absolute or climbs out with "..".
 //
@@ -106,6 +110,10 @@ type uploadPass struct {
 	// this and every later file use the single-request Upload. Per pass,
 	// so a server upgraded meanwhile gets tus again on the next card.
 	tusOff bool
+	// dedup is the pass's latch for the tus pre-screen (tusPreScreen):
+	// once a check-content request fails the way checkContentDedup's
+	// latch does, the rest of the pass uploads without asking.
+	dedup dedupState
 }
 
 type masterRef struct {
@@ -677,8 +685,9 @@ const maxDeferredSuffixGap = 8
 
 // uploadLocalCopy streams the verified local copy at p to the server: a
 // file of at least the resumable threshold over tus (tusUploadLocalCopy),
-// anything else -- or everything, once the pass found a server without tus
-// -- as one Upload.
+// unless the check-content pre-screen finds the server already holds it
+// (tusPreScreen), anything else -- or everything, once the pass found a
+// server without tus -- as one Upload.
 func (e *Engine) uploadLocalCopy(ctx context.Context, p string, w WriteResult, it uploadItem) (*branchdam.UploadResponse, error) {
 	opts := branchdam.UploadOptions{
 		Filename:         it.uploadName,
@@ -696,6 +705,15 @@ func (e *Engine) uploadLocalCopy(ctx context.Context, p string, w WriteResult, i
 		done bool
 	)
 	if (it.pass == nil || !it.pass.tusOff) && tusThreshold(e.Ingest.ResumableUploadMinBytes, w.SizeBytes) {
+		// There is never a saved URL here (it lives for one call), so
+		// every tus upload is pre-screened.
+		dedup := &dedupState{}
+		if it.pass != nil {
+			dedup = &it.pass.dedup
+		}
+		if hit := tusPreScreen(ctx, e.contentChecker(), preflightTimeout(e.Ingest.PreflightTimeoutSecs, config.DefaultPreflightTimeoutSecs), dedup, it.srcPath, w.FullHash); hit != nil {
+			return hit, nil
+		}
 		resp, err = e.tusUploadLocalCopy(ctx, p, w, opts, onBytes)
 		done = true
 		if errors.Is(err, branchdam.ErrTusUnsupported) {
