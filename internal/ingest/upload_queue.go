@@ -329,8 +329,9 @@ func drainUploadOne(uctx context.Context, up uploadDrainer, store *queue.Store, 
 	// seconds: a cheap tripwire for an edited or replaced copy, not the
 	// integrity guarantee. A same-size rewrite inside one second slips past
 	// it and is caught by the server's check of the BLAKE3 the upload sends
-	// -- or, where no byte is sent (a tus pre-screen hit, a tus upload
-	// resolved by hash), by re-hashing the copy with Verify first.
+	// -- or, where no byte is checked (a tus pre-screen hit, a tus upload
+	// resolved by hash, a DEDUPLICATED answer), by re-hashing the copy with
+	// Verify first.
 	info, err := os.Stat(r.LocalPath)
 	if err != nil {
 		failStale(fmt.Sprintf("local copy unavailable: %v", err))
@@ -372,11 +373,7 @@ func drainUploadOne(uctx context.Context, up uploadDrainer, store *queue.Store, 
 				// verify, so the row fails here rather than after a
 				// full tus upload the server would reject; a read error
 				// falls through to tus, whose hash check decides.
-				vopts := []WriteOption{WithContext(uctx)}
-				if onVerify != nil {
-					vopts = append(vopts, WithProgress(onVerify))
-				}
-				vr, verr := Verify(r.LocalPath, r.FullHash, vopts...)
+				vr, verr := rehashQueuedCopy(uctx, r, onVerify)
 				switch {
 				case verr == nil && vr.Verified:
 					finishDrainedUpload(durable, store, r, hit, stats, fail)
@@ -454,7 +451,39 @@ func drainUploadOne(uctx context.Context, up uploadDrainer, store *queue.Store, 
 		handleDrainUploadErr(err, fail, attempt)
 		return
 	}
+	if strings.EqualFold(resp.Status, "DEDUPLICATED") {
+		// The server answers a hash it already holds before reading the
+		// body, so no byte of this copy was checked against the BLAKE3,
+		// and the size/mtime tripwire misses a same-size rewrite: re-hash
+		// it before the row is finished and the copy placed (an UPLOADED
+		// answer was checked against the bytes received).
+		vr, verr := rehashQueuedCopy(uctx, r, onVerify)
+		switch {
+		case verr == nil && vr.Verified:
+		case verr == nil:
+			slog.Warn("drain: the server deduplicated this upload, but the local copy no longer matches its recorded BLAKE3", "node", r.NodeUUID, "path", r.LocalPath, "want", r.FullHash, "got", vr.Hash)
+			fail("local copy changed since it was queued")
+			return
+		case uctx.Err() != nil:
+			return // shutting down: not a failed attempt
+		default:
+			attempt(fmt.Sprintf("re-hash the local copy: %v", verr))
+			return
+		}
+	}
 	finishDrainedUpload(durable, store, r, resp, stats, fail)
+}
+
+// rehashQueuedCopy re-hashes a queued row's local copy against the BLAKE3
+// recorded at enqueue (cancellable, with verify progress via onVerify), for
+// a result that sent no byte the server could check: a tus pre-screen hit
+// or a DEDUPLICATED answer.
+func rehashQueuedCopy(ctx context.Context, r queue.Record, onVerify func(int64)) (VerifyResult, error) {
+	vopts := []WriteOption{WithContext(ctx)}
+	if onVerify != nil {
+		vopts = append(vopts, WithProgress(onVerify))
+	}
+	return Verify(r.LocalPath, r.FullHash, vopts...)
 }
 
 // handleDrainUploadErr is the queued upload's error policy for everything

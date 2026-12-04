@@ -435,7 +435,11 @@ one step, `upload_status` (`PENDING` → `DONE` \| `FAILED`); `node_created`, `a
   `X-Blake3-Hash` and the response's hash must match. A transient error (network, 5xx, a stalled
   upload) backs off like the other steps; a hash mismatch or a fatal HTTP classification (same
   classifier as rebase) is `FAILED`, which `queue-drain -retry-failed` and the tray's Retry reset.
-  `200 DEDUPLICATED` is success.
+  `200 DEDUPLICATED` is success once the local copy re-hashes to that BLAKE3 (#401): the server
+  answers a hash it already holds before reading the body, so no byte of the copy was checked, and
+  the size/mtime baseline misses a same-size rewrite. The re-hash (`Verify`) runs only on a
+  `DEDUPLICATED` answer; a mismatch fails the row and leaves the copy in place, and a read error
+  backs off like a transient upload error.
 - **After the upload** the local copy moves to `local_edit_root/<relativePath>`, never overwriting:
   if something is already there, or the move fails, the copy stays where it is, a WARN is logged,
   the upload still counts, and the row records the path the file is *actually* at.

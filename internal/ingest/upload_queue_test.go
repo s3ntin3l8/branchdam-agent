@@ -24,6 +24,9 @@ type drainUploadClient struct {
 	relPath    func(opts branchdam.UploadOptions) string
 	uploadErr  func(call int, opts branchdam.UploadOptions) error
 	beforeRead func(opts branchdam.UploadOptions)
+	// status, when set, is the answer's status. "DEDUPLICATED" echoes the
+	// sent X-Blake3-Hash, as branchDAM does without hashing the body.
+	status string
 	// slow, when set, makes Upload wait that long before answering and fail
 	// with the context's error if the context ended meanwhile.
 	slow time.Duration
@@ -58,13 +61,20 @@ func (u *drainUploadClient) Upload(ctx context.Context, r io.Reader, opts branch
 	if u.relPath != nil {
 		rel = u.relPath(opts)
 	}
-	return &branchdam.UploadResponse{
+	resp := &branchdam.UploadResponse{
 		NodeUUID:     fmt.Sprintf("srv-node-%d", len(u.uploads)),
 		Status:       "UPLOADED",
 		BytesWritten: int64(len(body)),
 		Blake3Hash:   blake3Bytes(body),
 		RelativePath: rel,
-	}, nil
+	}
+	if u.status != "" {
+		resp.Status = u.status
+	}
+	if u.status == "DEDUPLICATED" {
+		resp.BytesWritten, resp.Blake3Hash = 0, opts.Blake3Hash
+	}
+	return resp, nil
 }
 
 func openUploadQueue(t *testing.T) (*queue.Store, string) {
@@ -361,6 +371,79 @@ func TestDrainUploadFailsWhenTheLocalCopyChanged(t *testing.T) {
 	}
 	if r := rowByNode(t, store, node); r.UploadStatus != queue.StatusFailed || len(client.uploads) != 0 {
 		t.Errorf("row = %+v uploads = %d", r, len(client.uploads))
+	}
+}
+
+// TestDrainUploadDeduplicatedVerifiesTheCopy (#401): branchDAM answers a
+// hash it already holds with DEDUPLICATED before reading the body, so the
+// queued copy is re-hashed before the row is finished. An unchanged copy
+// finishes DONE at the server's path; a copy rewritten with the same size
+// and mtime fails the row and stays put; a re-hash that cannot read the
+// copy counts an attempt and leaves the row PENDING.
+func TestDrainUploadDeduplicatedVerifiesTheCopy(t *testing.T) {
+	const content = "queued bytes"
+	for _, tc := range []struct {
+		name       string
+		rewrite    bool
+		readErr    bool
+		wantStatus string
+	}{
+		{"unchanged copy", false, false, queue.StatusDone},
+		{"rewritten copy", true, false, queue.StatusFailed},
+		{"unreadable copy", false, true, queue.StatusPending},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			card, localRoot := filepath.Join(dir, "card"), filepath.Join(dir, "local")
+			writeUploadCardFile(t, card, "IMG_0001.JPG", content, time.Time{})
+			store, _ := openUploadQueue(t)
+			node := ingestOne(t, meteredQueueEngine(t, localRoot, store), card)[0].UploadQueueID
+			local := filepath.Join(localRoot, "2026", "IMG_0001.JPG")
+			if tc.rewrite {
+				rewriteSameStat(t, local, []byte("edited bytes")) // same size
+			}
+			if tc.readErr {
+				verifyOpensFrom(t, 1, func(string) (io.ReadCloser, VerifyMethod, error) {
+					return nil, "", errors.New("injected read error")
+				})
+			}
+			client := &drainUploadClient{
+				status:  "DEDUPLICATED",
+				relPath: func(o branchdam.UploadOptions) string { return "2025/" + o.Filename },
+			}
+			now := time.Now()
+			stats, err := Drain(context.Background(), client, store, "agent-1", fixedNow(now))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(client.uploads) != 1 {
+				t.Fatalf("uploads = %d, want 1", len(client.uploads))
+			}
+			r := rowByNode(t, store, node)
+			if r.UploadStatus != tc.wantStatus {
+				t.Fatalf("status = %s, want %s (row %+v stats %+v)", r.UploadStatus, tc.wantStatus, r, stats)
+			}
+			placed := filepath.Join(localRoot, "2025", "IMG_0001.JPG")
+			switch tc.wantStatus {
+			case queue.StatusDone:
+				if b, err := os.ReadFile(placed); err != nil || string(b) != content || r.LocalPath != placed || stats.UploadsDone != 1 {
+					t.Errorf("placed copy = %q, %v; row = %+v stats = %+v", b, err, r, stats)
+				}
+			default:
+				if _, err := os.Stat(placed); !errors.Is(err, os.ErrNotExist) {
+					t.Errorf("nothing may be placed at the server's path: %v", err)
+				}
+				if _, err := os.Stat(local); err != nil || r.LocalPath != local || r.ServerNodeUUID != "" {
+					t.Errorf("the copy must stay where it was: %v; row = %+v", err, r)
+				}
+			}
+			if tc.wantStatus == queue.StatusPending && (r.UploadAttempts != 1 || r.UploadNextAttemptUnix <= now.Unix()) {
+				t.Errorf("attempt not recorded with backoff: %+v", r)
+			}
+			if tc.wantStatus == queue.StatusFailed && stats.UploadsFailed != 1 {
+				t.Errorf("stats = %+v, want one failed upload", stats)
+			}
+		})
 	}
 }
 
