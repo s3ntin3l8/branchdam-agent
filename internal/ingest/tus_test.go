@@ -564,6 +564,40 @@ func TestDrainTusResolvedUnreadableCopy(t *testing.T) {
 	}
 }
 
+// TestDrainTusResolvedCancelledVerify: a pass cancelled during resolve's
+// re-hash neither finishes nor fails the row, counts no attempt, keeps the
+// URL, and never DELETEs the upload the server holds in full.
+func TestDrainTusResolvedCancelledVerify(t *testing.T) {
+	localRoot := filepath.Join(t.TempDir(), "local")
+	store, _ := openUploadQueue(t)
+	node, local := queuedTusRow(t, store, localRoot)
+	f := newTusFake(t)
+	f.set(func(f *tusFake) { f.noResult = true })
+	now := time.Now()
+	drainTus(t, f, store, now, 1)
+	before := rowByNode(t, store, node)
+
+	f.resetLog()
+	f.set(func(f *tusFake) { f.checkFound = true })
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	verifyOpensFrom(t, 1, func(string) (io.ReadCloser, VerifyMethod, error) {
+		cancel()
+		return nil, "", context.Canceled
+	})
+	_, _ = Drain(ctx, f.client(), store, "agent-1", fixedNow(now.Add(time.Hour)), WithResumableUploadMinBytes(1))
+	if f.count("DELETE") != 0 || f.count("CHECK") != 1 {
+		t.Fatalf("requests = %v, want the check-content and no DELETE", f.log)
+	}
+	r := rowByNode(t, store, node)
+	if r.UploadStatus != queue.StatusPending || r.UploadResumeURL != before.UploadResumeURL || r.UploadAttempts != before.UploadAttempts {
+		t.Fatalf("row = %+v, want PENDING with its URL and no attempt counted (before: %+v)", r, before)
+	}
+	if _, err := os.Stat(local); err != nil {
+		t.Errorf("the local copy must stay where it was: %v", err)
+	}
+}
+
 // verifyOpensFrom makes every Verify open from the n-th on (1-based) go
 // through fn; earlier ones use the platform's opener.
 func verifyOpensFrom(t *testing.T, n int, fn func(path string) (io.ReadCloser, VerifyMethod, error)) {

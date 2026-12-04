@@ -300,7 +300,8 @@ func (t *tusRun) resolve(ctx context.Context) (*branchdam.UploadResponse, error)
 	// No byte was sent on this path, so the server's check of the BLAKE3
 	// never covered the local copy, and the caller's size/mtime tripwire
 	// misses a same-size rewrite. Re-hash the copy before accepting the
-	// result (the tus pre-screen hit does the same).
+	// result, as the queued tus pre-screen hit does (the online one skips
+	// it: stageLocalCopy has just verified that temp copy).
 	vopts := []WriteOption{WithContext(ctx)}
 	if t.onVerify != nil {
 		vopts = append(vopts, WithProgress(t.onVerify))
