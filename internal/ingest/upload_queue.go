@@ -456,7 +456,12 @@ func drainUploadOne(uctx context.Context, up uploadDrainer, store *queue.Store, 
 		// body, so no byte of this copy was checked against the BLAKE3,
 		// and the size/mtime tripwire misses a same-size rewrite: re-hash
 		// it before the row is finished and the copy placed (an UPLOADED
-		// answer was checked against the bytes received).
+		// answer was checked against the bytes received). A row a card
+		// re-insert finished meanwhile may have had its copy moved: leave
+		// it, as finishDrainedUpload would, rather than fail to read it.
+		if finishedByReinsert(durable, store, r) {
+			return
+		}
 		vr, verr := rehashQueuedCopy(uctx, r, onVerify)
 		switch {
 		case verr == nil && vr.Verified:
@@ -472,6 +477,19 @@ func drainUploadOne(uctx context.Context, up uploadDrainer, store *queue.Store, 
 		}
 	}
 	finishDrainedUpload(durable, store, r, resp, stats, fail)
+}
+
+// finishedByReinsert reports (and logs) whether a card re-insert finished
+// r's row while its upload streamed: the copy was then already dealt with
+// -- it may have been moved -- and must be left alone. A read error says
+// no, and the compare-and-set marks settle the race.
+func finishedByReinsert(ctx context.Context, store *queue.Store, r queue.Record) bool {
+	cur, found, err := store.ByNodeUUID(ctx, r.NodeUUID)
+	if err == nil && (!found || cur.UploadStatus != queue.StatusPending) {
+		slog.Info("drain: a queued upload was finished by a card re-insert while it streamed", "node", r.NodeUUID)
+		return true
+	}
+	return false
 }
 
 // rehashQueuedCopy re-hashes a queued row's local copy against the BLAKE3
@@ -544,9 +562,7 @@ func finishDrainedUpload(durable context.Context, store *queue.Store, r queue.Re
 	// the stream above ran (Drain holds no ingest gate: a long upload must
 	// not block card ingests). Then the copy was already dealt with -- it
 	// may have been moved -- so leave it alone.
-	cur, found, err := store.ByNodeUUID(durable, r.NodeUUID)
-	if err == nil && (!found || cur.UploadStatus != queue.StatusPending) {
-		slog.Info("drain: a queued upload was finished by a card re-insert while it streamed", "node", r.NodeUUID)
+	if finishedByReinsert(durable, store, r) {
 		return
 	}
 

@@ -386,11 +386,14 @@ func TestDrainUploadDeduplicatedVerifiesTheCopy(t *testing.T) {
 		name       string
 		rewrite    bool
 		readErr    bool
+		cancel     bool
 		wantStatus string
+		wantTries  int
 	}{
-		{"unchanged copy", false, false, queue.StatusDone},
-		{"rewritten copy", true, false, queue.StatusFailed},
-		{"unreadable copy", false, true, queue.StatusPending},
+		{"unchanged copy", false, false, false, queue.StatusDone, 0},
+		{"rewritten copy", true, false, false, queue.StatusFailed, 0},
+		{"unreadable copy", false, true, false, queue.StatusPending, 1},
+		{"cancelled during the re-hash", false, false, true, queue.StatusPending, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -412,8 +415,16 @@ func TestDrainUploadDeduplicatedVerifiesTheCopy(t *testing.T) {
 				relPath: func(o branchdam.UploadOptions) string { return "2025/" + o.Filename },
 			}
 			now := time.Now()
-			stats, err := Drain(context.Background(), client, store, "agent-1", fixedNow(now))
-			if err != nil {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			if tc.cancel {
+				verifyOpensFrom(t, 1, func(string) (io.ReadCloser, VerifyMethod, error) {
+					cancel()
+					return nil, "", context.Canceled
+				})
+			}
+			stats, err := Drain(ctx, client, store, "agent-1", fixedNow(now))
+			if err != nil && !tc.cancel {
 				t.Fatal(err)
 			}
 			if len(client.uploads) != 1 {
@@ -437,8 +448,18 @@ func TestDrainUploadDeduplicatedVerifiesTheCopy(t *testing.T) {
 					t.Errorf("the copy must stay where it was: %v; row = %+v", err, r)
 				}
 			}
-			if tc.wantStatus == queue.StatusPending && (r.UploadAttempts != 1 || r.UploadNextAttemptUnix <= now.Unix()) {
-				t.Errorf("attempt not recorded with backoff: %+v", r)
+			if r.UploadAttempts != tc.wantTries {
+				t.Errorf("attempts = %d, want %d (row %+v)", r.UploadAttempts, tc.wantTries, r)
+			}
+			if tc.wantStatus == queue.StatusPending {
+				// A later pass that can read the copy finishes the row.
+				openForVerifyFn = openForVerify
+				if _, err := Drain(context.Background(), client, store, "agent-1", fixedNow(now.Add(time.Hour))); err != nil {
+					t.Fatal(err)
+				}
+				if r := rowByNode(t, store, node); r.UploadStatus != queue.StatusDone || r.LocalPath != placed {
+					t.Errorf("after recovery: row = %+v, want DONE at %s", r, placed)
+				}
 			}
 			if tc.wantStatus == queue.StatusFailed && stats.UploadsFailed != 1 {
 				t.Errorf("stats = %+v, want one failed upload", stats)
@@ -638,6 +659,51 @@ func TestDrainSkipsAnUploadAReinsertAlreadyFinished(t *testing.T) {
 		t.Errorf("Drain moved a copy the re-insert owns: %v", err)
 	}
 	if r := rowByNode(t, store, node); r.ServerNodeUUID != "srv-from-reinsert" || r.LocalPath != reinsertPath {
+		t.Errorf("row = %+v, want the re-insert's record untouched", r)
+	}
+}
+
+// TestDrainSkipsADeduplicatedUploadAReinsertAlreadyFinished: the same race
+// on a DEDUPLICATED answer, where the re-insert has also moved the copy.
+// The finished row is left alone before the re-hash: the vanished copy is
+// never read.
+func TestDrainSkipsADeduplicatedUploadAReinsertAlreadyFinished(t *testing.T) {
+	dir := t.TempDir()
+	card, localRoot := filepath.Join(dir, "card"), filepath.Join(dir, "local")
+	writeUploadCardFile(t, card, "IMG_0001.JPG", "queued bytes", time.Time{})
+	store, _ := openUploadQueue(t)
+	node := ingestOne(t, meteredQueueEngine(t, localRoot, store), card)[0].UploadQueueID
+	deferred := filepath.Join(localRoot, "2026", "IMG_0001.JPG")
+	reinsertPath := filepath.Join(localRoot, "2026", "from-reinsert", "IMG_0001.JPG")
+
+	verifyOpensFrom(t, 1, func(path string) (io.ReadCloser, VerifyMethod, error) {
+		t.Errorf("re-hashed %s, a copy the re-insert owns", path)
+		return nil, "", errors.New("unexpected re-hash")
+	})
+	client := &drainUploadClient{status: "DEDUPLICATED"}
+	client.uploadErr = func(int, branchdam.UploadOptions) error {
+		// After the body is read: the re-insert moves the copy and
+		// closes the row before Drain's answer is handled.
+		if err := os.MkdirAll(filepath.Dir(reinsertPath), 0o755); err != nil {
+			t.Error(err)
+		}
+		if err := os.Rename(deferred, reinsertPath); err != nil {
+			t.Error(err)
+		}
+		if ok, err := store.MarkUploadDone(context.Background(), node, "srv-from-reinsert", "2026/from-reinsert/IMG_0001.JPG", reinsertPath); err != nil || !ok {
+			t.Errorf("simulated reconcile: ok=%v err=%v", ok, err)
+		}
+		return nil
+	}
+	stats, err := Drain(context.Background(), client, store, "agent-1", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stats.UploadsDone != 0 || stats.UploadsFailed != 0 {
+		t.Errorf("stats = %+v, want the finished row left alone", stats)
+	}
+	r := rowByNode(t, store, node)
+	if r.UploadStatus != queue.StatusDone || r.ServerNodeUUID != "srv-from-reinsert" || r.LocalPath != reinsertPath || r.UploadAttempts != 0 || r.UploadLastError != "" {
 		t.Errorf("row = %+v, want the re-insert's record untouched", r)
 	}
 }
