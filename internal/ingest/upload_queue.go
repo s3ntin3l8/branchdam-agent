@@ -329,8 +329,9 @@ func drainUploadOne(uctx context.Context, up uploadDrainer, store *queue.Store, 
 	// seconds: a cheap tripwire for an edited or replaced copy, not the
 	// integrity guarantee. A same-size rewrite inside one second slips past
 	// it and is caught by the server's check of the BLAKE3 the upload sends
-	// -- or, where no byte is sent (a tus pre-screen hit, a tus upload
-	// resolved by hash), by re-hashing the copy with Verify first.
+	// -- or, where no byte is checked (a tus pre-screen hit, a tus upload
+	// resolved by hash, a DEDUPLICATED answer), by re-hashing the copy with
+	// Verify first.
 	info, err := os.Stat(r.LocalPath)
 	if err != nil {
 		failStale(fmt.Sprintf("local copy unavailable: %v", err))
@@ -372,11 +373,7 @@ func drainUploadOne(uctx context.Context, up uploadDrainer, store *queue.Store, 
 				// verify, so the row fails here rather than after a
 				// full tus upload the server would reject; a read error
 				// falls through to tus, whose hash check decides.
-				vopts := []WriteOption{WithContext(uctx)}
-				if onVerify != nil {
-					vopts = append(vopts, WithProgress(onVerify))
-				}
-				vr, verr := Verify(r.LocalPath, r.FullHash, vopts...)
+				vr, verr := rehashQueuedCopy(uctx, r, onVerify)
 				switch {
 				case verr == nil && vr.Verified:
 					finishDrainedUpload(durable, store, r, hit, stats, fail)
@@ -454,7 +451,57 @@ func drainUploadOne(uctx context.Context, up uploadDrainer, store *queue.Store, 
 		handleDrainUploadErr(err, fail, attempt)
 		return
 	}
+	if strings.EqualFold(resp.Status, "DEDUPLICATED") {
+		// The server answers a hash it already holds before reading the
+		// body, so no byte of this copy was checked against the BLAKE3,
+		// and the size/mtime tripwire misses a same-size rewrite: re-hash
+		// it before the row is finished and the copy placed (an UPLOADED
+		// answer was checked against the bytes received). A row a card
+		// re-insert finished meanwhile may have had its copy moved: leave
+		// it, as finishDrainedUpload would, rather than fail to read it.
+		if finishedByReinsert(durable, store, r) {
+			return
+		}
+		vr, verr := rehashQueuedCopy(uctx, r, onVerify)
+		switch {
+		case verr == nil && vr.Verified:
+		case verr == nil:
+			slog.Warn("drain: the server deduplicated this upload, but the local copy no longer matches its recorded BLAKE3", "node", r.NodeUUID, "path", r.LocalPath, "want", r.FullHash, "got", vr.Hash)
+			fail("local copy changed since it was queued")
+			return
+		case uctx.Err() != nil:
+			return // shutting down: not a failed attempt
+		default:
+			attempt(fmt.Sprintf("re-hash the local copy: %v", verr))
+			return
+		}
+	}
 	finishDrainedUpload(durable, store, r, resp, stats, fail)
+}
+
+// finishedByReinsert reports (and logs) whether a card re-insert finished
+// r's row while its upload streamed: the copy was then already dealt with
+// -- it may have been moved -- and must be left alone. A read error says
+// no, and the compare-and-set marks settle the race.
+func finishedByReinsert(ctx context.Context, store *queue.Store, r queue.Record) bool {
+	cur, found, err := store.ByNodeUUID(ctx, r.NodeUUID)
+	if err == nil && (!found || cur.UploadStatus != queue.StatusPending) {
+		slog.Info("drain: a queued upload was finished by a card re-insert while it streamed", "node", r.NodeUUID)
+		return true
+	}
+	return false
+}
+
+// rehashQueuedCopy re-hashes a queued row's local copy against the BLAKE3
+// recorded at enqueue (cancellable, with verify progress via onVerify), for
+// a result that sent no byte the server could check: a tus pre-screen hit
+// or a DEDUPLICATED answer.
+func rehashQueuedCopy(ctx context.Context, r queue.Record, onVerify func(int64)) (VerifyResult, error) {
+	vopts := []WriteOption{WithContext(ctx)}
+	if onVerify != nil {
+		vopts = append(vopts, WithProgress(onVerify))
+	}
+	return Verify(r.LocalPath, r.FullHash, vopts...)
 }
 
 // handleDrainUploadErr is the queued upload's error policy for everything
@@ -515,9 +562,7 @@ func finishDrainedUpload(durable context.Context, store *queue.Store, r queue.Re
 	// the stream above ran (Drain holds no ingest gate: a long upload must
 	// not block card ingests). Then the copy was already dealt with -- it
 	// may have been moved -- so leave it alone.
-	cur, found, err := store.ByNodeUUID(durable, r.NodeUUID)
-	if err == nil && (!found || cur.UploadStatus != queue.StatusPending) {
-		slog.Info("drain: a queued upload was finished by a card re-insert while it streamed", "node", r.NodeUUID)
+	if finishedByReinsert(durable, store, r) {
 		return
 	}
 
