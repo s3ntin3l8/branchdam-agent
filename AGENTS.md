@@ -29,7 +29,7 @@ This repo's correctness invariants are summarised as a checklist in `.claude/ski
 ## Repo specifics
 
 - The pre-push gate is `make lint` + `make check` + golangci-lint; none covers the others:
-  - `make lint` runs the pre-commit-stage hooks: detect-secrets, whitespace/EOF/YAML/JSON fixers, gofmt, go vet and `go mod tidy`. It does not run tests or golangci-lint.
+  - `make lint` runs the pre-commit-stage hooks: detect-secrets (which CI also runs on changed files), whitespace/EOF/YAML/JSON fixers, gofmt, go vet and `go mod tidy`. It does not run tests or golangci-lint.
   - `make check` runs build, vet, `go test -race` with coverage, `make vulncheck`, `build-windows` and `build-darwin`. It does not need pre-commit.
   - golangci-lint runs only as a pre-push hook (with `go test -race` and govulncheck), installed by `make install-hooks`. Without hooks, run it with `pre-commit run golangci-lint --hook-stage pre-push --all-files`.
 - `make vulncheck` needs `jq`. Its allowlist is `VULNCHECK_IGNORE` in the Makefile (default `GO-2026-5932`), mirrored by `govulncheck-ignore` in `ci-cd.yml`. Change both together.

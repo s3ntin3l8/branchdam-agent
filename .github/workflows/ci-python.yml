@@ -3,16 +3,8 @@ name: Python CI
 on:
   push:
     branches: ["main"]
-    paths:
-      - "hooks/resolve/**"
-      - "requirements.txt"
-      - ".github/workflows/ci-python.yml"
   pull_request:
     branches: ["main"]
-    paths:
-      - "hooks/resolve/**"
-      - "requirements.txt"
-      - ".github/workflows/ci-python.yml"
 
 permissions:
   contents: read
@@ -34,18 +26,16 @@ jobs:
       # coverage. Codecov (below) still reports the real per-path number.
       coverage-source: "hooks/resolve"
       coverage-fail-under: "0"
-      # The shared workflow's detect-secrets step needs `detect-secrets-hook`
-      # on PATH, and this repository deliberately keeps it out of
-      # requirements.txt -- so the scan does not run here at all. The
-      # `detect-secrets-scope` input would therefore have nothing to scope.
+      # requirements.txt installs detect-secrets for this gate. The advisory
+      # mypy and pip-audit steps stay off because hooks/resolve/ is the only
+      # Python code and requirements.txt omits both tools.
       #
-      # (If detect-secrets is ever added, the scope is 'changed': only the
-      # files this push touched can have introduced a secret. detect-secrets
-      # matches a known secret by filename, hash and type -- not by line
-      # number -- so a secret that shifts lines is still recognised, and the
-      # hook rewrites the baseline's line number and fails the build until
-      # the baseline is refreshed. That is why a change to a baselined file
-      # needs the baseline refreshed in the same change.)
+      # The 'changed' scope scans files changed since the base commit and files
+      # listed in the base's .secrets.baseline. Without a base, it scans all
+      # tracked files. detect-secrets matches known secrets by filename, hash
+      # and type. If a baselined secret moves lines, the hook rewrites the
+      # baseline and fails the build until the refresh is committed.
+      detect-secrets-scope: "changed"
     secrets:
       CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
       DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}

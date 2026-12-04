@@ -6,6 +6,8 @@
 `dependency-review / dependency-review`. `strict` is `false` (branches need not be up to date
 with `main` to merge) and `enforce_admins` is `false`. There are no required reviews (solo repo).
 
+CI runs detect-secrets on changed files through `ci-python.yml`. If a baselined secret moves to another line, refresh `.secrets.baseline` in the same change.
+
 One expected wrinkle: release-please's own release PR never gets a CI check reported --
 `release-please-action` opens/updates that PR using the default `GITHUB_TOKEN`, and GitHub's
 Actions recursion guard means refs/PRs created by `GITHUB_TOKEN` don't trigger
