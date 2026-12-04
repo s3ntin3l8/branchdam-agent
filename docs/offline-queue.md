@@ -271,7 +271,7 @@ the tray at startup and on settings reload, `ingest`, `queue-drain`):
    `branchdam-agent pair <branchdam-url>`. If both keys are refused, `config.yaml` keeps the new key
    and memory the old one, and the device has to be re-paired.
 
-Commands that never handshake (`prune`, `luminar-sync`, `preflight`) build plain clients and pick
+Commands that never handshake (`prune`, `luminar-sync`, `applephotos-sync`, `preflight`) build plain clients and pick
 the new key up from `config.yaml` on their next run. A rotation the server cannot deliver (no
 `BRANCHDAM_SECRET_KEY` on the server, so `sealedApiKey` is empty) is logged at `Warn` with the old
 key's expiry: re-pair with `branchdam-agent pair` before then.

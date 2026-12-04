@@ -10,7 +10,9 @@
 // comment), and `update` (the headless equivalent of the tray's
 // "Install and restart" menu item, for hosts that never run a tray; see
 // internal/selfupdate's doc comment), and `mcp` (stdio MCP server for the
-// local queue, config and preflight; read-only). See docs/roadmap.md in the
+// local queue, config and preflight; read-only), and `applephotos-sync`
+// (links Apple Photos edits to their originals by content hash; see
+// docs/apple-photos-library.md). See docs/roadmap.md in the
 // branchdam repo and this repo's AGENTS.md.
 package main
 
@@ -113,6 +115,8 @@ func run(args []string) int {
 		return runPreflightCmd(args[1:])
 	case "luminar-sync":
 		return runLuminarSyncCmd(args[1:])
+	case "applephotos-sync":
+		return runApplePhotosSyncCmd(args[1:])
 	case "ingest":
 		return runIngestCmd(args[1:])
 	case "queue-drain":
@@ -157,6 +161,7 @@ func usage() {
 	fmt.Fprintln(os.Stderr, "subcommands:")
 	fmt.Fprintln(os.Stderr, "  preflight     check server connectivity, exiftool, and path mappings")
 	fmt.Fprintln(os.Stderr, "  luminar-sync  read a Luminar Neo catalog and emit EVENT_EDGE_ATTACHED for filename-inferred edit->source pairs")
+	fmt.Fprintln(os.Stderr, "  applephotos-sync  read an Apple Photos library and link each edited photo's render to its original (needs Full Disk Access)")
 	fmt.Fprintln(os.Stderr, "  ingest        ingest a card's contents: dual-copy verified write + submit (-offline for issue #4's offline queue flow)")
 	fmt.Fprintln(os.Stderr, "  queue-drain   drain queue.db on reconnect: submit queued events, copy archive bytes, rebase to Tier-3")
 	fmt.Fprintln(os.Stderr, "  prune         delete offline-ingested files' LocalEditRoot mirror once the server confirms them verified (-dry-run to preview)")
