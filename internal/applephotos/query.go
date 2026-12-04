@@ -127,7 +127,13 @@ ORDER BY a.Z_PK
 // aggregated (GROUP BY ZASSET) subquery, so an asset never fans out and is
 // never dropped for lacking a resource row:
 //   - the still's master: ZRESOURCETYPE=0, ZDATASTORESUBTYPE=1, ZVERSION=0.
-//     Its row count and whether any is local.
+//     Its row count and whether any is local. Unlike DefaultLibraryQuery's
+//     master subquery, this deliberately has no ZRECIPEID = 0 filter: the
+//     verified Live Photo layout pins the still's master by type, subtype and
+//     version only, and its recipe id was not recorded. If a second matching
+//     row ever appears, still_count becomes 2 and Syncer counts the pair as
+//     LiveStillMissing rather than guessing; add the filter only once a real
+//     library shows the still's master carries ZRECIPEID=0.
 //   - the video half: ZRESOURCETYPE=3, ZDATASTORESUBTYPE=18, ZVERSION=0.
 //     Its row count, whether it is local, and its ZDATALENGTH (the .mov's
 //     size when the count is 1). The non-local video derivatives (type 3,

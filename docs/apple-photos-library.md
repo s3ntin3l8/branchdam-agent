@@ -167,6 +167,12 @@ by `ZRESOURCETYPE=0, ZDATASTORESUBTYPE=1, ZVERSION=0`; the video half by
 `ZRESOURCETYPE=3, ZDATASTORESUBTYPE=18, ZVERSION=0`. Each is read through an aggregated subquery
 (row count, any local, and the video's `ZDATALENGTH`), as `DefaultLibraryQuery` does.
 
+Unlike `DefaultLibraryQuery`'s original-master subquery, the still-master subquery has **no**
+`ZRECIPEID=0` filter, on purpose: the verified layout pins the still's master by type, subtype and
+version only, and its recipe id was not recorded. A second matching row would make the count 2,
+and the pair is then counted as still missing, never guessed. Add the filter only once a real
+library shows the still's master carries `ZRECIPEID=0`.
+
 Not covered: the rendered video half of an **edited** Live Photo (its layout was not observed),
 shared-album Live Photos (`ZBUNDLESCOPE != 0`), and Live Photos whose halves were imported as
 separate assets.

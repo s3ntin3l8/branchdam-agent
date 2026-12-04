@@ -16,7 +16,7 @@ The workstation companion agent for [branchDAM](https://github.com/s3ntin3l8/bra
 - **System Tray & GUI (Windows & macOS)**: Lightweight menu bar / system tray companion providing auto card-detection, real-time queue status, and a native Settings UI for paths and server credentials.
 - **Catalog & NLE Synchronization**:
   - **Skylum Luminar Neo**: `luminar-sync` reads a local `.luminarneo` catalog and infers derived-file->source links from filename convention.
-  - **Apple Photos (macOS)**: `applephotos-sync` reads the Photos library read-only and links each edited photo's full-size render to its original, both resolved by BLAKE3 through `check-content` (needs Full Disk Access).
+  - **Apple Photos (macOS)**: `applephotos-sync` reads the Photos library read-only and links each edited photo's full-size render to its original, and each Live Photo's video half to its still (`-live-photos`, default on), all resolved by BLAKE3 through `check-content` (needs Full Disk Access).
   - **DaVinci Resolve**: Post-render Python hook (`hooks/resolve/`) writes `.dam.json` sidecars for confidence-1.00 timeline-to-export lineage.
   - **Local Mirror Pruning**: `prune` safely reclaims local edit scratch space once branchDAM confirms the master archive copy is hash-verified.
   - **30-Day Trash Buffer Lifecycle**: Deleted assets (`EVENT_NODE_DELETED`) are safely isolated in branchDAM's `.trash/` buffer on the server, purging Immich galleries immediately while preserving master files for 30 days.
@@ -29,7 +29,7 @@ The agent communicates with the branchDAM server via its `/api/v1/agent/*` REST 
 - [`docs/offline-queue.md`](docs/offline-queue.md) — Offline queue state machine and crash safety.
 - [`docs/platform-support.md`](docs/platform-support.md) — OS support matrix and tray details.
 - [`docs/luminar-catalog.md`](docs/luminar-catalog.md) — Luminar Neo catalog extraction.
-- [`docs/apple-photos-library.md`](docs/apple-photos-library.md) — Apple Photos library reader (edit -> original lineage).
+- [`docs/apple-photos-library.md`](docs/apple-photos-library.md) — Apple Photos library reader (edit -> original and Live Photo video -> still lineage).
 - [branchDAM Agent Protocol](https://github.com/s3ntin3l8/branchdam/blob/main/docs/agent-api.md) — Wire contract and REST DTO specifications.
 
 ---
@@ -305,7 +305,7 @@ omitting it has always meant "do it" -- that stays true regardless of config. Th
 governs only the tray's own timer-driven sync, once that lands. `-query-file`/`-derivative-suffixes`
 are also CLI-only, on purpose -- see [`docs/luminar-catalog.md`](docs/luminar-catalog.md).
 
-### 5a. Link Apple Photos edits to their originals (macOS)
+### 5a. Link Apple Photos edits to their originals and Live Photo halves (macOS)
 
 ```sh
 # Grant Full Disk Access to the process running the agent first (see docs/apple-photos-library.md).
@@ -317,6 +317,9 @@ go run ./cmd/branchdam-agent applephotos-sync -dump-schema
 
 # -library defaults to ~/Pictures/Photos Library.photoslibrary:
 go run ./cmd/branchdam-agent applephotos-sync -config config.yaml -library "/path/to/Photos Library.photoslibrary"
+
+# Live Photo pairing (video half DERIVED_FROM its still) runs in the same pass; skip it with:
+go run ./cmd/branchdam-agent applephotos-sync -config config.yaml -live-photos=false
 ```
 
 ### 6. Prune already-archived local-edit mirrors
