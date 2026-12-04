@@ -57,8 +57,16 @@ type ContentChecker interface {
 //	EditedAssets == Emitted + OriginalMissing + RenderMissing + RenderAmbiguous
 //	              + OriginalUnresolved + RenderUnresolved + Errors
 //
-// holds after a complete Sync (Accounted returns the right-hand side). A
-// Sync stopped early by its context returns partial counts.
+// holds after a complete Sync (Accounted returns the right-hand side).
+// Likewise every Live Photo lands in exactly one Live* bucket, so
+//
+//	LivePhotos == LiveEmitted + LiveStillMissing + LiveVideoRowCount
+//	            + LiveVideoMissing + LiveStillUnresolved + LiveVideoUnresolved
+//	            + LiveErrors
+//
+// (LiveAccounted returns the right-hand side). The Live* fields stay zero
+// when Syncer.LivePhotos is off. A Sync stopped early by its context
+// returns partial counts.
 type Stats struct {
 	EditedAssets       int // rows DefaultLibraryQuery returned
 	OriginalMissing    int // no single local master resource, or the originals/ file is absent
@@ -68,6 +76,15 @@ type Stats struct {
 	RenderUnresolved   int // branchDAM holds no node with the render's BLAKE3
 	Emitted            int // edges posted (or, in a dry run, that would have been)
 	Errors             int // I/O, check-content, validation or post failures
+
+	LivePhotos          int // rows LivePhotoQuery returned
+	LiveStillMissing    int // no single local still master row, or the originals/ still is absent
+	LiveVideoRowCount   int // not exactly one video-half resource row
+	LiveVideoMissing    int // the video row is not local, or no <UUID>_3.mov on disk
+	LiveStillUnresolved int // branchDAM holds no node with the still's BLAKE3
+	LiveVideoUnresolved int // branchDAM holds no node with the video's BLAKE3
+	LiveEmitted         int // Live Photo edges posted (or, in a dry run, that would have been)
+	LiveErrors          int // I/O, check-content, validation or post failures on a Live Photo
 }
 
 // Accounted returns the sum of every outcome bucket, which equals
@@ -75,6 +92,13 @@ type Stats struct {
 func (s Stats) Accounted() int {
 	return s.Emitted + s.OriginalMissing + s.RenderMissing + s.RenderAmbiguous +
 		s.OriginalUnresolved + s.RenderUnresolved + s.Errors
+}
+
+// LiveAccounted returns the sum of every Live Photo outcome bucket, which
+// equals LivePhotos after a complete Sync.
+func (s Stats) LiveAccounted() int {
+	return s.LiveEmitted + s.LiveStillMissing + s.LiveVideoRowCount + s.LiveVideoMissing +
+		s.LiveStillUnresolved + s.LiveVideoUnresolved + s.LiveErrors
 }
 
 // evidence is the evidenceJson object stamped onto every emitted edge.
@@ -99,15 +123,19 @@ type evidence struct {
 // silently burns the event's retry budget (docs/luminar-catalog.md, "Node
 // resolution scope").
 //
+// With LivePhotos set, the same run also links each Live Photo's video half
+// to its still (see syncLivePhoto).
+//
 // Trashed and hidden assets are not filtered out; their state rides in the
 // evidence, as luminar-sync's sourceTrashed/editTrashed does.
 type Syncer struct {
-	Library *Library
-	Checker ContentChecker
-	Client  EdgeAttacher // unused (may be nil) when DryRun
-	AgentID string
-	DryRun  bool
-	Logger  *slog.Logger
+	Library    *Library
+	Checker    ContentChecker
+	Client     EdgeAttacher // unused (may be nil) when DryRun
+	AgentID    string
+	DryRun     bool
+	LivePhotos bool // also pair Live Photo stills with their video halves
+	Logger     *slog.Logger
 }
 
 func (s *Syncer) logger() *slog.Logger {
@@ -118,10 +146,12 @@ func (s *Syncer) logger() *slog.Logger {
 }
 
 // Sync reads every edited asset and emits one DERIVED_FROM edge per asset
-// whose original and render both resolve. Every skip is counted and logged.
-// A per-asset failure is counted in Stats.Errors and the run continues; the
-// returned error is only for a failure that stops the run (the query, or a
-// canceled context).
+// whose original and render both resolve; then, with LivePhotos set, it
+// reads every Live Photo and emits one DERIVED_FROM edge per Live Photo
+// whose still and video half both resolve. Every skip is counted and
+// logged. A per-asset failure is counted in Stats.Errors (or
+// Stats.LiveErrors) and the run continues; the returned error is only for a
+// failure that stops the run (a query, or a canceled context).
 func (s *Syncer) Sync(ctx context.Context) (Stats, error) {
 	assets, err := s.Library.EditedAssets(ctx)
 	if err != nil {
@@ -133,6 +163,23 @@ func (s *Syncer) Sync(ctx context.Context) (Stats, error) {
 			return stats, err
 		}
 		s.syncOne(ctx, a, &stats)
+	}
+	if !s.LivePhotos {
+		return stats, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return stats, err
+	}
+	live, err := s.Library.LivePhotoAssets(ctx)
+	if err != nil {
+		return stats, err
+	}
+	stats.LivePhotos = len(live)
+	for _, a := range live {
+		if err := ctx.Err(); err != nil {
+			return stats, err
+		}
+		s.syncLivePhoto(ctx, a, &stats)
 	}
 	return stats, nil
 }
