@@ -37,9 +37,9 @@ func redactedConfig(path string) (map[string]any, error) {
 	}
 	switch {
 	case wholePlaceholder.MatchString(raw.apiKey):
-		cfg.Server.APIKey = raw.apiKey
+		cfg.Server.APIKey = raw.apiKey // pragma: allowlist secret
 	case raw.apiKey != "" || cfg.Server.APIKey != "":
-		cfg.Server.APIKey = redactedKey
+		cfg.Server.APIKey = redactedKey // pragma: allowlist secret
 	}
 	cfg.Integrations.ResolveDB.DatabaseURL = redactDatabaseURL(raw.databaseURL, cfg.Integrations.ResolveDB.DatabaseURL)
 	body, err := yaml.Marshal(cfg)
@@ -85,7 +85,7 @@ func rawSecrets(path string) (rawSecretFields, error) {
 // redactDatabaseURL keeps a whole ${VAR} placeholder. Otherwise a userinfo
 // password is replaced (net/url.URL.Redacted, or scheme://[redacted]@host
 // when the DSN does not parse) and a password query parameter is replaced
-// too: lib/pq accepts ?password= as a real credential. A DSN with no
+// too: lib/pq accepts ?password= as a real credential. A DSN with no // pragma: allowlist secret
 // userinfo and no password parameter is returned unchanged.
 func redactDatabaseURL(raw, loaded string) string {
 	if wholePlaceholder.MatchString(strings.TrimSpace(raw)) {
@@ -125,7 +125,7 @@ func redactUserinfoText(dsn string) string {
 	return scheme + "://" + redactedKey + "@" + rest[at+1:]
 }
 
-// redactPasswordParam replaces a password= value (query string or keyword
+// redactPasswordParam replaces a password= value (query string or keyword // pragma: allowlist secret
 // DSN) with xxxxx. The key match is case-insensitive and does not fire
 // inside a longer identifier. The scan stays on the original string:
 // strings.ToLower is not length-preserving for some non-ASCII runes, and
@@ -147,7 +147,7 @@ func redactPasswordParam(dsn string) string {
 			continue
 		}
 		b.WriteString(dsn[start:idx])
-		b.WriteString("password=xxxxx")
+		b.WriteString("password=xxxxx") // pragma: allowlist secret
 		val := idx + len(key)
 		for val < len(dsn) && dsn[val] != '&' && dsn[val] != ' ' {
 			val++
