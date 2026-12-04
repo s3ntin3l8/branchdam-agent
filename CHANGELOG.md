@@ -1,5 +1,29 @@
 # Changelog
 
+## [1.20.0](https://github.com/s3ntin3l8/branchdam-agent/compare/v1.19.0...v1.20.0) (2026-12-04)
+
+
+### Features
+
+* **applephotos:** link Live Photo stills to their video halves ([6e2b23b](https://github.com/s3ntin3l8/branchdam-agent/commit/6e2b23b33c1f56b7514a6fd4f07b8ff51d2379df))
+* **applephotos:** link Photos edits to their originals (applephotos-sync) ([76b36f2](https://github.com/s3ntin3l8/branchdam-agent/commit/76b36f2c1f5d086a17a6e96d44592be7807b87d6))
+* **branchdam:** tus 1.0.0 client for /api/v1/agent/uploads/tus ([29dde35](https://github.com/s3ntin3l8/branchdam-agent/commit/29dde35e86a29c4064ee6b7565e1ceb2902a9a3d))
+* **ingest:** adopt tus resumable uploads for large files ([8a333aa](https://github.com/s3ntin3l8/branchdam-agent/commit/8a333aaa9ad58806951f8216c4755394ed3d74e2))
+* **queue:** persist a tus upload URL per queue row ([97f2813](https://github.com/s3ntin3l8/branchdam-agent/commit/97f2813a75d98b6f0d4a64626604a333fd6f8f4d))
+
+
+### Bug Fixes
+
+* **ingest:** verify the local copy before accepting a queued single-request upload answered DEDUPLICATED ([#402](https://github.com/s3ntin3l8/branchdam-agent/issues/402)) ([29a7edb](https://github.com/s3ntin3l8/branchdam-agent/commit/29a7edb684af5238eede749e8e80675303f443b6))
+* **ingest:** verify the local copy before accepting a tus upload resolved by hash ([#400](https://github.com/s3ntin3l8/branchdam-agent/issues/400)) ([de12121](https://github.com/s3ntin3l8/branchdam-agent/commit/de12121c1d8779898849dc4e1c313ff4b00fa0d9))
+* **mcp:** resolve whole-tree detect-secrets findings ([365b8f7](https://github.com/s3ntin3l8/branchdam-agent/commit/365b8f7cf56f4566cf82e9a941fc78fb745353a5))
+* **security:** move the pinned cosign release from v2.6.1 to v2.6.5 ([7384807](https://github.com/s3ntin3l8/branchdam-agent/commit/73848073509b1bbe30bb25e62ccdd6fe4a37f458))
+
+
+### Performance Improvements
+
+* **ingest:** pre-screen large uploads with check-content before tus ([e5c3b80](https://github.com/s3ntin3l8/branchdam-agent/commit/e5c3b80df435a006e8ccf3a9350e6d79d1c82c7b))
+
 ## [1.19.0](https://github.com/s3ntin3l8/branchdam-agent/compare/v1.18.2...v1.19.0) (2026-11-26)
 
 
