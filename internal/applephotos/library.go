@@ -1,6 +1,7 @@
-// Package applephotos reads an Apple Photos library read-only and links
-// each edited photo's rendered file to its untouched original in branchDAM's
-// graph, as an EVENT_EDGE_ATTACHED DERIVED_FROM edge.
+// Package applephotos reads an Apple Photos library read-only and links, in
+// branchDAM's graph, each edited photo's rendered file to its untouched
+// original and each Live Photo's video half to its still, as
+// EVENT_EDGE_ATTACHED DERIVED_FROM edges.
 //
 // The library data is macOS-only, but the package builds and tests on every
 // platform (as internal/luminar does). The schema facts it relies on were
@@ -51,7 +52,8 @@ func (l *Library) Path() string { return l.path }
 func (l *Library) Close() error { return l.db.Close() }
 
 // Open opens <libraryPath>/database/Photos.sqlite read-only and checks that
-// every table and column DefaultLibraryQuery reads exists (RequiredColumns).
+// every table and column DefaultLibraryQuery and LivePhotoQuery read exists
+// (RequiredColumns).
 // A missing one is an error naming it; there is no fallback guess.
 //
 // The database is opened in place with file:...?mode=ro: Photos keeps it in
@@ -203,7 +205,7 @@ func (l *Library) checkSchema(ctx context.Context) error {
 		}
 	}
 	if len(missing) > 0 {
-		return fmt.Errorf("applephotos: %s is missing %s, which the edited-asset query needs (schema mapping %s; run applephotos-sync -dump-schema and see docs/apple-photos-library.md)",
+		return fmt.Errorf("applephotos: %s is missing %s, which the library queries need (schema mapping %s; run applephotos-sync -dump-schema and see docs/apple-photos-library.md)",
 			DatabasePath(l.path), strings.Join(missing, ", "), SchemaMappingVersion)
 	}
 	return nil
@@ -283,6 +285,59 @@ func (l *Library) EditedAssets(ctx context.Context) ([]EditedAsset, error) {
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("applephotos: iterate edited-asset rows: %w", err)
+	}
+	return out, nil
+}
+
+// LivePhotoAsset is one row of LivePhotoQuery: a Live Photo in the user's
+// own library, with the facts needed to find its still and its video half
+// on disk.
+type LivePhotoAsset struct {
+	UUID             string
+	Directory        string // ZDIRECTORY: the UUID's first character
+	FileName         string // ZFILENAME: <UUID>.<ext>, the still
+	OriginalFileName string // import name, e.g. IMG_1234.HEIC
+	MediaGroupUUID   string // ZMEDIAGROUPUUID; set only on Live Photos
+	Trashed          bool
+	Hidden           bool
+	StillCount       int  // still master resource rows; exactly 1 expected
+	StillLocal       bool // the still is on this disk (ZLOCALAVAILABILITY=1)
+	VideoCount       int  // video-half resource rows; exactly 1 expected
+	VideoLocal       bool
+	VideoLength      int64 // the video row's ZDATALENGTH
+}
+
+// LivePhotoAssets runs LivePhotoQuery.
+func (l *Library) LivePhotoAssets(ctx context.Context) ([]LivePhotoAsset, error) {
+	rows, err := l.db.QueryContext(ctx, LivePhotoQuery)
+	if err != nil {
+		return nil, fmt.Errorf("applephotos: run Live Photo query: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	var out []LivePhotoAsset
+	for rows.Next() {
+		var (
+			a                               LivePhotoAsset
+			uuid                            sql.NullString
+			trashed, hidden, sLocal, vLocal int64
+			stillCount, videoCount          int64
+		)
+		if err := rows.Scan(&uuid, &a.Directory, &a.FileName, &a.OriginalFileName, &a.MediaGroupUUID,
+			&trashed, &hidden, &stillCount, &sLocal, &videoCount, &vLocal, &a.VideoLength); err != nil {
+			return nil, fmt.Errorf("applephotos: scan Live Photo row: %w", err)
+		}
+		a.UUID = uuid.String
+		a.Trashed = trashed != 0
+		a.Hidden = hidden != 0
+		a.StillCount = int(stillCount)
+		a.StillLocal = sLocal != 0
+		a.VideoCount = int(videoCount)
+		a.VideoLocal = vLocal != 0
+		out = append(out, a)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("applephotos: iterate Live Photo rows: %w", err)
 	}
 	return out, nil
 }

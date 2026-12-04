@@ -13,7 +13,8 @@ import (
 )
 
 // fixtureSchema creates the subset of the verified Photos schema (see
-// docs/apple-photos-library.md) that DefaultLibraryQuery reads. omit names
+// docs/apple-photos-library.md) that DefaultLibraryQuery and LivePhotoQuery
+// read. omit names
 // a "TABLE.COLUMN" to leave out, for the missing-column test.
 func fixtureSchema(omit string) []string {
 	var stmts []string
@@ -25,7 +26,7 @@ func fixtureSchema(omit string) []string {
 			}
 			typ := "INTEGER"
 			switch c {
-			case "ZUUID", "ZDIRECTORY", "ZFILENAME", "ZORIGINALFILENAME", "ZEDITORBUNDLEID":
+			case "ZUUID", "ZDIRECTORY", "ZFILENAME", "ZORIGINALFILENAME", "ZEDITORBUNDLEID", "ZMEDIAGROUPUUID":
 				typ = "VARCHAR"
 			case "ZDATECREATED":
 				typ = "TIMESTAMP"
@@ -55,16 +56,26 @@ type asset struct {
 	masterLocal int // -1: no master row
 	renderLocal int // -1: no render row
 	renderRows  int // extra render rows beyond the first (ambiguity)
+
+	// Live Photo fields; the zero values describe a regular photo.
+	kindSubtype int    // ZKINDSUBTYPE: 2 = Live Photo
+	mediaGroup  string // ZMEDIAGROUPUUID; "" inserts NULL
+	videoRows   int    // video-half resource rows (type 3, subtype 18, version 0)
+	videoLocal  int    // ZLOCALAVAILABILITY of those rows
 }
 
 func (a asset) dir() string      { return a.uuid[:1] }
 func (a asset) fileName() string { return a.uuid + "." + a.ext }
 
 func (a asset) inserts() []string {
+	mediaGroup := "NULL"
+	if a.mediaGroup != "" {
+		mediaGroup = "'" + a.mediaGroup + "'"
+	}
 	stmts := []string{
-		fmt.Sprintf(`INSERT INTO ZASSET (Z_PK, ZUUID, ZDIRECTORY, ZFILENAME, ZKIND, ZDATECREATED, ZADJUSTMENTSSTATE, ZTRASHEDSTATE, ZHIDDEN, ZBUNDLESCOPE)
-			VALUES (%d, '%s', '%s', '%s', %d, 786000000.5, %d, %d, %d, %d)`,
-			a.pk, a.uuid, a.dir(), a.fileName(), a.kind, a.adjusted, a.trashed, a.hidden, a.scope),
+		fmt.Sprintf(`INSERT INTO ZASSET (Z_PK, ZUUID, ZDIRECTORY, ZFILENAME, ZKIND, ZKINDSUBTYPE, ZMEDIAGROUPUUID, ZDATECREATED, ZADJUSTMENTSSTATE, ZTRASHEDSTATE, ZHIDDEN, ZBUNDLESCOPE)
+			VALUES (%d, '%s', '%s', '%s', %d, %d, %s, 786000000.5, %d, %d, %d, %d)`,
+			a.pk, a.uuid, a.dir(), a.fileName(), a.kind, a.kindSubtype, mediaGroup, a.adjusted, a.trashed, a.hidden, a.scope),
 		fmt.Sprintf(`INSERT INTO ZADDITIONALASSETATTRIBUTES (ZASSET, ZORIGINALFILENAME, ZEDITORBUNDLEID) VALUES (%d, '%s', '%s')`,
 			a.pk, a.origName, a.editor),
 	}
@@ -81,6 +92,18 @@ func (a asset) inserts() []string {
 		// the render.
 		stmts = append(stmts, fmt.Sprintf(`INSERT INTO ZINTERNALRESOURCE (ZASSET, ZRESOURCETYPE, ZDATASTORESUBTYPE, ZVERSION, ZRECIPEID, ZLOCALAVAILABILITY, ZDATALENGTH)
 			VALUES (%d, 0, 5, 2, 65737, 0, 0)`, a.pk))
+	}
+	for i := 0; i < a.videoRows; i++ {
+		stmts = append(stmts, fmt.Sprintf(`INSERT INTO ZINTERNALRESOURCE (ZASSET, ZRESOURCETYPE, ZDATASTORESUBTYPE, ZVERSION, ZRECIPEID, ZLOCALAVAILABILITY, ZDATALENGTH)
+			VALUES (%d, 3, 18, 0, 0, %d, 0)`, a.pk, a.videoLocal))
+	}
+	if a.videoRows > 0 {
+		// The non-local video derivatives (subtypes 6 and 7) must never
+		// count as the video half.
+		for _, sub := range []struct{ subtype, recipe int }{{6, 131275}, {7, 131277}} {
+			stmts = append(stmts, fmt.Sprintf(`INSERT INTO ZINTERNALRESOURCE (ZASSET, ZRESOURCETYPE, ZDATASTORESUBTYPE, ZVERSION, ZRECIPEID, ZLOCALAVAILABILITY, ZDATALENGTH)
+				VALUES (%d, 3, %d, 0, %d, 0, 0)`, a.pk, sub.subtype, sub.recipe))
+		}
 	}
 	return stmts
 }
@@ -128,6 +151,11 @@ func originalPath(lib string, a asset) string {
 
 func renderPath(lib string, a asset, ext string) string {
 	return filepath.Join(lib, "resources", "renders", a.dir(), a.uuid+"_1_201_a."+ext)
+}
+
+// videoPath is a Live Photo's video half: originals/<dir>/<UUID>_3.mov.
+func videoPath(lib string, a asset) string {
+	return filepath.Join(lib, "originals", a.dir(), a.uuid+"_3.mov")
 }
 
 // plistPath is the adjustment-data plist Photos writes next to a render.

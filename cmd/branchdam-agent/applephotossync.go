@@ -26,9 +26,10 @@ func defaultPhotosLibrary() string {
 
 // runApplePhotosSyncCmd implements `branchdam-agent applephotos-sync` (issue
 // #46): read an Apple Photos library read-only and link each edited photo's
-// full-size render to its original as a DERIVED_FROM edge, resolving both
-// ends by content (BLAKE3 + check-content). See internal/applephotos and
-// docs/apple-photos-library.md.
+// full-size render to its original as a DERIVED_FROM edge, and (issue #397,
+// -live-photos, default on) each Live Photo's video half to its still,
+// resolving both ends by content (BLAKE3 + check-content). See
+// internal/applephotos and docs/apple-photos-library.md.
 func runApplePhotosSyncCmd(args []string) int {
 	return runApplePhotosSync(args, os.Stdout)
 }
@@ -39,7 +40,8 @@ func runApplePhotosSync(args []string, stdout io.Writer) int {
 	configPath := fs.String("config", "", "path to branchdam-agent config file (default: ./config.yaml if present, else the per-user config directory)")
 	libraryPath := fs.String("library", defaultPhotosLibrary(), "path to the Photos library bundle")
 	dryRun := fs.Bool("dry-run", false, "hash and resolve both ends through check-content and count, but emit no edges (still needs server config)")
-	dumpSchema := fs.Bool("dump-schema", false, "print the tables and columns the query uses with their presence, and exit")
+	livePhotos := fs.Bool("live-photos", true, "also link each Live Photo's video half to its still (-live-photos=false skips the pairing)")
+	dumpSchema := fs.Bool("dump-schema", false, "print the tables and columns the queries use with their presence, and exit")
 	timeout := fs.Duration("timeout", 30*time.Minute, "overall command timeout (hashing full-size files takes a while)")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -108,11 +110,12 @@ func runApplePhotosSync(args []string, stdout io.Writer) int {
 
 	client := branchdam.New(cfg.Server.BaseURL, cfg.Server.APIKey)
 	syncer := &applephotos.Syncer{
-		Library: lib,
-		Checker: client,
-		Client:  client,
-		AgentID: cfg.AgentID,
-		DryRun:  *dryRun,
+		Library:    lib,
+		Checker:    client,
+		Client:     client,
+		AgentID:    cfg.AgentID,
+		DryRun:     *dryRun,
+		LivePhotos: *livePhotos,
 	}
 	stats, err := syncer.Sync(ctx)
 	prefix := "applephotos-sync"
@@ -123,11 +126,19 @@ func runApplePhotosSync(args []string, stdout io.Writer) int {
 		"%s: %d edited asset(s): %d emitted, %d original missing or not local, %d render missing, %d render ambiguous, %d original unresolved, %d render unresolved, %d error(s)\n",
 		prefix, stats.EditedAssets, stats.Emitted, stats.OriginalMissing, stats.RenderMissing,
 		stats.RenderAmbiguous, stats.OriginalUnresolved, stats.RenderUnresolved, stats.Errors)
+	if *livePhotos {
+		_, _ = fmt.Fprintf(stdout,
+			"%s: %d live photo(s): %d emitted, %d still missing or not local, %d video missing or not local, %d video row not exactly one, %d still unresolved, %d video unresolved, %d error(s)\n",
+			prefix, stats.LivePhotos, stats.LiveEmitted, stats.LiveStillMissing, stats.LiveVideoMissing,
+			stats.LiveVideoRowCount, stats.LiveStillUnresolved, stats.LiveVideoUnresolved, stats.LiveErrors)
+	} else {
+		_, _ = fmt.Fprintf(stdout, "%s: live photo pairing skipped (-live-photos=false)\n", prefix)
+	}
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "%s: %v\n", name, err)
 		return 1
 	}
-	if stats.Errors > 0 {
+	if stats.Errors > 0 || stats.LiveErrors > 0 {
 		return 1
 	}
 	return 0

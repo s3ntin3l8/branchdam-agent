@@ -205,3 +205,139 @@ func TestRunApplePhotosSyncMissingLibrary(t *testing.T) {
 		t.Errorf("applephotos-sync against a missing library = %d, want 1", got)
 	}
 }
+
+const testLivePhotoUUID = "B0000000-0000-4000-8000-000000000002"
+
+// createTestLivePhotosLibrary extends createTestPhotosLibrary with one
+// unedited Live Photo (ZKINDSUBTYPE=2) whose still and _3.mov video half
+// are both on disk, as verified in docs/apple-photos-library.md.
+func createTestLivePhotosLibrary(t *testing.T) string {
+	t.Helper()
+	lib := createTestPhotosLibrary(t)
+	db, err := sql.Open("sqlite", applephotos.DatabasePath(lib))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	for _, s := range []string{
+		`INSERT INTO ZASSET (Z_PK, ZUUID, ZDIRECTORY, ZFILENAME, ZKIND, ZKINDSUBTYPE, ZMEDIAGROUPUUID, ZDATECREATED, ZADJUSTMENTSSTATE, ZTRASHEDSTATE, ZHIDDEN, ZBUNDLESCOPE)
+			VALUES (2, '` + testLivePhotoUUID + `', 'B', '` + testLivePhotoUUID + `.heic', 0, 2, 'M0000000-0000-4000-8000-0000000000aa', 786000000, 0, 0, 0, 0)`,
+		`INSERT INTO ZADDITIONALASSETATTRIBUTES (ZASSET, ZORIGINALFILENAME, ZEDITORBUNDLEID) VALUES (2, 'IMG_0002.HEIC', NULL)`,
+		`INSERT INTO ZINTERNALRESOURCE (ZASSET, ZRESOURCETYPE, ZDATASTORESUBTYPE, ZVERSION, ZRECIPEID, ZLOCALAVAILABILITY, ZDATALENGTH) VALUES (2, 0, 1, 0, 0, 1, 5)`,
+		`INSERT INTO ZINTERNALRESOURCE (ZASSET, ZRESOURCETYPE, ZDATASTORESUBTYPE, ZVERSION, ZRECIPEID, ZLOCALAVAILABILITY, ZDATALENGTH) VALUES (2, 3, 18, 0, 0, 1, 5)`,
+	} {
+		if _, err := db.Exec(s); err != nil {
+			t.Fatalf("exec %q: %v", s, err)
+		}
+	}
+	for path, content := range map[string]string{
+		filepath.Join(lib, "originals", "B", testLivePhotoUUID+".heic"):  "still",
+		filepath.Join(lib, "originals", "B", testLivePhotoUUID+"_3.mov"): "video",
+	} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return lib
+}
+
+func TestRunApplePhotosSyncLivePhotosDryRun(t *testing.T) {
+	lib := createTestLivePhotosLibrary(t)
+	for _, tc := range []struct {
+		name   string
+		invoke func(cfg string) (int, string)
+	}{
+		{"runApplePhotosSync", func(cfg string) (int, string) {
+			var out bytes.Buffer
+			code := runApplePhotosSync([]string{"-config", cfg, "-library", lib, "-dry-run"}, &out)
+			return code, out.String()
+		}},
+		{"run (subcommand switch)", func(cfg string) (int, string) {
+			return run([]string{"applephotos-sync", "-config", cfg, "-library", lib, "-dry-run"}), ""
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// A fresh server per run: its node UUIDs come from a per-server
+			// call counter.
+			fake := &fakePhotosServer{}
+			srv := httptest.NewServer(fake.handler(t))
+			defer srv.Close()
+			code, out := tc.invoke(writeApplePhotosConfig(t, srv.URL))
+			if code != 0 {
+				t.Fatalf("applephotos-sync -dry-run = %d, want 0 (output %q)", code, out)
+			}
+			checks, posts, _ := fake.counts()
+			if posts != 0 {
+				t.Errorf("dry run POSTed %d event(s), want none", posts)
+			}
+			if checks != 4 {
+				t.Errorf("dry run made %d check-content call(s), want 4 (both halves of the edit and of the Live Photo)", checks)
+			}
+			if out == "" {
+				return // run() writes to os.Stdout
+			}
+			for _, want := range []string{
+				"applephotos-sync (dry run): 1 edited asset(s): 1 emitted, 0 original missing or not local, 0 render missing, 0 render ambiguous, 0 original unresolved, 0 render unresolved, 0 error(s)",
+				"applephotos-sync (dry run): 1 live photo(s): 1 emitted, 0 still missing or not local, 0 video missing or not local, 0 video row not exactly one, 0 still unresolved, 0 video unresolved, 0 error(s)",
+			} {
+				if !strings.Contains(out, want) {
+					t.Errorf("summary = %q, want it to contain %q", out, want)
+				}
+			}
+		})
+	}
+}
+
+func TestRunApplePhotosSyncLivePhotosEmits(t *testing.T) {
+	fake := &fakePhotosServer{}
+	srv := httptest.NewServer(fake.handler(t))
+	defer srv.Close()
+	lib := createTestLivePhotosLibrary(t)
+	cfg := writeApplePhotosConfig(t, srv.URL)
+
+	var out bytes.Buffer
+	if got := runApplePhotosSync([]string{"-config", cfg, "-library", lib}, &out); got != 0 {
+		t.Fatalf("applephotos-sync = %d, want 0 (output %q)", got, out.String())
+	}
+	_, posts, types := fake.counts()
+	if posts != 2 || len(types) != 2 || types[0] != branchdam.EventEdgeAttached || types[1] != branchdam.EventEdgeAttached {
+		t.Errorf("posts = %d, event types = %v; want two %s (edit + Live Photo)", posts, types, branchdam.EventEdgeAttached)
+	}
+}
+
+func TestRunApplePhotosSyncLivePhotosDisabled(t *testing.T) {
+	fake := &fakePhotosServer{}
+	srv := httptest.NewServer(fake.handler(t))
+	defer srv.Close()
+	lib := createTestLivePhotosLibrary(t)
+	cfg := writeApplePhotosConfig(t, srv.URL)
+
+	var out bytes.Buffer
+	if got := runApplePhotosSync([]string{"-config", cfg, "-library", lib, "-dry-run", "-live-photos=false"}, &out); got != 0 {
+		t.Fatalf("applephotos-sync -live-photos=false = %d, want 0 (output %q)", got, out.String())
+	}
+	if checks, posts, _ := fake.counts(); checks != 2 || posts != 0 {
+		t.Errorf("checks = %d, posts = %d; want only the edit's 2 check-content calls and no POST", checks, posts)
+	}
+	if strings.Contains(out.String(), "live photo(s)") {
+		t.Errorf("summary = %q, want no Live Photo counts with -live-photos=false", out.String())
+	}
+	if !strings.Contains(out.String(), "live photo pairing skipped (-live-photos=false)") {
+		t.Errorf("summary = %q, want it to say the pairing was skipped", out.String())
+	}
+
+	// Without -dry-run, -live-photos=false posts only the edit edge.
+	fake2 := &fakePhotosServer{}
+	srv2 := httptest.NewServer(fake2.handler(t))
+	defer srv2.Close()
+	out.Reset()
+	if got := runApplePhotosSync([]string{"-config", writeApplePhotosConfig(t, srv2.URL), "-library", lib, "-live-photos=false"}, &out); got != 0 {
+		t.Fatalf("applephotos-sync -live-photos=false = %d, want 0 (output %q)", got, out.String())
+	}
+	if _, posts, _ := fake2.counts(); posts != 1 {
+		t.Errorf("posts = %d, want only the edit edge", posts)
+	}
+}

@@ -1,9 +1,13 @@
 # Apple Photos library — schema mapping and verification record
 
-`internal/applephotos` reads an Apple Photos library read-only and links each edited photo's
-full-size render to its untouched original in branchDAM's graph, as an `EVENT_EDGE_ATTACHED`
-`DERIVED_FROM` edge (tier 2, confidence 0.89, resolver `apple_photos_library`). It runs as
-`branchdam-agent applephotos-sync` (`cmd/branchdam-agent/applephotossync.go`, issue #46) and
+`internal/applephotos` reads an Apple Photos library read-only and, in branchDAM's graph, links:
+
+- each edited photo's full-size render to its untouched original, as an `EVENT_EDGE_ATTACHED`
+  `DERIVED_FROM` edge (tier 2, confidence 0.89, resolver `apple_photos_library`; issue #46);
+- each Live Photo's video half to its still, as a `DERIVED_FROM` edge (tier 1, confidence 1.00,
+  resolver `apple_photos_live_photo`; issue #397, see [Live Photos](#live-photos)).
+
+It runs as `branchdam-agent applephotos-sync` (`cmd/branchdam-agent/applephotossync.go`) and
 follows the `luminar-sync` pattern ([`luminar-catalog.md`](luminar-catalog.md)).
 
 ## Verification record
@@ -37,17 +41,19 @@ version, so a later correction can find the edges a given mapping produced.
     "render ambiguous". It does not use `filepath.Glob`, which would misread `[` in a library path.
 - **Shared albums** (`ZBUNDLESCOPE=2`) live under `scopes/cloudsharing/data/…`, have no master
   resource row, and 14 of 50 sampled files were missing. They are excluded.
-- **Live Photo video half** (out of scope, recorded for a follow-up):
-  `originals/<X>/<UUID>_3.mov`, resource row `ZRESOURCETYPE=3`, `ZDATASTORESUBTYPE=18`.
+- **Live Photo video half:** `originals/<ZDIRECTORY>/<ZUUID>_3.mov`, next to the still. See
+  [Live Photos](#live-photos).
 
 ## Schema (`internal/applephotos/query.go`)
 
-Tables and columns `DefaultLibraryQuery` reads (`RequiredColumns`):
+Tables and columns `DefaultLibraryQuery` and `LivePhotoQuery` read (`RequiredColumns`):
 
 | Table | Column | Meaning |
 |---|---|---|
 | `ZASSET` (not `ZGENERICASSET`; 135 columns) | `Z_PK`, `ZUUID`, `ZDIRECTORY`, `ZFILENAME` | Identity and path parts |
-| | `ZKIND` | 0 photo, 1 video (`ZKINDSUBTYPE` 2 = Live Photo, not read) |
+| | `ZKIND` | 0 photo, 1 video |
+| | `ZKINDSUBTYPE` | 2 = Live Photo (read by `LivePhotoQuery` only) |
+| | `ZMEDIAGROUPUUID` | Set only on Live Photos; carried into the Live Photo evidence as `mediaGroupUuid`, never filtered on |
 | | `ZDATECREATED` | Seconds since 2001-01-01 UTC; add `978307200` for Unix time. Carried into the evidence as `dateCreatedUnix` |
 | | `ZADJUSTMENTSSTATE` | Non-zero = edited. There is **no** `ZHASADJUSTMENTS` column |
 | | `ZTRASHEDSTATE`, `ZHIDDEN` | Carried into the evidence, never filtered on |
@@ -81,7 +87,8 @@ local), so an asset never fans out into several rows and is never dropped for la
 row. A count other than exactly 1, or a resource that is not local, is a counted skip in Go.
 
 v1 handles photos only (`ZKIND=0`). Edited videos, the rendered video half of an edited Live
-Photo, and edits by a third-party editor extension were not observed. A third-party
+Photo, and edits by a third-party editor extension were not observed. (A Live Photo's two
+*originals* are paired separately; see [Live Photos](#live-photos).) A third-party
 `ZEDITORBUNDLEID` is still processed, and its value rides in the evidence.
 
 ## Matching by content, not by path
@@ -127,6 +134,101 @@ So, after a complete run, `edited = emitted + every skip + errors`. Any error ma
 `hidden`. Every payload passes `branchdam.ValidateEdgeAttached` before it is sent (and in a dry
 run).
 
+## Live Photos
+
+A Live Photo is two files, a still (HEIC/JPEG) and a short `.mov`. `applephotos-sync` links the
+video half to its still in the same pass as the edit edges. `-live-photos` (default on) controls
+it; `-live-photos=false` skips the pairing entirely: no query, no hashing, no counts, and the
+summary says the pairing was skipped. `-dry-run` covers both kinds of edge, and the summary has
+one line per kind.
+
+### Verified layout
+
+Verified 2026-12-04 on macOS 26.6.2, Photos `PLModelVersion` 19607, from a copy of a real library
+(the same verification-table row as above):
+
+- **Asset row:** `ZASSET` has `ZKIND=0`, `ZKINDSUBTYPE=2`, `ZPLAYBACKSTYLE=3` and `ZMEDIAGROUPUUID`
+  set. Only Live Photos had `ZMEDIAGROUPUUID` set. `ZPLAYBACKSTYLE` is not read.
+- **Still:** `originals/<ZDIRECTORY>/<ZFILENAME>` (`<ZUUID>.<ext>`). Its master
+  `ZINTERNALRESOURCE` row has `ZRESOURCETYPE=0`, `ZDATASTORESUBTYPE=1`, `ZVERSION=0`.
+- **Video half:** `originals/<ZDIRECTORY>/<ZUUID>_3.mov` (checked with `ls` on 3 Live Photos). Its
+  `ZINTERNALRESOURCE` row has `ZRESOURCETYPE=3`, `ZDATASTORESUBTYPE=18`, `ZVERSION=0`,
+  `ZRECIPEID=0`, and `ZDATALENGTH` equals the `.mov`'s size (a mismatch is logged as a warning,
+  not a skip).
+- Rows with `ZRESOURCETYPE=3` and `ZDATASTORESUBTYPE` 6 or 7 (recipes 131275/131277) are non-local
+  video derivatives. They are ignored.
+- `ZLOCALAVAILABILITY=1` means the file is local.
+- Both originals are stored as imported, so their BLAKE3 equals that of the same files ingested
+  elsewhere (e.g. by branchdam-mobile).
+
+`LivePhotoQuery` (`internal/applephotos/query.go`) returns one row per library Live Photo:
+`ZBUNDLESCOPE = 0 AND ZKIND = 0 AND ZKINDSUBTYPE = 2`, edited or not. The still master is selected
+by `ZRESOURCETYPE=0, ZDATASTORESUBTYPE=1, ZVERSION=0`; the video half by
+`ZRESOURCETYPE=3, ZDATASTORESUBTYPE=18, ZVERSION=0`. Each is read through an aggregated subquery
+(row count, any local, and the video's `ZDATALENGTH`), as `DefaultLibraryQuery` does.
+
+Unlike `DefaultLibraryQuery`'s original-master subquery, the still-master subquery has **no**
+`ZRECIPEID=0` filter, on purpose: the verified layout pins the still's master by type, subtype and
+version only, and its recipe id was not recorded. A second matching row would make the count 2,
+and the pair is then counted as still missing, never guessed. Add the filter only once a real
+library shows the still's master carries `ZRECIPEID=0`.
+
+Not covered: the rendered video half of an **edited** Live Photo (its layout was not observed),
+shared-album Live Photos (`ZBUNDLESCOPE != 0`), and Live Photos whose halves were imported as
+separate assets.
+
+### Edge: matching branchdam-mobile's convention
+
+branchdam-mobile already links Live Photo halves (iOS: `LivePhotoExtractor.swift`, resolver
+`ios_apple_live_photo_video`; Android Motion Photos through `MOTION_PHOTO_CONTAINS` →
+`DERIVED_FROM`). Both emit the **video as `DERIVED_FROM` the still at confidence 1.00**, and the
+agent does the same:
+
+| Field | Value |
+|---|---|
+| `relationshipType` | `DERIVED_FROM` |
+| `sourceNodeUuid` | the still's node (the graph parent) |
+| `targetNodeUuid` | the video half's node (the child) |
+| `tier` / `confidence` | `1` / `1.00` |
+| `resolver` | `apple_photos_live_photo` |
+
+Tier 1 at 1.00 is not a heuristic: Photos records both files as resources of the one asset, and
+branchDAM auto-accepts tier 1 at ≥ 0.90. The edit edges stay at tier 2 / 0.89, consistent with
+mobile, which never auto-emits in-phone edits.
+
+branchDAM has no Live Photo logic of its own, and its `media_edges` table is
+`UNIQUE (source_node_id, target_node_id, relationship_type)` with an upsert. So when mobile and
+the agent report the same pair, which they resolve to the same two nodes by content, the two edges
+merge into one. No server change is needed.
+
+Both halves are resolved by BLAKE3 through `check-content`, exactly as in
+[Matching by content](#matching-by-content-not-by-path): only `found` with a `nodeUuid` resolves,
+`possibleMatch` never does, and the video is hashed only after the still resolves.
+
+### Live Photo outcome counts
+
+Every Live Photo lands in exactly one bucket, checked in this order:
+
+| Bucket | Meaning |
+|---|---|
+| still missing or not local | not exactly one still master row, it is not local, or the `originals/` still is absent |
+| video row not exactly one | zero or more than one video-half row (type 3, subtype 18, version 0) |
+| video missing or not local | the video row is not local, or `<ZUUID>_3.mov` is absent |
+| still unresolved | branchDAM has no node with the still's BLAKE3 |
+| video unresolved | branchDAM has no node with the video's BLAKE3, or it resolves to the still's own node |
+| emitted | edge posted (or, in a dry run, would have been) |
+| error | an I/O error other than "not found", a check-content failure, a validation failure, or a failed POST |
+
+So, after a complete run, `live photos = emitted + every skip + errors`, separately from the edit
+identity. Any error of either kind makes the command exit non-zero.
+
+### Live Photo evidence
+
+`evidenceJson` holds `schemaMapping`, `libraryPath`, `assetUuid`, `originalFilename`, `stillPath`,
+`videoPath`, `matchRule: "photos-live-pair"`, `mediaGroupUuid`, `trashed` and `hidden`. Trashed
+and hidden Live Photos are not filtered out. Every payload passes `branchdam.ValidateEdgeAttached`
+before it is sent (and in a dry run).
+
 ## Full Disk Access
 
 macOS protects the whole library bundle. Without Full Disk Access, every read inside it,
@@ -168,12 +270,14 @@ branchdam-agent applephotos-sync -dump-schema [-library <path>]
 prints each required `TABLE.COLUMN` with `present` or `MISSING`, and how many are missing. It works
 even when the schema check would fail (it skips that check) but still needs Full Disk Access.
 If something is missing, find its replacement in the real schema (e.g. with `sqlite3` on a full
-copy of `database/` including `-wal`/`-shm`), update `DefaultLibraryQuery` and `RequiredColumns`
-together, bump `SchemaMappingVersion`, and add a row to the verification table. There is no
+copy of `database/` including `-wal`/`-shm`), update `DefaultLibraryQuery`/`LivePhotoQuery` and
+`RequiredColumns` together, bump `SchemaMappingVersion`, and add a row to the verification table. There is no
 `--query-file` override: unlike Luminar, the render-path rules live in Go next to the query.
 
 ## Post-merge verification (human, on a Mac)
 
 Grant Full Disk Access to the runner, then run `branchdam-agent applephotos-sync -dry-run`
-against a real library with at least one edited photo. The summary should count it as edited with
-its render found. Record the macOS and `PLModelVersion` in the verification table.
+against a real library with at least one edited photo and at least one Live Photo. The summary
+should count the edited photo with its render found, and the Live Photo as found with both halves
+on disk (not under "still missing" or "video missing"). Record the macOS and `PLModelVersion` in
+the verification table.
