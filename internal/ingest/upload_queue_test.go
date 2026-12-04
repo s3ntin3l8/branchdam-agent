@@ -664,9 +664,8 @@ func TestDrainSkipsAnUploadAReinsertAlreadyFinished(t *testing.T) {
 }
 
 // TestDrainSkipsADeduplicatedUploadAReinsertAlreadyFinished: the same race
-// on a DEDUPLICATED answer, where the re-insert has also moved the copy.
-// The finished row is left alone before the re-hash: the vanished copy is
-// never read.
+// on a DEDUPLICATED answer. The finished row is left alone before the
+// re-hash: a copy the re-insert owns (and may have moved) is never read.
 func TestDrainSkipsADeduplicatedUploadAReinsertAlreadyFinished(t *testing.T) {
 	dir := t.TempDir()
 	card, localRoot := filepath.Join(dir, "card"), filepath.Join(dir, "local")
@@ -682,14 +681,10 @@ func TestDrainSkipsADeduplicatedUploadAReinsertAlreadyFinished(t *testing.T) {
 	})
 	client := &drainUploadClient{status: "DEDUPLICATED"}
 	client.uploadErr = func(int, branchdam.UploadOptions) error {
-		// After the body is read: the re-insert moves the copy and
-		// closes the row before Drain's answer is handled.
-		if err := os.MkdirAll(filepath.Dir(reinsertPath), 0o755); err != nil {
-			t.Error(err)
-		}
-		if err := os.Rename(deferred, reinsertPath); err != nil {
-			t.Error(err)
-		}
+		// After the body is read: the re-insert closes the row before
+		// Drain's answer is handled. (Its move of the copy is not
+		// simulated: Windows refuses to rename a file the upload still
+		// holds open, and the re-hash guard is what this test checks.)
 		if ok, err := store.MarkUploadDone(context.Background(), node, "srv-from-reinsert", "2026/from-reinsert/IMG_0001.JPG", reinsertPath); err != nil || !ok {
 			t.Errorf("simulated reconcile: ok=%v err=%v", ok, err)
 		}
@@ -701,6 +696,9 @@ func TestDrainSkipsADeduplicatedUploadAReinsertAlreadyFinished(t *testing.T) {
 	}
 	if stats.UploadsDone != 0 || stats.UploadsFailed != 0 {
 		t.Errorf("stats = %+v, want the finished row left alone", stats)
+	}
+	if _, err := os.Stat(deferred); err != nil {
+		t.Errorf("Drain moved a copy the re-insert owns: %v", err)
 	}
 	r := rowByNode(t, store, node)
 	if r.UploadStatus != queue.StatusDone || r.ServerNodeUUID != "srv-from-reinsert" || r.LocalPath != reinsertPath || r.UploadAttempts != 0 || r.UploadLastError != "" {
