@@ -476,6 +476,148 @@ func TestDrainTusResultUnknown(t *testing.T) {
 	}
 }
 
+// rewriteSameStat replaces the copy at path with content of the same size,
+// keeping its mtime, so the drain's size/mtime tripwire cannot see it.
+func rewriteSameStat(t *testing.T, path string, content []byte) {
+	t.Helper()
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, content, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(path, info.ModTime(), info.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestDrainTusResolvedRewrittenCopy (#393): a resumed row whose server
+// offset equals the size is resolved by check-content with no byte sent, so
+// the server's hash check never covers the local copy. A copy rewritten with
+// the same size and mtime must be re-hashed and refused: the row fails, its
+// URL is cleared, and the copy never reaches the resolved relativePath.
+func TestDrainTusResolvedRewrittenCopy(t *testing.T) {
+	localRoot := filepath.Join(t.TempDir(), "local")
+	store, _ := openUploadQueue(t)
+	node, local := queuedTusRow(t, store, localRoot)
+	f := newTusFake(t)
+	f.set(func(f *tusFake) { f.noResult = true })
+	now := time.Now()
+	drainTus(t, f, store, now, 1) // all bytes committed, result unknown
+
+	rewritten := []byte(tusPayload)
+	rewritten[0] ^= 0xff
+	rewriteSameStat(t, local, rewritten)
+
+	f.resetLog()
+	f.set(func(f *tusFake) { f.checkFound = true })
+	stats := drainTus(t, f, store, now.Add(time.Hour), 1)
+	if f.count("PATCH") != 0 || f.count("HEAD") != 1 || f.count("CHECK") != 1 || f.count("DELETE") != 0 {
+		t.Fatalf("requests = %v, want HEAD then check-content, no PATCH and no DELETE of the completed upload", f.log)
+	}
+	r := rowByNode(t, store, node)
+	if r.UploadStatus != queue.StatusFailed || r.ServerNodeUUID != "" || r.UploadResumeURL != "" || stats.UploadsDone != 0 || stats.UploadsFailed != 1 {
+		t.Fatalf("row = %+v stats = %+v, want FAILED with no node and no URL", r, stats)
+	}
+	if r.LocalPath != local {
+		t.Errorf("row LocalPath = %q, want it left at %q", r.LocalPath, local)
+	}
+	if _, err := os.Stat(filepath.Join(localRoot, "2026", "2026-08-29", "IMG_0001.JPG")); !os.IsNotExist(err) {
+		t.Errorf("the rewritten copy must not be placed at the server's path: %v", err)
+	}
+	if b, err := os.ReadFile(local); err != nil || string(b) != string(rewritten) {
+		t.Errorf("the rewritten copy must stay where it was: %v", err)
+	}
+}
+
+// TestDrainTusResolvedUnreadableCopy (#393): a resolve whose re-hash cannot
+// read the local copy neither finishes nor fails the row: it stays PENDING
+// with its URL, and a later pass that can read the copy completes it.
+func TestDrainTusResolvedUnreadableCopy(t *testing.T) {
+	localRoot := filepath.Join(t.TempDir(), "local")
+	store, _ := openUploadQueue(t)
+	node, local := queuedTusRow(t, store, localRoot)
+	f := newTusFake(t)
+	f.set(func(f *tusFake) { f.noResult = true })
+	now := time.Now()
+	drainTus(t, f, store, now, 1)
+
+	f.set(func(f *tusFake) { f.checkFound = true })
+	restore := openForVerifyFn
+	verifyOpensFrom(t, 1, func(string) (io.ReadCloser, VerifyMethod, error) {
+		return nil, "", errors.New("injected read error")
+	})
+	stats := drainTus(t, f, store, now.Add(time.Hour), 1)
+	openForVerifyFn = restore
+	r := rowByNode(t, store, node)
+	if r.UploadStatus != queue.StatusPending || r.UploadResumeURL == "" || r.UploadAttempts != 2 || stats.UploadsDone != 0 || stats.UploadsFailed != 0 {
+		t.Fatalf("row = %+v stats = %+v, want PENDING with its URL and one more attempt", r, stats)
+	}
+	if _, err := os.Stat(local); err != nil {
+		t.Errorf("the local copy must stay where it was: %v", err)
+	}
+
+	drainTus(t, f, store, now.Add(3*time.Hour), 1)
+	if r := rowByNode(t, store, node); r.UploadStatus != queue.StatusDone || r.ServerNodeUUID != "srv-checked" {
+		t.Fatalf("row = %+v, want DONE once the copy reads", r)
+	}
+}
+
+// verifyOpensFrom makes every Verify open from the n-th on (1-based) go
+// through fn; earlier ones use the platform's opener.
+func verifyOpensFrom(t *testing.T, n int, fn func(path string) (io.ReadCloser, VerifyMethod, error)) {
+	t.Helper()
+	orig := openForVerifyFn
+	t.Cleanup(func() { openForVerifyFn = orig })
+	var mu sync.Mutex
+	calls := 0
+	openForVerifyFn = func(path string) (io.ReadCloser, VerifyMethod, error) {
+		mu.Lock()
+		calls++
+		c := calls
+		mu.Unlock()
+		if c < n {
+			return orig(path)
+		}
+		return fn(path)
+	}
+}
+
+// TestIngestTusOnlineResolvedVerify (#393): online, a committed upload
+// resolved by hash is accepted only once the temp copy re-hashes to the
+// BLAKE3 it was sent under. A mismatch and a read error both report an
+// error for the file, place nothing, and never DELETE the completed upload.
+// (Verify open #1 is stageLocalCopy's; #2 is resolve's.)
+func TestIngestTusOnlineResolvedVerify(t *testing.T) {
+	for name, open := range map[string]func(string) (io.ReadCloser, VerifyMethod, error){
+		"mismatch": func(string) (io.ReadCloser, VerifyMethod, error) {
+			return io.NopCloser(strings.NewReader("not the bytes that were sent")), VerifyMethodBufferedFloor, nil
+		},
+		"read error": func(string) (io.ReadCloser, VerifyMethod, error) {
+			return nil, "", errors.New("injected read error")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			localRoot := filepath.Join(t.TempDir(), "local")
+			f := newTusFake(t)
+			f.set(func(f *tusFake) { f.noResult, f.checkFound = true, true })
+			verifyOpensFrom(t, 2, open)
+			fr := ingestTusCard(t, tusEngine(f, localRoot, 1), "IMG_0001.JPG")[0]
+			if fr.Err == nil || fr.NodeUUID == "srv-checked" {
+				t.Fatalf("Err = %v node = %q, want an error and no node", fr.Err, fr.NodeUUID)
+			}
+			if f.count("DELETE") != 0 {
+				t.Errorf("requests = %v, want no DELETE of the completed upload", f.log)
+			}
+			if _, err := os.Stat(filepath.Join(localRoot, "2026", "2026-08-29", "IMG_0001.JPG")); !os.IsNotExist(err) {
+				t.Errorf("nothing may be placed at the server's path: %v", err)
+			}
+			noAgentTemps(t, localRoot)
+		})
+	}
+}
+
 // TestDrainTusAlreadyCompleteConflict: a HEAD that is behind (offset 0) and
 // a PATCH the server answers 409 because it already holds every byte:
 // re-HEAD, no bytes sent, completed through check-content -- never a

@@ -39,6 +39,14 @@ var errTusNotPersisted = errors.New("ingest: could not record the tus upload URL
 // report the node. The upload is not abandoned: the next attempt asks again.
 var errTusUnresolved = errors.New("ingest: the tus upload holds every byte, but the server has not reported its node yet")
 
+// errTusLocalChanged: the server holds every byte of the upload and
+// check-content reports its node, but the local copy no longer hashes to the
+// BLAKE3 the upload was sent under. No byte went out on that path, so the
+// server's hash check never covered the copy: the result is not accepted
+// and the copy is not placed at the server's path. Definitive: the copy can
+// never verify, so a queued row fails.
+var errTusLocalChanged = errors.New("ingest: the local copy no longer matches the BLAKE3 the tus upload was sent under")
+
 // errTusBadOffset: the server reports holding more bytes than the file has.
 // The upload can never complete; it is abandoned and the row fails.
 var errTusBadOffset = errors.New("ingest: tus server reports an offset beyond the file's size")
@@ -140,6 +148,8 @@ type tusRun struct {
 	fullHash string
 	// onBytes, when set, gets absolute progress (offset + bytes sent).
 	onBytes func(done int64)
+	// onVerify, when set, gets progress of resolve's re-hash of path.
+	onVerify func(done int64)
 
 	// url is the upload being sent: on entry a saved URL to resume ("" for
 	// none); after run, the URL still in play ("" once forgotten).
@@ -271,7 +281,10 @@ func (t *tusRun) patch(ctx context.Context, offset int64) (*branchdam.UploadResp
 }
 
 // resolve looks a committed upload up by its BLAKE3. Only a definitive
-// full-hash match with a node completes it; a PossibleMatch never does.
+// full-hash match with a live node completes it -- a PossibleMatch never
+// does -- and only once the local copy re-hashes to that BLAKE3: a copy
+// that no longer does is errTusLocalChanged, a re-hash that fails to read
+// leaves the upload unresolved (errTusUnresolved) for a later attempt.
 func (t *tusRun) resolve(ctx context.Context) (*branchdam.UploadResponse, error) {
 	if t.checker == nil {
 		return nil, fmt.Errorf("%w (no check-content client)", errTusUnresolved)
@@ -283,6 +296,31 @@ func (t *tusRun) resolve(ctx context.Context) (*branchdam.UploadResponse, error)
 	if !res.Found || res.NodeUUID == "" || !isLiveLifecycleState(res.LifecycleState) {
 		// A trashed node with these bytes is not this upload's result.
 		return nil, errTusUnresolved
+	}
+	// No byte was sent on this path, so the server's check of the BLAKE3
+	// never covered the local copy, and the caller's size/mtime tripwire
+	// misses a same-size rewrite. Re-hash the copy before accepting the
+	// result (the tus pre-screen hit does the same).
+	vopts := []WriteOption{WithContext(ctx)}
+	if t.onVerify != nil {
+		vopts = append(vopts, WithProgress(t.onVerify))
+	}
+	vr, err := Verify(t.path, t.fullHash, vopts...)
+	switch {
+	case err != nil:
+		if cerr := ctx.Err(); cerr != nil {
+			// Still unresolved: the server holds every byte, so the
+			// online path must not DELETE it (errors.Is still sees ctx).
+			return nil, fmt.Errorf("%w: %w", errTusUnresolved, cerr)
+		}
+		// A read error says nothing about the bytes: ask again next time.
+		return nil, fmt.Errorf("%w: re-hash the local copy: %w", errTusUnresolved, err)
+	case !vr.Verified:
+		slog.Warn("upload: the server holds this tus upload, but the local copy no longer matches its BLAKE3", "path", t.path, "node", res.NodeUUID, "want", t.fullHash, "got", vr.Hash)
+		// The upload is complete on the server (a DELETE would not free
+		// a slot), and its URL can never finish this copy: forget it.
+		t.forget()
+		return nil, errTusLocalChanged
 	}
 	slog.Info("upload: resolved a completed tus upload by its hash", "path", t.path, "node", res.NodeUUID)
 	return &branchdam.UploadResponse{
@@ -353,7 +391,8 @@ func tusResumable(ctx context.Context, err error) bool {
 		errors.Is(err, branchdam.ErrTusUnsupported),
 		errors.Is(err, branchdam.ErrTusUploadRejected),
 		errors.Is(err, errTusNotPersisted),
-		errors.Is(err, errTusUnresolved):
+		errors.Is(err, errTusUnresolved),
+		errors.Is(err, errTusLocalChanged):
 		return false
 	}
 	var httpErr *branchdam.HTTPError
