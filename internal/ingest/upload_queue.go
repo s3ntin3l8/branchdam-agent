@@ -363,14 +363,30 @@ func drainUploadOne(uctx context.Context, up uploadDrainer, store *queue.Store, 
 				// A hit sends no bytes, so the server's check of the
 				// BLAKE3 never runs, and the size/mtime tripwire above
 				// misses a same-size rewrite. Re-hash the copy before
-				// accepting the hit; on a mismatch or error, upload it
-				// over tus, whose hash check fails the row as before.
-				vr, verr := Verify(r.LocalPath, r.FullHash)
-				if verr == nil && vr.Verified {
+				// accepting the hit. A mismatch means the copy can never
+				// verify, so the row fails here rather than after a
+				// full tus upload the server would reject; a read error
+				// falls through to tus, whose hash check decides.
+				vopts := []WriteOption{WithContext(uctx)}
+				if o.progress != nil {
+					vopts = append(vopts, WithProgress(func(n int64) {
+						o.progress(ProgressEvent{Path: r.LocalPath, Phase: ProgressPhaseVerifying, BytesDone: n, TotalBytes: r.SizeBytes})
+					}))
+				}
+				vr, verr := Verify(r.LocalPath, r.FullHash, vopts...)
+				switch {
+				case verr == nil && vr.Verified:
 					finishDrainedUpload(durable, store, r, hit, stats, fail)
 					return
+				case verr == nil:
+					slog.Warn("drain: the server already holds this file, but the local copy no longer matches its recorded BLAKE3", "node", r.NodeUUID, "path", r.LocalPath, "want", r.FullHash, "got", vr.Hash)
+					failStale("local copy changed since it was queued")
+					return
+				case uctx.Err() != nil:
+					return // shutting down: not a failed attempt
+				default:
+					slog.Warn("drain: the server already holds this file, but the local copy could not be re-hashed; uploading over tus", "node", r.NodeUUID, "path", r.LocalPath, "err", verr)
 				}
-				slog.Warn("drain: the server already holds this file, but the local copy no longer matches its recorded BLAKE3; uploading over tus", "node", r.NodeUUID, "path", r.LocalPath, "err", verr)
 			}
 		}
 		resp, err := drainTusUpload(uctx, up, store, r, opts, ts, onBytes)

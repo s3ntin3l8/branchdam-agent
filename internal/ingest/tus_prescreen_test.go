@@ -180,9 +180,9 @@ func TestDrainTusPreScreenHit(t *testing.T) {
 // TestDrainTusPreScreenRewrittenCopy: a queued copy rewritten with the same
 // size and mtime since it was queued slips past the stat tripwire; a
 // pre-screen hit on the recorded hash must not finish the row from it. The
-// copy is re-hashed, the hit is refused, and the file goes over tus, whose
-// hash check fails the row; the rewritten copy never reaches the server's
-// relativePath.
+// copy is re-hashed, the hit is refused, and the row fails without a tus
+// upload (its bytes can never verify); the rewritten copy never reaches the
+// server's relativePath.
 func TestDrainTusPreScreenRewrittenCopy(t *testing.T) {
 	localRoot := filepath.Join(t.TempDir(), "local")
 	store, _ := openUploadQueue(t)
@@ -202,12 +202,12 @@ func TestDrainTusPreScreenRewrittenCopy(t *testing.T) {
 	f := newTusFake(t)
 	f.set(func(f *tusFake) { f.known = map[string]string{blake3Bytes([]byte(tusPayload)): preScreenRel} })
 	stats := drainTus(t, f, store, time.Now(), 1)
-	if f.count("CHECK") < 1 || f.count("CREATE") != 1 {
-		t.Fatalf("requests = %v, want the hit refused and a tus upload", f.log)
+	if f.count("CHECK") < 1 || f.count("CREATE") != 0 || f.count("PATCH") != 0 {
+		t.Fatalf("requests = %v, want the hit refused and no tus upload", f.log)
 	}
 	r := rowByNode(t, store, node)
-	if stats.UploadsDone != 0 || r.UploadStatus == queue.StatusDone || r.ServerNodeUUID == "srv-known" {
-		t.Fatalf("row = %+v stats = %+v, want the row not finished from the pre-screen", r, stats)
+	if stats.UploadsDone != 0 || stats.UploadsFailed != 1 || r.UploadStatus != queue.StatusFailed || r.ServerNodeUUID == "srv-known" {
+		t.Fatalf("row = %+v stats = %+v, want the row failed, not finished from the pre-screen", r, stats)
 	}
 	if _, err := os.Stat(filepath.Join(localRoot, filepath.FromSlash(preScreenRel))); !os.IsNotExist(err) {
 		t.Errorf("the rewritten copy must not be placed at the server's path: %v", err)
