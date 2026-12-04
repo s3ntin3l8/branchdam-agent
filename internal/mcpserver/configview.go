@@ -85,8 +85,8 @@ func rawSecrets(path string) (rawSecretFields, error) {
 // redactDatabaseURL keeps a whole ${VAR} placeholder. Otherwise a userinfo
 // password is replaced (net/url.URL.Redacted, or scheme://[redacted]@host
 // when the DSN does not parse) and a password query parameter is replaced
-// too: lib/pq accepts ?password= as a real credential. A DSN with no // pragma: allowlist secret
-// userinfo and no password parameter is returned unchanged.
+// too: lib/pq accepts ?password= as a real credential. // pragma: allowlist secret
+// A DSN with no userinfo and no password parameter is returned unchanged.
 func redactDatabaseURL(raw, loaded string) string {
 	if wholePlaceholder.MatchString(strings.TrimSpace(raw)) {
 		return strings.TrimSpace(raw)
@@ -125,9 +125,9 @@ func redactUserinfoText(dsn string) string {
 	return scheme + "://" + redactedKey + "@" + rest[at+1:]
 }
 
-// redactPasswordParam replaces a password= value (query string or keyword // pragma: allowlist secret
-// DSN) with xxxxx. The key match is case-insensitive and does not fire
-// inside a longer identifier. The scan stays on the original string:
+// redactPasswordParam replaces a password= value (query string or keyword DSN) with xxxxx. // pragma: allowlist secret
+// The key match is case-insensitive and does not fire inside a longer
+// identifier. The scan stays on the original string:
 // strings.ToLower is not length-preserving for some non-ASCII runes, and
 // indexes into a lowercased copy would miss the key or slice the wrong bytes.
 func redactPasswordParam(dsn string) string {
