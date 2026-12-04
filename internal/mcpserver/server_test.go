@@ -138,7 +138,7 @@ func TestAgentConfigRedactsKey(t *testing.T) {
 		t.Fatalf("literal key leaked: %s", raw)
 	}
 	server := structured(t, res)["server"].(map[string]any)
-	if server["apiKey"] != redactedKey {
+	if server["apiKey"] != redactedKey { // pragma: allowlist secret
 		t.Fatalf("apiKey = %#v", server["apiKey"])
 	}
 
@@ -169,7 +169,7 @@ func TestAgentConfigRedactsKey(t *testing.T) {
 		t.Fatalf("credential leaked: %s", raw)
 	}
 	gotURL, _ := structured(t, res)["integrations"].(map[string]any)["resolvedb"].(map[string]any)["databaseUrl"].(string)
-	if gotURL != "postgres://resolve:xxxxx@db.local:5432/resolve" {
+	if gotURL != "postgres://resolve:xxxxx@db.local:5432/resolve" { // pragma: allowlist secret
 		t.Fatalf("databaseUrl = %q", gotURL)
 	}
 
@@ -192,8 +192,8 @@ func TestAgentConfigRedactsKey(t *testing.T) {
 		dsn  string
 		want string
 	}{
-		{dsn: "postgres://u:p%zz@h/db", want: "postgres://[redacted]@h/db"},
-		{dsn: "postgres://u:pw@h:notaport/db", want: "postgres://[redacted]@h:notaport/db"},
+		{dsn: "postgres://u:p%zz@h/db", want: "postgres://[redacted]@h/db"},                 // pragma: allowlist secret
+		{dsn: "postgres://u:pw@h:notaport/db", want: "postgres://[redacted]@h:notaport/db"}, // pragma: allowlist secret
 	} {
 		path = writeConfig(t, dir, "server:\n  baseUrl: http://127.0.0.1:8080\nintegrations:\n  resolvedb:\n    databaseUrl: "+malformed.dsn+"\n")
 		res = callTool(t, Options{ConfigPath: path}, "agent_config", map[string]any{})
@@ -237,7 +237,7 @@ func TestAgentConfigRedactsKey(t *testing.T) {
 
 	// U+0130 lowercases to a longer string. A search on strings.ToLower
 	// would use indexes that no longer match this DSN.
-	nonASCII := "postgres://example.\u0130/db?password=s3cret"
+	nonASCII := "postgres://example.\u0130/db?password=s3cret" // pragma: allowlist secret
 	path = writeConfig(t, dir, "server:\n  baseUrl: http://127.0.0.1:8080\nintegrations:\n  resolvedb:\n    databaseUrl: "+nonASCII+"\n")
 	res = callTool(t, Options{ConfigPath: path}, "agent_config", map[string]any{})
 	if res.IsError {
