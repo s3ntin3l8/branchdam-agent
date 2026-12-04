@@ -2,14 +2,10 @@
 // headless `resolve-hook` subcommand) can install it into DaVinci
 // Resolve's Scripts/Utility directory.
 //
-// This file lives HERE, next to the script, rather than under internal/,
-// because go:embed cannot reference a path outside its own package
-// directory. The alternative -- moving the .py under internal/ -- would
-// break this directory's own README.md install instructions,
-// .github/workflows/ci-python.yml's path filters and coverage-source, and
-// the sibling test_branchdam_render_hook.py, all to satisfy a directory
-// convention. Nothing here has any Resolve or Python dependency; it is a
-// byte slice and its checksum.
+// The Go package lives beside the script so go:embed can read it and
+// SourceSHA256 can derive the checksum from the bytes that ship. The script's
+// location also matches ci-python.yml's coverage-source and the sibling
+// test_branchdam_render_hook.py.
 package resolve
 
 import (
