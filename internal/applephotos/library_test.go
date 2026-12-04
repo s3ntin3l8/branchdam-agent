@@ -108,6 +108,32 @@ func TestEditedAssetsFilters(t *testing.T) {
 	}
 }
 
+// TestEditedAssetsNoFanOutOnDuplicateAttributes pins the one-row-per-asset
+// guarantee against a second ZADDITIONALASSETATTRIBUTES row for the same
+// asset: a fan-out would post the same edge twice and double-count it.
+func TestEditedAssetsNoFanOutOnDuplicateAttributes(t *testing.T) {
+	lib := newLibrary(t, "", edited)
+	db, err := sql.Open("sqlite", DatabasePath(lib))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO ZADDITIONALASSETATTRIBUTES (ZASSET, ZORIGINALFILENAME, ZEDITORBUNDLEID) VALUES (?, '', '')`, edited.pk); err != nil {
+		t.Fatal(err)
+	}
+	_ = db.Close()
+
+	got, err := mustOpen(t, lib).EditedAssets(context.Background())
+	if err != nil {
+		t.Fatalf("EditedAssets: %v", err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("got %d rows for one asset, want 1: %+v", len(got), got)
+	}
+	if got[0].OriginalFileName != "IMG_0001.JPG" || got[0].EditorBundleID != "com.apple.Photos" {
+		t.Errorf("row = %+v, want the non-empty attribute values", got[0])
+	}
+}
+
 func TestOpenMissingColumn(t *testing.T) {
 	lib := newLibrary(t, "ZINTERNALRESOURCE.ZVERSION")
 	_, err := Open(context.Background(), lib)

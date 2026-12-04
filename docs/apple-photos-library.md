@@ -48,13 +48,13 @@ Tables and columns `DefaultLibraryQuery` reads (`RequiredColumns`):
 |---|---|---|
 | `ZASSET` (not `ZGENERICASSET`; 135 columns) | `Z_PK`, `ZUUID`, `ZDIRECTORY`, `ZFILENAME` | Identity and path parts |
 | | `ZKIND` | 0 photo, 1 video (`ZKINDSUBTYPE` 2 = Live Photo, not read) |
-| | `ZDATECREATED` | Seconds since 2001-01-01 UTC; add `978307200` for Unix time |
+| | `ZDATECREATED` | Seconds since 2001-01-01 UTC; add `978307200` for Unix time. Carried into the evidence as `dateCreatedUnix` |
 | | `ZADJUSTMENTSSTATE` | Non-zero = edited. There is **no** `ZHASADJUSTMENTS` column |
 | | `ZTRASHEDSTATE`, `ZHIDDEN` | Carried into the evidence, never filtered on |
 | | `ZBUNDLESCOPE` | 0 = the user's library, 2 = iCloud Shared Album |
-| `ZADDITIONALASSETATTRIBUTES` (joins on `ZASSET = ZASSET.Z_PK`) | `ZORIGINALFILENAME` | Import name, e.g. `IMG_1234.HEIC` |
+| `ZADDITIONALASSETATTRIBUTES` (joins on `ZADDITIONALASSETATTRIBUTES.ZASSET = ZASSET.Z_PK`) | `ZORIGINALFILENAME` | Import name, e.g. `IMG_1234.HEIC` |
 | | `ZEDITORBUNDLEID` | The editor, e.g. `com.apple.Photos`; carried into the evidence |
-| `ZINTERNALRESOURCE` (joins on `ZASSET = ZASSET.Z_PK`; stores **no path**) | `ZRESOURCETYPE`, `ZDATASTORESUBTYPE`, `ZVERSION`, `ZRECIPEID` | Which resource a row is |
+| `ZINTERNALRESOURCE` (joins on `ZINTERNALRESOURCE.ZASSET = ZASSET.Z_PK`; stores **no path**) | `ZRESOURCETYPE`, `ZDATASTORESUBTYPE`, `ZVERSION`, `ZRECIPEID` | Which resource a row is |
 | | `ZLOCALAVAILABILITY` | 1 = the file is on this disk |
 | | `ZDATALENGTH` | The file's size |
 
@@ -122,7 +122,8 @@ So, after a complete run, `edited = emitted + every skip + errors`. Any error ma
 ### Evidence
 
 `evidenceJson` holds `schemaMapping`, `libraryPath`, `assetUuid`, `originalFilename`,
-`originalPath`, `renderPath`, `matchRule: "photos-adjustment"`, `editorBundleId`, `trashed` and
+`originalPath`, `renderPath`, `matchRule: "photos-adjustment"`, `editorBundleId`,
+`dateCreatedUnix` (the asset's capture time, `ZDATECREATED` as Unix seconds), `trashed` and
 `hidden`. Every payload passes `branchdam.ValidateEdgeAttached` before it is sent (and in a dry
 run).
 

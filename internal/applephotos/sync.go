@@ -87,6 +87,7 @@ type evidence struct {
 	RenderPath       string `json:"renderPath"`
 	MatchRule        string `json:"matchRule"`
 	EditorBundleID   string `json:"editorBundleId"`
+	DateCreatedUnix  int64  `json:"dateCreatedUnix"` // ZDATECREATED as Unix seconds
 	Trashed          bool   `json:"trashed"`
 	Hidden           bool   `json:"hidden"`
 }
@@ -261,6 +262,7 @@ func (s *Syncer) syncOne(ctx context.Context, a EditedAsset, stats *Stats) {
 		RenderPath:       renderPath,
 		MatchRule:        MatchRule,
 		EditorBundleID:   a.EditorBundleID,
+		DateCreatedUnix:  a.CreatedUnix(),
 		Trashed:          a.Trashed,
 		Hidden:           a.Hidden,
 	})

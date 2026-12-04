@@ -43,10 +43,14 @@ type TableColumns struct {
 // PLModelVersion 19607, LibrarySchemaVersion 5001, 2026-12-04 -- see
 // docs/apple-photos-library.md.
 //
+// Every joined table is read through an aggregated (GROUP BY ZASSET)
+// subquery, so the outer query can never fan out (one asset always yields
+// exactly one row, even if a schema change ever allowed several
+// ZADDITIONALASSETATTRIBUTES rows per asset) or drop an asset that lacks a
+// joined row.
+//
 // ZINTERNALRESOURCE stores no path. It is read only for two facts per
-// asset, each through an aggregated subquery so the outer query can never
-// fan out (one asset always yields exactly one row) or drop an asset that
-// lacks a resource row:
+// asset:
 //   - the original master: ZDATASTORESUBTYPE=1, ZVERSION=0, ZRECIPEID=0,
 //     ZRESOURCETYPE 0 (photo) or 1 (video). Its row count and whether any
 //     is local (ZLOCALAVAILABILITY=1).
@@ -77,7 +81,13 @@ SELECT
     COALESCE(r.local, 0)                      AS render_local,
     COALESCE(r.length, 0)                     AS render_length
 FROM ZASSET a
-LEFT JOIN ZADDITIONALASSETATTRIBUTES aa ON aa.ZASSET = a.Z_PK
+LEFT JOIN (
+    SELECT ZASSET,
+           MAX(ZORIGINALFILENAME)                            AS ZORIGINALFILENAME,
+           MAX(ZEDITORBUNDLEID)                              AS ZEDITORBUNDLEID
+    FROM ZADDITIONALASSETATTRIBUTES
+    GROUP BY ZASSET
+) aa ON aa.ZASSET = a.Z_PK
 LEFT JOIN (
     SELECT ZASSET,
            COUNT(*)                                          AS n,

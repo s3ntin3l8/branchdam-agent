@@ -137,6 +137,7 @@ func TestSyncEmitsOneEdgeWhenBothResolve(t *testing.T) {
 		"renderPath":       renderPath(lib, edited, "jpeg"),
 		"matchRule":        "photos-adjustment",
 		"editorBundleId":   "com.apple.Photos",
+		"dateCreatedUnix":  float64(786000000 + appleEpochOffset),
 		"trashed":          false,
 		"hidden":           false,
 	}
