@@ -490,8 +490,8 @@ the upload's `blake3` metadata.
   `ingest.preflightTimeoutSecs` (5 s online, 2 s in Drain; `-1` disables it), and a transport
   error, `404`/`501`, `401`/`403` or `429` skips it for the rest of the pass. A queued row with a
   saved URL resumes without asking. A queued hit is accepted only after the local copy is re-hashed
-  (`Verify`) against the row's recorded BLAKE3; a mismatch falls through to the tus upload, whose
-  server-side hash check fails the row.
+  (`Verify`) against the row's recorded BLAKE3; a mismatch fails the row without sending it, and
+  only a read error falls through to the tus upload, whose server-side hash check decides.
 - **Queued uploads (`drainUploadOne`) resume across passes and restarts.** The upload is created and
   its URL written to the row's `upload_resume_url` (`SetUploadResumeURL`) *before* the first byte is
   sent (invariant 3); if that write fails the upload is DELETEd and the row is retried next pass
@@ -510,8 +510,13 @@ the upload's `blake3` metadata.
 - **Lost completions.** The final `PATCH` makes the server ingest the file before it answers. If
   that answer is lost, a retried `PATCH` (or a `HEAD` showing every byte held) completes without the
   result headers. The agent then looks the node up with `check-content` on the BLAKE3: only a
-  definitive `found` match with a node completes the upload; otherwise the row stays `PENDING` with
-  its URL and asks again next pass. It never sends another `PATCH` for an upload the server already
+  definitive `found` match with a node in a live state completes the upload; otherwise the row stays
+  `PENDING` with its URL and asks again next pass. No byte is sent on that path, so the server's hash
+  check never covers the local copy: the match is accepted only after `Verify` re-hashes the copy
+  against the BLAKE3 the upload was sent under (#393). A mismatch (a same-size rewrite the
+  size/mtime tripwire misses) forgets the URL and fails the row -- online, the file reports an
+  error -- and the copy is never moved to the server's path; a read error leaves the row `PENDING`
+  with its URL for the next pass. It never sends another `PATCH` for an upload the server already
   holds in full. Every completion -- normal, deduplicated or found by hash -- goes through the same
   BLAKE3 check, `MarkUploadDone` (which clears the URL) and move as a single-request upload.
 - **Older servers.** A server without tus answers the create `404`/`405`; the agent uses the

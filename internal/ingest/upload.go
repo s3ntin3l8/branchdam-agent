@@ -698,6 +698,7 @@ func (e *Engine) uploadLocalCopy(ctx context.Context, p string, w WriteResult, i
 		SizeBytes:        w.SizeBytes,
 	}
 	onBytes := applyWriteOptions(e.progressOpts(ctx, it.srcPath, ProgressPhaseUploading, w.SizeBytes)).onBytes
+	onVerify := applyWriteOptions(e.progressOpts(ctx, it.srcPath, ProgressPhaseVerifying, w.SizeBytes)).onBytes
 
 	var (
 		resp *branchdam.UploadResponse
@@ -714,7 +715,7 @@ func (e *Engine) uploadLocalCopy(ctx context.Context, p string, w WriteResult, i
 		if hit := tusPreScreen(ctx, e.contentChecker(), preflightTimeout(e.Ingest.PreflightTimeoutSecs, config.DefaultPreflightTimeoutSecs), dedup, it.srcPath, w.FullHash); hit != nil {
 			return hit, nil
 		}
-		resp, err = e.tusUploadLocalCopy(ctx, p, w, opts, onBytes)
+		resp, err = e.tusUploadLocalCopy(ctx, p, w, opts, onBytes, onVerify)
 		done = true
 		if errors.Is(err, branchdam.ErrTusUnsupported) {
 			slog.Info("upload: the server does not support resumable uploads; using single-request uploads for the rest of this pass", "err", err)
@@ -752,7 +753,7 @@ func (e *Engine) singleUploadLocalCopy(ctx context.Context, p string, opts branc
 // resumes once from the server's offset, and an upload it gives up on is
 // DELETEd (best effort) so the partial does not hold one of the server's
 // slots. An upload whose bytes are all committed is not deleted.
-func (e *Engine) tusUploadLocalCopy(ctx context.Context, p string, w WriteResult, opts branchdam.UploadOptions, onBytes func(int64)) (*branchdam.UploadResponse, error) {
+func (e *Engine) tusUploadLocalCopy(ctx context.Context, p string, w WriteResult, opts branchdam.UploadOptions, onBytes, onVerify func(int64)) (*branchdam.UploadResponse, error) {
 	t := &tusRun{
 		up:              e.Uploader,
 		checker:         e.contentChecker(),
@@ -761,6 +762,7 @@ func (e *Engine) tusUploadLocalCopy(ctx context.Context, p string, w WriteResult
 		opts:            opts,
 		fullHash:        w.FullHash,
 		onBytes:         onBytes,
+		onVerify:        onVerify,
 		resumeTransient: true,
 	}
 	resp, err := t.run(ctx)

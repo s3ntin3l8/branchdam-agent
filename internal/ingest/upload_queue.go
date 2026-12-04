@@ -328,7 +328,9 @@ func drainUploadOne(uctx context.Context, up uploadDrainer, store *queue.Store, 
 	// The baseline is the size and mtime recorded at enqueue, in whole
 	// seconds: a cheap tripwire for an edited or replaced copy, not the
 	// integrity guarantee. A same-size rewrite inside one second slips past
-	// it and is caught by the server's check of the BLAKE3 the upload sends.
+	// it and is caught by the server's check of the BLAKE3 the upload sends
+	// -- or, where no byte is sent (a tus pre-screen hit, a tus upload
+	// resolved by hash), by re-hashing the copy with Verify first.
 	info, err := os.Stat(r.LocalPath)
 	if err != nil {
 		failStale(fmt.Sprintf("local copy unavailable: %v", err))
@@ -347,10 +349,13 @@ func drainUploadOne(uctx context.Context, up uploadDrainer, store *queue.Store, 
 		SourcePathHash:   r.SourcePathHash,
 		SizeBytes:        r.SizeBytes,
 	}
-	var onBytes func(int64)
+	var onBytes, onVerify func(int64)
 	if o.progress != nil {
 		onBytes = func(n int64) {
 			o.progress(ProgressEvent{Path: r.LocalPath, Phase: ProgressPhaseUploading, BytesDone: n, TotalBytes: r.SizeBytes})
+		}
+		onVerify = func(n int64) {
+			o.progress(ProgressEvent{Path: r.LocalPath, Phase: ProgressPhaseVerifying, BytesDone: n, TotalBytes: r.SizeBytes})
 		}
 	}
 
@@ -368,10 +373,8 @@ func drainUploadOne(uctx context.Context, up uploadDrainer, store *queue.Store, 
 				// full tus upload the server would reject; a read error
 				// falls through to tus, whose hash check decides.
 				vopts := []WriteOption{WithContext(uctx)}
-				if o.progress != nil {
-					vopts = append(vopts, WithProgress(func(n int64) {
-						o.progress(ProgressEvent{Path: r.LocalPath, Phase: ProgressPhaseVerifying, BytesDone: n, TotalBytes: r.SizeBytes})
-					}))
+				if onVerify != nil {
+					vopts = append(vopts, WithProgress(onVerify))
 				}
 				vr, verr := Verify(r.LocalPath, r.FullHash, vopts...)
 				switch {
@@ -389,7 +392,7 @@ func drainUploadOne(uctx context.Context, up uploadDrainer, store *queue.Store, 
 				}
 			}
 		}
-		resp, err := drainTusUpload(uctx, up, store, r, opts, ts, onBytes)
+		resp, err := drainTusUpload(uctx, up, store, r, opts, ts, onBytes, onVerify)
 		switch {
 		case err == nil:
 			finishDrainedUpload(durable, store, r, resp, stats, fail)
@@ -405,6 +408,11 @@ func drainUploadOne(uctx context.Context, up uploadDrainer, store *queue.Store, 
 			return
 		case errors.Is(err, branchdam.ErrTusUploadRejected), errors.Is(err, errTusBadOffset):
 			fail(err.Error()) // already DELETEd and forgotten
+			return
+		case errors.Is(err, errTusLocalChanged):
+			// Resolved by hash with no byte sent, but the copy no longer
+			// matches: never placed at the server's path (URL forgotten).
+			fail("local copy changed since it was queued")
 			return
 		case errors.Is(err, branchdam.ErrTusUploadGone),
 			errors.Is(err, branchdam.ErrTusOffsetMismatch),
@@ -467,7 +475,7 @@ func handleDrainUploadErr(err error, fail, attempt func(string)) {
 // the row before the first byte is sent (invariant 3), so a later pass --
 // after a restart too -- resumes it. A URL the server no longer has, or one
 // it rejected, is cleared from the row; on every other error it is kept.
-func drainTusUpload(uctx context.Context, up uploadDrainer, store *queue.Store, r queue.Record, opts branchdam.UploadOptions, ts *drainTusState, onBytes func(int64)) (*branchdam.UploadResponse, error) {
+func drainTusUpload(uctx context.Context, up uploadDrainer, store *queue.Store, r queue.Record, opts branchdam.UploadOptions, ts *drainTusState, onBytes, onVerify func(int64)) (*branchdam.UploadResponse, error) {
 	durable := context.WithoutCancel(uctx)
 	t := &tusRun{
 		up:       up,
@@ -477,6 +485,7 @@ func drainTusUpload(uctx context.Context, up uploadDrainer, store *queue.Store, 
 		opts:     opts,
 		fullHash: r.FullHash,
 		onBytes:  onBytes,
+		onVerify: onVerify,
 		url:      r.UploadResumeURL,
 		onCreated: func(url string) error {
 			return store.SetUploadResumeURL(durable, r.NodeUUID, url)
