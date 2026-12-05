@@ -318,12 +318,12 @@ func TestConfigSettingsSetArchiveMappingKeepsPlaceholders(t *testing.T) {
 		"  apiKey: \"0123456789abcdef0123456789abcdef\"\n" +
 		"agentId: \"test-agent\"\n" +
 		"ingest:\n" +
-		"  archiveRoot: \"${BDA_TEST_NAS}/archive\"\n" +
+		"  archiveRoot: '${BDA_TEST_NAS}/archive'\n" +
 		"  localEditRoot: " + yamlQuote(filepath.Join(dir, "local")) + "\n" +
 		"pathMappings:\n" +
-		"  - workstationPath: \"${BDA_TEST_PHOTOS}\"\n" +
+		"  - workstationPath: '${BDA_TEST_PHOTOS}'\n" +
 		"    containerPath: \"/storage/photos\"\n" +
-		"  - workstationPath: \"${BDA_TEST_NAS}/archive\"\n" +
+		"  - workstationPath: '${BDA_TEST_NAS}/archive'\n" +
 		"    containerPath: \"/storage/old\"\n" +
 		"tray:\n" +
 		"  statusAddr: \"127.0.0.1:38080\"\n"

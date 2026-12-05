@@ -494,8 +494,8 @@ func TestStoragePanelShowsOnlyFreeTextMappingsWithoutServerLocations(t *testing.
 	}
 	// The Tier-0 dropdown hides itself the same way.
 	tier0 := jsFunctionBody(t, body, "renderTier0LocationField")
-	if !strings.Contains(tier0, "if (sv.UploadStream || !sv.OfflineQueueConfigured || !locs.length) return null;") {
-		t.Error("renderTier0LocationField must render nothing outside NAS mode with an offline queue and a Tier-0 location")
+	if !strings.Contains(tier0, "if (sv.UploadStream || !locs.length) return null;") {
+		t.Error("renderTier0LocationField must render nothing outside NAS mode or without a Tier-0 location")
 	}
 }
 

@@ -1877,6 +1877,8 @@ function renderArchiveLocationPicker(f, sv) {
     try {
       const sv2 = JSON.parse(await app.SetArchiveMapping(input.value, Number(select.value)));
       refreshEnabledByID(sv2);
+      // Show the folder as the agent stored it (cleaned).
+      input.value = sv2.ArchiveRoot ?? input.value;
       savedFolder = input.value;
       savedLocation = select.value;
       const saved = savedStatusText("pathMappings", sv2);
@@ -1927,12 +1929,13 @@ function renderCustomMappings(f, sv) {
 }
 
 // renderTier0LocationField picks offline.tier0ContainerRoot from the
-// server's Tier-0 locations (App.SetTier0Location). Rendered only in NAS
-// mode with an offline queue configured -- the only setup that reads it --
-// and only when the server listed a Tier-0 location.
+// server's Tier-0 locations (App.SetTier0Location). Rendered in NAS mode
+// when the server listed a Tier-0 location -- also before an offline queue
+// is configured, since the agent refuses offline.queueDbPath until this is
+// set, so it has to be choosable first.
 function renderTier0LocationField(f, sv) {
   const locs = serverLocationsOfTier(sv, TIER0);
-  if (sv.UploadStream || !sv.OfflineQueueConfigured || !locs.length) return null;
+  if (sv.UploadStream || !locs.length) return null;
 
   const row = document.createElement("div");
   row.className = "field-row";
