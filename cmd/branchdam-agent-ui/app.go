@@ -213,6 +213,44 @@ func (a *App) SetPathMappings(mappings []PathMappingInput) (string, error) {
 	return string(body), nil
 }
 
+// SetArchiveMapping saves NAS mode's archive folder together with the
+// server location it is -- POST /api/settings/archive-mapping's
+// counterpart (issue #407). The agent writes ingest.archiveRoot and the
+// generated pathMappings entry in one save; locationID must be a writable
+// Tier-3 location from the settings view's ServerLocations. Returns the
+// refreshed settings JSON.
+func (a *App) SetArchiveMapping(localPath string, locationID int64) (string, error) {
+	reqBody, err := json.Marshal(struct {
+		LocalPath  string `json:"localPath"`
+		LocationID int64  `json:"locationId"`
+	}{LocalPath: localPath, LocationID: locationID})
+	if err != nil {
+		return "", err
+	}
+	body, err := a.agentRequest(http.MethodPost, "/api/settings/archive-mapping", reqBody)
+	if err != nil {
+		return "", err
+	}
+	return string(body), nil
+}
+
+// SetTier0Location sets offline.tier0ContainerRoot from a Tier-0 server
+// location -- POST /api/settings/tier0-location's counterpart (issue
+// #407). Returns the refreshed settings JSON.
+func (a *App) SetTier0Location(locationID int64) (string, error) {
+	reqBody, err := json.Marshal(struct {
+		LocationID int64 `json:"locationId"`
+	}{LocationID: locationID})
+	if err != nil {
+		return "", err
+	}
+	body, err := a.agentRequest(http.MethodPost, "/api/settings/tier0-location", reqBody)
+	if err != nil {
+		return "", err
+	}
+	return string(body), nil
+}
+
 // TriggerSync runs one catalog-sync pass for integration id right now --
 // POST /api/actions/sync's counterpart, mirroring internal/tray/
 // integrationsmenu.go's own "Sync now" menu item. Returns the raw

@@ -387,6 +387,152 @@ func TestSetPathMappingsPostsStructuredBody(t *testing.T) {
 	}
 }
 
+func TestSetArchiveMappingPostsLocalPathAndLocationID(t *testing.T) {
+	withTempAgentDir(t)
+	if _, err := sessiontoken.Generate(); err != nil {
+		t.Fatal(err)
+	}
+
+	var gotBody []byte
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/api/settings/archive-mapping" {
+			t.Errorf("method/path = %s %s, want POST /api/settings/archive-mapping", r.Method, r.URL.Path)
+		}
+		gotBody, _ = io.ReadAll(r.Body)
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	defer srv.Close()
+	withStatusServerAddr(t, strings.TrimPrefix(srv.URL, "http://"))
+
+	a := newTestApp(t)
+	if _, err := a.SetArchiveMapping(`D:\NAS\archive`, 3); err != nil {
+		t.Fatalf("SetArchiveMapping: %v", err)
+	}
+	if want := `{"localPath":"D:\\NAS\\archive","locationId":3}`; string(gotBody) != want {
+		t.Errorf("request body = %s, want %s", gotBody, want)
+	}
+}
+
+func TestSetTier0LocationPostsLocationID(t *testing.T) {
+	withTempAgentDir(t)
+	if _, err := sessiontoken.Generate(); err != nil {
+		t.Fatal(err)
+	}
+
+	var gotBody []byte
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/api/settings/tier0-location" {
+			t.Errorf("method/path = %s %s, want POST /api/settings/tier0-location", r.Method, r.URL.Path)
+		}
+		gotBody, _ = io.ReadAll(r.Body)
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	defer srv.Close()
+	withStatusServerAddr(t, strings.TrimPrefix(srv.URL, "http://"))
+
+	a := newTestApp(t)
+	if _, err := a.SetTier0Location(5); err != nil {
+		t.Fatalf("SetTier0Location: %v", err)
+	}
+	if want := `{"locationId":5}`; string(gotBody) != want {
+		t.Errorf("request body = %s, want %s", gotBody, want)
+	}
+}
+
+// jsFunctionBody returns app.js's source of function name, up to the next
+// top-level declaration.
+func jsFunctionBody(t *testing.T, body, name string) string {
+	t.Helper()
+	start := strings.Index(body, "function "+name+"(")
+	if start == -1 {
+		t.Fatalf("app.js: could not find function %s", name)
+	}
+	end := strings.Index(body[start:], "\n}\n")
+	if end == -1 {
+		t.Fatalf("app.js: could not find the end of function %s", name)
+	}
+	return body[start : start+end]
+}
+
+// TestStoragePanelShowsOnlyFreeTextMappingsWithoutServerLocations guards
+// issue #407's fallback: with no ServerLocations (an older server, no
+// handshake yet) or in upload mode, the Storage panel renders the plain
+// archive folder field and the free-text mapping editor, uncollapsed --
+// the location picker and the "Custom mappings" wrapper only appear
+// behind useLocationPicker(sv), which needs NAS mode and at least one
+// Tier-3 location. There is no JS test harness in this repo (see
+// TestIntegrationBlockWritesSyncTimeoutKey's doc comment), so this pins
+// the routing in the source.
+func TestStoragePanelShowsOnlyFreeTextMappingsWithoutServerLocations(t *testing.T) {
+	src, err := os.ReadFile("frontend/dist/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := string(src)
+
+	use := jsFunctionBody(t, body, "useLocationPicker")
+	if !strings.Contains(use, "!sv.UploadStream && serverLocationsOfTier(sv, TIER3).length > 0") {
+		t.Errorf("useLocationPicker must require NAS mode and a Tier-3 server location, got:\n%s", use)
+	}
+	tiers := jsFunctionBody(t, body, "serverLocationsOfTier")
+	if !strings.Contains(tiers, "(sv.ServerLocations ?? []).filter((l) => l.Tier === tier)") {
+		t.Errorf("serverLocationsOfTier must read sv.ServerLocations (empty when absent), got:\n%s", tiers)
+	}
+
+	dispatch := jsFunctionBody(t, body, "renderStorageField")
+	for _, must := range []string{
+		`if (f.key === "ingest.archiveRoot" && useLocationPicker(sv)) return renderArchiveLocationPicker(f, sv);`,
+		`if (f.key === "pathMappings" && useLocationPicker(sv)) return renderCustomMappings(f, sv);`,
+		`case "pathMappings":` + "\n      return renderPathMappingField(f, sv);",
+	} {
+		if !strings.Contains(dispatch, must) {
+			t.Errorf("renderStorageField no longer contains %q", must)
+		}
+	}
+	if strings.Count(body, "renderArchiveLocationPicker(") != 2 || strings.Count(body, "renderCustomMappings(") != 2 {
+		t.Error("the location picker and the Custom mappings wrapper must only be reached through renderStorageField's useLocationPicker gate")
+	}
+	// The Tier-0 dropdown hides itself the same way.
+	tier0 := jsFunctionBody(t, body, "renderTier0LocationField")
+	if !strings.Contains(tier0, "if (sv.UploadStream || !sv.OfflineQueueConfigured || !locs.length) return null;") {
+		t.Error("renderTier0LocationField must render nothing outside NAS mode with an offline queue and a Tier-0 location")
+	}
+}
+
+// TestArchiveLocationPickerKeepsMappingEditorsInSync guards the data-loss
+// path between the two pathMappings editors: "Custom mappings" saves its
+// whole list, so after the picker saves it must take the returned list
+// (refreshCustomMappings), and the picker re-derives its selection after
+// the editor saves (refreshArchivePicker).
+func TestArchiveLocationPickerKeepsMappingEditorsInSync(t *testing.T) {
+	src, err := os.ReadFile("frontend/dist/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := string(src)
+
+	picker := jsFunctionBody(t, body, "renderArchiveLocationPicker")
+	for _, must := range []string{
+		"app.SetArchiveMapping(input.value, Number(select.value))",
+		"if (refreshCustomMappings) refreshCustomMappings(sv2);",
+		"String(archiveLocationIDFor(sv) ?? \"custom\")",
+	} {
+		if !strings.Contains(picker, must) {
+			t.Errorf("renderArchiveLocationPicker no longer contains %q", must)
+		}
+	}
+	editor := jsFunctionBody(t, body, "renderPathMappingField")
+	for _, must := range []string{"if (refreshArchivePicker) refreshArchivePicker(sv2);", "refreshCustomMappings = (sv2) => {"} {
+		if !strings.Contains(editor, must) {
+			t.Errorf("renderPathMappingField no longer contains %q", must)
+		}
+	}
+	sel := jsFunctionBody(t, body, "archiveLocationIDFor")
+	if !strings.Contains(sel, "normPath(l.RootPath) === normPath(mapping.containerPath)") {
+		t.Error("archiveLocationIDFor must pre-select the location whose rootPath equals the archive mapping's containerPath")
+	}
+}
+
 // TestPathMappingFieldComparesReturnedAgainstPayload guards a self-review
 // finding on this PR: renderPathMappingField's commit() must diff the
 // server's response against the FILTERED payload it actually sent, not
