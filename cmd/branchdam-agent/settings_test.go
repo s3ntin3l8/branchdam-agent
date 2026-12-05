@@ -797,7 +797,7 @@ func TestConfigSettingsReloadDetectsRestartRequiredStatusAddr(t *testing.T) {
 
 func TestConfigSettingsReloadRejectsMissingOfflineTier0ContainerRoot(t *testing.T) {
 	path, cfg, runner := settingsTestFixture(t)
-	editConfigFile(t, path, "tray:\n", "offline:\n  queueDbPath: \""+filepath.Join(t.TempDir(), "queue.db")+"\"\n  tier0ContainerRoot: /storage\ntray:\n")
+	editConfigFile(t, path, "tray:\n", "offline:\n  queueDbPath: "+yamlQuote(filepath.Join(t.TempDir(), "queue.db"))+"\n  tier0ContainerRoot: /storage\ntray:\n")
 	editConfigFile(t, path, "  tier0ContainerRoot: /storage", "  tier0ContainerRoot: ")
 	s := newConfigSettings(path, cfg, runner)
 
@@ -812,7 +812,7 @@ func TestConfigSettingsReloadRejectsMissingOfflineTier0ContainerRoot(t *testing.
 func TestConfigSettingsReloadUploadModeQueueNeedsNoTier0(t *testing.T) {
 	path, cfg, runner := settingsTestFixture(t)
 	editConfigFile(t, path, "ingest:\n", "ingest:\n  uploadStream: true\n")
-	editConfigFile(t, path, "tray:\n", "offline:\n  queueDbPath: \""+filepath.Join(t.TempDir(), "queue.db")+"\"\ntray:\n")
+	editConfigFile(t, path, "tray:\n", "offline:\n  queueDbPath: "+yamlQuote(filepath.Join(t.TempDir(), "queue.db"))+"\ntray:\n")
 	s := newConfigSettings(path, cfg, runner)
 
 	if err := s.Reload(); err != nil {
