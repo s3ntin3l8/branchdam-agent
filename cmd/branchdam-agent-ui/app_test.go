@@ -1047,6 +1047,7 @@ func TestCategoryPanelsGroupSettingsWithTheirStatus(t *testing.T) {
 		{"panel-integrations", "settings-integrations-config", []string{"integrations-body", "hooks-body"}},
 		{"panel-behavior", "settings-behavior-config", nil},
 		{"panel-selfupdate", "settings-selfupdate-config", []string{"selfupdate-body"}},
+		{"panel-advanced", "settings-advanced-config", nil},
 	}
 
 	mainEnd := strings.Index(body, "</main>")
@@ -1606,5 +1607,67 @@ func TestIngestRendersQueuedCount(t *testing.T) {
 		if !strings.Contains(body, want) {
 			t.Errorf("frontend/dist/app.js no longer renders %q", want)
 		}
+	}
+}
+
+// TestPruneEnableRequiresConfirmation pins issue #408's rule for the
+// Advanced section: ticking "Prune verified local mirrors" (prune.enabled)
+// asks first, through the native dialog, stating the effective
+// minAgeHours and that verified local mirrors are deleted -- and a
+// cancelled confirmation never reaches SetSetting. The setter itself has
+// no confirmation, so this frontend gate is the only one. There is no JS
+// test harness in this repo (see TestIntegrationBlockWritesSyncTimeoutKey),
+// so this checks the wiring in the source: the descriptor carries the
+// confirm hook, renderCheckboxField awaits it before saveSetting and
+// returns on a refusal, and confirmPruneEnable asks unconditionally (not
+// through confirmDestructive, which tray.confirmDestructive can switch
+// off) with the fresh effective hours in the message.
+func TestPruneEnableRequiresConfirmation(t *testing.T) {
+	src, err := os.ReadFile("frontend/dist/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := string(src)
+
+	descRe := regexp.MustCompile(`key: "prune\.enabled",[^}]*?confirm: confirmPruneEnable,`)
+	if !descRe.MatchString(body) {
+		t.Error(`ADVANCED_GROUPS' prune.enabled descriptor must carry confirm: confirmPruneEnable`)
+	}
+
+	start := strings.Index(body, "function renderCheckboxField(")
+	if start == -1 {
+		t.Fatal("app.js: could not find `function renderCheckboxField(`")
+	}
+	end := strings.Index(body[start:], "\nfunction ")
+	if end == -1 {
+		t.Fatal("app.js: could not find the end of renderCheckboxField")
+	}
+	cb := body[start : start+end]
+	confirmIdx := strings.Index(cb, "if (f.confirm && input.checked && !(await f.confirm())) {")
+	saveIdx := strings.Index(cb, "await saveSetting(f.key, input.checked, status)")
+	if confirmIdx == -1 || saveIdx == -1 || confirmIdx > saveIdx {
+		t.Fatal("renderCheckboxField must await f.confirm() for a newly ticked box before saveSetting")
+	}
+	refusal := cb[confirmIdx:saveIdx]
+	if !strings.Contains(refusal, "input.checked = previous;") || !strings.Contains(refusal, "return;") {
+		t.Error("a refused confirmation must revert the checkbox and return without saving")
+	}
+
+	start = strings.Index(body, "async function confirmPruneEnable(")
+	if start == -1 {
+		t.Fatal("app.js: could not find `async function confirmPruneEnable(`")
+	}
+	end = strings.Index(body[start:], "\n}\n")
+	if end == -1 {
+		t.Fatal("app.js: could not find the end of confirmPruneEnable")
+	}
+	fn := body[start : start+end]
+	for _, want := range []string{"app.SettingsJSON()", "sv.PruneMinAgeHoursEffective", "app.ConfirmAction(", "${hours} hours", "verified local mirrors", "return false;"} {
+		if !strings.Contains(fn, want) {
+			t.Errorf("confirmPruneEnable must contain %q", want)
+		}
+	}
+	if strings.Contains(fn, "confirmDestructive(") || strings.Contains(fn, "ConfirmDestructive") {
+		t.Error("confirmPruneEnable must ask regardless of tray.confirmDestructive")
 	}
 }

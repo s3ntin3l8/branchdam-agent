@@ -2,12 +2,16 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/url"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -17,6 +21,7 @@ import (
 	"github.com/s3ntin3l8/branchdam-agent/internal/branchdam"
 	"github.com/s3ntin3l8/branchdam-agent/internal/config"
 	"github.com/s3ntin3l8/branchdam-agent/internal/ingest"
+	"github.com/s3ntin3l8/branchdam-agent/internal/prune"
 	"github.com/s3ntin3l8/branchdam-agent/internal/queue"
 	"github.com/s3ntin3l8/branchdam-agent/internal/resolvehook"
 	"github.com/s3ntin3l8/branchdam-agent/internal/tray"
@@ -279,6 +284,22 @@ func (s *configSettings) Snapshot() tray.SettingsView {
 		ServerLocations:            toServerLocations(s.serverLocations),
 		Tier0ContainerRoot:         cfg.Offline.Tier0ContainerRoot,
 		Integrations:               integrations,
+
+		PollIntervalSecs:          cfg.Ingest.PollIntervalSecs,
+		PreflightTimeoutSecs:      cfg.Ingest.PreflightTimeoutSecs,
+		ResumableUploadMinBytes:   cfg.Ingest.ResumableUploadMinBytes,
+		ExiftoolPath:              cfg.Ingest.ExiftoolPath,
+		AutoImportPaths:           cfg.Ingest.AutoImportPaths,
+		StrictConfigPermissions:   cfg.StrictConfigPermissions,
+		QueueDBPath:               cfg.Offline.QueueDBPath,
+		Tier0ContainerRootSet:     cfg.Offline.Tier0ContainerRoot != "",
+		DrainIntervalSecs:         cfg.Offline.DrainIntervalSecs,
+		PruneEnabled:              cfg.Prune.Enabled,
+		PruneMinAgeHours:          cfg.Prune.MinAgeHours,
+		PruneMinAgeHoursEffective: prune.EffectiveMinAgeHours(cfg.Prune.MinAgeHours),
+		PruneIntervalMinutes:      cfg.Prune.IntervalMinutes,
+		SelfUpdateRepo:            cfg.SelfUpdate.Repo,
+		StatusAddr:                cfg.Tray.StatusAddr,
 	}
 }
 
@@ -392,6 +413,14 @@ func (s *configSettings) validateBoolChange(key string, v bool) error {
 		cfg.Ingest.PauseUploadOnMetered = v
 	case "ingest.autoEject":
 		cfg.Ingest.AutoEject = v
+	case "strictConfigPermissions":
+		cfg.StrictConfigPermissions = v
+	case "prune.enabled":
+		// No confirmation here, deliberately: like the tray's other
+		// destructive actions, the confirmation is the caller's (the
+		// Settings window asks before turning prune on), so the setter
+		// stays scriptable over the loopback API.
+		cfg.Prune.Enabled = v
 	default:
 		// config.Patch does no schema validation of its own -- these three
 		// switches (this one plus validateIntChange/validateStringChange
@@ -406,7 +435,7 @@ func (s *configSettings) validateBoolChange(key string, v bool) error {
 		// here that could independently drift as lrcat (#47)/applephotos
 		// (#46) land.
 		if !applyIntegrationBoolChange(&cfg, key, v) {
-			return fmt.Errorf("settings: %q is not a settable bool key", key)
+			return fmt.Errorf("settings: %q is not a settable bool key: %w", key, errNotSettableKey)
 		}
 	}
 	return firstValidateProblem(cfg)
@@ -419,12 +448,32 @@ func (s *configSettings) validateIntChange(key string, v int) error {
 	switch key {
 	case "selfUpdate.checkIntervalHours":
 		cfg.SelfUpdate.CheckIntervalHours = v
+	case "ingest.pollIntervalSecs":
+		cfg.Ingest.PollIntervalSecs = v
+	case "ingest.preflightTimeoutSecs":
+		// -1 is documented: it disables the content dedup check.
+		if v < -1 {
+			return fmt.Errorf("ingest.preflightTimeoutSecs must be -1 (disabled), 0 (default) or a positive number of seconds")
+		}
+		cfg.Ingest.PreflightTimeoutSecs = v
+	case "ingest.resumableUploadMinBytes":
+		// -1 is documented: it disables tus resumable uploads.
+		if v < -1 {
+			return fmt.Errorf("ingest.resumableUploadMinBytes must be -1 (disabled), 0 (default) or a positive number of bytes")
+		}
+		cfg.Ingest.ResumableUploadMinBytes = int64(v)
+	case "offline.drainIntervalSecs":
+		cfg.Offline.DrainIntervalSecs = v
+	case "prune.minAgeHours":
+		cfg.Prune.MinAgeHours = v
+	case "prune.intervalMinutes":
+		cfg.Prune.IntervalMinutes = v
 	default:
 		// See validateBoolChange's default case for why this exists.
 		// integrations.<id>.syncIntervalMinutes is handled generically
 		// via applyIntegrationIntChange, same reasoning.
 		if !applyIntegrationIntChange(&cfg, key, v) {
-			return fmt.Errorf("settings: %q is not a settable int key", key)
+			return fmt.Errorf("settings: %q is not a settable int key: %w", key, errNotSettableKey)
 		}
 	}
 	return firstValidateProblem(cfg)
@@ -465,12 +514,36 @@ func (s *configSettings) validateStringChange(key, v string) error {
 		// a top-level field, not per-integration, so it's handled
 		// directly here rather than through applyIntegrationStringChange.
 		cfg.Integrations.NodeIndexPath = v
+	case "ingest.exiftoolPath":
+		if err := validateExiftoolPath(v); err != nil {
+			return err
+		}
+		cfg.Ingest.ExiftoolPath = v
+	case "offline.queueDbPath":
+		// reload() refuses a queueDbPath without a tier0ContainerRoot in
+		// NAS mode (tier0Problem) -- apply the same rule here, before
+		// config.Patch, so the file never holds a value the running tray
+		// then fails to load.
+		cfg.Offline.QueueDBPath = v
+		if err := tier0Problem(cfg); err != nil {
+			return err
+		}
+	case "selfUpdate.repo":
+		if v != "" && !selfUpdateRepoRe.MatchString(v) {
+			return fmt.Errorf("selfUpdate.repo %q must be a GitHub \"owner/name\" slug", v)
+		}
+		cfg.SelfUpdate.Repo = v
+	case "tray.statusAddr":
+		if err := validateStatusAddr(v); err != nil {
+			return err
+		}
+		cfg.Tray.StatusAddr = v
 	default:
 		// See validateBoolChange's default case for why this exists.
 		// integrations.<id>.catalogPath is handled generically via
 		// applyIntegrationStringChange, same reasoning.
 		if !applyIntegrationStringChange(&cfg, key, v) {
-			return fmt.Errorf("settings: %q is not a settable string key", key)
+			return fmt.Errorf("settings: %q is not a settable string key: %w", key, errNotSettableKey)
 		}
 	}
 	return firstValidateProblem(cfg)
@@ -498,9 +571,62 @@ func (s *configSettings) validateStringSliceChange(key string, v []string) error
 		}
 		cfg.Ingest.AllowedExtensions = append([]string(nil), v...)
 	default:
-		return fmt.Errorf("settings: %q is not a settable string slice key", key)
+		return fmt.Errorf("settings: %q is not a settable string slice key: %w", key, errNotSettableKey)
 	}
 	return firstValidateProblem(cfg)
+}
+
+// errNotSettableKey is wrapped by every validate*Change rejection of a key
+// its switch does not handle -- the drift guard
+// (TestEveryConfigKeyIsSettable) tells "this setter doesn't know the key"
+// apart from "the key is known but this value is invalid" with errors.Is.
+var errNotSettableKey = errors.New("not a settable key")
+
+// selfUpdateRepoRe is the "owner/name" GitHub slug selfUpdate.repo must
+// match when set from the Settings window. Empty is accepted separately: it
+// means the default repo (config.DefaultSelfUpdateRepo).
+var selfUpdateRepoRe = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
+
+// validateExiftoolPath accepts an empty value (resolve "exiftool" through
+// PATH) or anything exec.LookPath resolves to an executable file: an
+// absolute or relative path to one, or a bare command name on PATH -- the
+// same resolution internal/ingest.NewExiftoolAt and preflight use, so a
+// value accepted here is one ingest can actually run. A missing file, a
+// directory, or a name not on PATH is rejected.
+func validateExiftoolPath(v string) error {
+	if v == "" {
+		return nil
+	}
+	if _, err := exec.LookPath(v); err != nil {
+		return fmt.Errorf("ingest.exiftoolPath %q is not an executable file: %w", v, err)
+	}
+	return nil
+}
+
+// validateStatusAddr accepts an empty value (config.DefaultStatusAddr) or a
+// host:port whose host is a loopback address (127.0.0.0/8, ::1) or
+// "localhost", with a port in 1-65535. Anything else would expose the
+// status page -- and, once bound, would also switch off the /api/* routes
+// this window itself uses (statusapi.go registers them only on loopback).
+func validateStatusAddr(v string) error {
+	if v == "" {
+		return nil
+	}
+	host, port, err := net.SplitHostPort(v)
+	if err != nil {
+		return fmt.Errorf("tray.statusAddr %q must be host:port, e.g. %q: %w", v, config.DefaultStatusAddr, err)
+	}
+	loopback := strings.EqualFold(host, "localhost")
+	if ip := net.ParseIP(host); ip != nil {
+		loopback = ip.IsLoopback()
+	}
+	if !loopback {
+		return fmt.Errorf("tray.statusAddr host %q must be a loopback address (127.0.0.1, ::1 or localhost)", host)
+	}
+	if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 {
+		return fmt.Errorf("tray.statusAddr port %q must be a number from 1 to 65535", port)
+	}
+	return nil
 }
 
 // toPathMappingEntries converts a PathMapping slice into the tray-local

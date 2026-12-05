@@ -2022,6 +2022,170 @@ const BEHAVIOR_GROUPS = [
   },
 ];
 
+// ADVANCED_GROUPS: the keys that used to be hand-edit only (issue #408) --
+// tuning knobs, the offline queue, prune, and where the agent fetches
+// updates and binds its status server. Every one saves through the same
+// SetSetting path as the rest of the form; the agent validates each value
+// (validate*Change in cmd/branchdam-agent/settings.go) before it reaches
+// config.yaml, which stays the source of truth and stays hand-editable.
+// Keys read once at startup come back in RestartRequiredKeys, so
+// savedStatusText already says "takes effect after the agent restarts".
+//
+// kind: "number" renders renderNumberField (min: the lowest accepted
+// value -- -1 only where the key documents it), "checkbox" renders
+// renderCheckboxField, "textList" renderTextListField, anything else
+// renderTextField.
+const ADVANCED_GROUPS = [
+  {
+    title: "Card detection and ingest",
+    fields: [
+      {
+        key: "ingest.pollIntervalSecs",
+        label: "Card check interval (s)",
+        kind: "number",
+        min: 0,
+        get: (sv) => sv.PollIntervalSecs,
+        note: "How often watch folders are checked for a new card. 0 = default (2 s).",
+      },
+      {
+        key: "ingest.autoImportPaths",
+        label: "Always auto-import",
+        kind: "textList",
+        get: (sv) => sv.AutoImportPaths ?? [],
+        addLabel: "Add entry",
+        placeholder: "Volume path or label",
+        emptyNote: "None — every new card asks before importing (if the card prompt is on).",
+        note: "Volume paths or labels imported without asking. The card prompt's “Always auto-import” answer adds to this list.",
+      },
+      {
+        key: "ingest.preflightTimeoutSecs",
+        label: "Duplicate check timeout (s)",
+        kind: "number",
+        min: -1,
+        get: (sv) => sv.PreflightTimeoutSecs,
+        note: "Per-request limit for asking the server whether a file is already archived. 0 = default (5 s online, 2 s offline); -1 turns the check off (the server still deduplicates).",
+      },
+      {
+        key: "ingest.resumableUploadMinBytes",
+        label: "Resumable upload from (bytes)",
+        kind: "number",
+        min: -1,
+        get: (sv) => sv.ResumableUploadMinBytes,
+        note: "Files at least this large upload in resumable chunks, so an interrupted upload continues where it stopped. 0 = default (256 MiB); -1 = never.",
+      },
+      {
+        key: "ingest.exiftoolPath",
+        label: "exiftool binary",
+        get: (sv) => sv.ExiftoolPath,
+        browseFile: [],
+        placeholder: () => "exiftool (found on PATH)",
+        note: "Which exiftool reads photo metadata. Empty = “exiftool” on PATH. Must be an executable file, or a command name on PATH.",
+      },
+    ],
+  },
+  {
+    title: "Offline queue",
+    fields: [
+      {
+        key: "offline.queueDbPath",
+        label: "Queue database",
+        get: (sv) => sv.QueueDBPath,
+        placeholder: () => "(not set — no offline queue)",
+        note: "SQLite file that keeps ingests and uploads the server hasn't accepted yet, so they are retried instead of lost. Needs offline.tier0ContainerRoot to be set. Changing it on a running agent takes effect after a restart.",
+        noteFor: (sv) => (sv.Tier0ContainerRootSet ? null : "offline.tier0ContainerRoot isn't set yet, so a queue database can't be saved."),
+      },
+      {
+        key: "offline.drainIntervalSecs",
+        label: "Retry interval (s)",
+        kind: "number",
+        min: 0,
+        get: (sv) => sv.DrainIntervalSecs,
+        note: "How often queued work is retried. 0 = default (5 s).",
+      },
+    ],
+  },
+  {
+    title: "Prune",
+    fields: [
+      {
+        key: "prune.enabled",
+        label: "Prune verified local mirrors",
+        kind: "checkbox",
+        get: (sv) => sv.PruneEnabled,
+        confirm: confirmPruneEnable,
+        note: "Deletes files from the working copy folder once the server reports their archive copy verified and the hashes match. Turning it on asks first.",
+      },
+      {
+        key: "prune.minAgeHours",
+        label: "Keep files for at least (h)",
+        kind: "number",
+        min: 0,
+        get: (sv) => sv.PruneMinAgeHours,
+        note: "Grace period after a file's modification time before it can be pruned. 0 = default (24 h).",
+      },
+      {
+        key: "prune.intervalMinutes",
+        label: "Prune every (min)",
+        kind: "number",
+        min: 0,
+        get: (sv) => sv.PruneIntervalMinutes,
+        note: "How often the tray runs a prune pass while prune is on. 0 = default (30 min).",
+      },
+    ],
+  },
+  {
+    title: "Agent",
+    fields: [
+      {
+        key: "selfUpdate.repo",
+        label: "Update repository",
+        get: (sv) => sv.SelfUpdateRepo,
+        placeholder: () => "s3ntin3l8/branchdam-agent (default)",
+        note: "GitHub “owner/name” that releases are fetched from. Empty = default.",
+      },
+      {
+        key: "tray.statusAddr",
+        label: "Status server address",
+        get: (sv) => sv.StatusAddr,
+        placeholder: () => "127.0.0.1:38080 (default)",
+        note: "Loopback host:port the agent's local status server listens on (127.x.x.x, ::1 or localhost only). This window connects through it.",
+      },
+      {
+        key: "strictConfigPermissions",
+        label: "Refuse a config readable by others",
+        kind: "checkbox",
+        get: (sv) => sv.StrictConfigPermissions,
+        note: "Refuses to load config.yaml (which holds the API key) when other users can read it, instead of only warning. Saving from this window always writes it owner-only.",
+      },
+    ],
+  },
+];
+
+// confirmPruneEnable is prune.enabled's confirmation, asked every time the
+// box is ticked -- regardless of tray.confirmDestructive, since switching
+// prune on is the step that lets the agent delete files at all, and the
+// setter itself (validateBoolChange) asks nothing, so a script can still
+// set it. It reads the effective grace period fresh from the agent rather
+// than from the snapshot the form loaded with, so a minAgeHours edit made
+// a moment ago is the one stated. Fails closed: no app binding, or a
+// failed read or dialog, leaves prune off.
+async function confirmPruneEnable() {
+  const app = getApp();
+  if (!app) return false;
+  try {
+    const sv = JSON.parse(await app.SettingsJSON());
+    const hours = sv.PruneMinAgeHoursEffective;
+    if (typeof hours !== "number" || hours <= 0) return false;
+    return await app.ConfirmAction(
+      "Turn on prune?",
+      `Prune deletes verified local mirrors: files in the working copy folder are deleted once the server reports their archive copy verified with a matching hash and they are older than ${hours} hours (prune.minAgeHours). Deleted local copies cannot be restored from this computer.`,
+      "Turn on prune",
+    );
+  } catch {
+    return false;
+  }
+}
+
 function setFieldStatus(el, text, kind) {
   el.textContent = text;
   el.className = "field-status" + (kind ? " " + kind : "");
@@ -2621,6 +2785,13 @@ function renderCheckboxField(f, sv) {
     // and misrepresents the real config until the window reloads (Hermes
     // review finding on this PR).
     const previous = !input.checked;
+    // f.confirm (prune.enabled only) asks before a box is ticked; a
+    // cancelled or failed confirmation reverts it without saving.
+    if (f.confirm && input.checked && !(await f.confirm())) {
+      input.checked = previous;
+      setFieldStatus(status, "Not changed");
+      return;
+    }
     const ok = await saveSetting(f.key, input.checked, status);
     if (!ok) input.checked = previous;
     // f.onSaved (renderIntegrationBlock's Enabled checkbox only) fires
@@ -2681,6 +2852,157 @@ function renderSelectField(label, options, current, onChange, note) {
   row.appendChild(status);
 
   return withNote(row, note);
+}
+
+// renderNumberField backs ADVANCED_GROUPS' "number" fields: a whole-number
+// input saved through SetSetting as a JSON number (SetInt). Empty saves 0,
+// which every one of these keys reads as "use the default". A value below
+// f.min or not a whole number is refused here with a message, before any
+// save; the agent re-checks it either way. Like a text field it keeps the
+// typed value on a rejected save so it can be corrected.
+function renderNumberField(f, sv) {
+  const row = document.createElement("div");
+  row.className = "field-row";
+  row.dataset.key = f.key;
+
+  const label = document.createElement("label");
+  label.textContent = f.label;
+  row.appendChild(label);
+
+  const input = document.createElement("input");
+  input.type = "number";
+  input.step = "1";
+  if (typeof f.min === "number") input.min = String(f.min);
+  input.value = String(f.get(sv) ?? 0);
+  row.appendChild(input);
+
+  const status = document.createElement("span");
+  status.className = "field-status";
+  input.addEventListener("change", () => {
+    const raw = input.value.trim();
+    const n = raw === "" ? 0 : Number(raw);
+    if (!Number.isInteger(n) || (typeof f.min === "number" && n < f.min)) {
+      setFieldStatus(status, `Must be a whole number ≥ ${f.min ?? 0}`, "error");
+      return;
+    }
+    saveSetting(f.key, n, status);
+  });
+  row.appendChild(status);
+  return withNote(row, f.note);
+}
+
+// renderTextListField backs ingest.autoImportPaths: one free-text row per
+// entry (a volume path or a volume LABEL, so not a folder picker), with
+// Remove per row and an "Add entry" row that appends a blank one. The
+// whole list is saved as a JSON array (SetStringSlice) on every change,
+// blank rows dropped -- so a just-added row is saved once something is
+// typed into it.
+function renderTextListField(f, sv) {
+  const wrap = document.createElement("div");
+  const rows = document.createElement("div");
+  wrap.appendChild(rows);
+
+  let values = [...(f.get(sv) ?? [])];
+  const status = document.createElement("span");
+  status.className = "field-status";
+
+  function commit() {
+    saveSetting(
+      f.key,
+      values.map((v) => v.trim()).filter((v) => v.length > 0),
+      status,
+    );
+  }
+
+  function render() {
+    rows.innerHTML = "";
+    if (values.length === 0 && f.emptyNote) {
+      const empty = document.createElement("p");
+      empty.className = "empty field-list-empty";
+      empty.textContent = f.emptyNote;
+      rows.appendChild(empty);
+    }
+    values.forEach((val, i) => {
+      const row = document.createElement("div");
+      row.className = "field-row";
+      const label = document.createElement("label");
+      label.textContent = i === 0 ? f.label : "";
+      row.appendChild(label);
+
+      const input = document.createElement("input");
+      input.type = "text";
+      input.value = val;
+      if (f.placeholder) input.placeholder = f.placeholder;
+      input.addEventListener("change", () => {
+        values[i] = input.value;
+        commit();
+      });
+      row.appendChild(input);
+
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.textContent = "Remove";
+      remove.addEventListener("click", () => {
+        const wasBlank = values[i].trim() === "";
+        values.splice(i, 1);
+        render();
+        // A blank row was never saved, so removing it changes nothing.
+        if (!wasBlank) commit();
+      });
+      row.appendChild(remove);
+
+      if (i === values.length - 1) row.appendChild(status);
+      rows.appendChild(row);
+    });
+
+    const addRow = document.createElement("div");
+    addRow.className = "field-row field-row-add";
+    const addLabel = document.createElement("label");
+    addLabel.textContent = values.length === 0 ? f.label : "";
+    addRow.appendChild(addLabel);
+    const addBtn = document.createElement("button");
+    addBtn.type = "button";
+    addBtn.textContent = f.addLabel ?? "Add";
+    addBtn.addEventListener("click", () => {
+      values.push("");
+      render();
+      const inputs = rows.querySelectorAll("input");
+      if (inputs.length) inputs[inputs.length - 1].focus();
+    });
+    addRow.appendChild(addBtn);
+    if (values.length === 0) addRow.appendChild(status);
+    rows.appendChild(addRow);
+  }
+
+  render();
+  if (f.note) wrap.appendChild(fieldNote(f.note));
+  return wrap;
+}
+
+// renderAdvancedField dispatches ADVANCED_GROUPS entries by f.kind. A
+// field's noteFor(sv), when it returns text, is shown as an extra note
+// (e.g. the queue database's missing Tier-0 root) under the field.
+function renderAdvancedField(f, sv) {
+  let el;
+  switch (f.kind) {
+    case "number":
+      el = renderNumberField(f, sv);
+      break;
+    case "checkbox":
+      el = renderCheckboxField(f, sv);
+      break;
+    case "textList":
+      el = renderTextListField(f, sv);
+      break;
+    default:
+      el = renderTextField(f, sv);
+  }
+  const extra = f.noteFor ? f.noteFor(sv) : null;
+  if (!extra) return el;
+  const wrap = document.createElement("div");
+  wrap.appendChild(el);
+  wrap.appendChild(fieldNote(extra));
+  return wrap;
 }
 
 // renderIntegrationBlock renders one Integrations() registry entry's own
@@ -2893,7 +3215,7 @@ function renderIntegrationBlock(iv) {
   return block;
 }
 
-// renderSettingsForm fills the five config-zone containers (see index.html)
+// renderSettingsForm fills the six config-zone containers (see index.html)
 // from one SettingsView snapshot. Called ONLY from loadSettings(), once --
 // never from the 5s status poll (render(), below) -- or an operator's
 // mid-typing edit would be wiped out from under them. Every container id
@@ -2957,6 +3279,15 @@ function renderSettingsForm(sv) {
       (val, status) => saveSetting("selfUpdate.checkIntervalHours", Number(val), status),
     ),
   );
+
+  const advancedContainer = byId("settings-advanced-config");
+  advancedContainer.innerHTML = "";
+  for (const group of ADVANCED_GROUPS) {
+    const h3 = document.createElement("h3");
+    h3.textContent = group.title;
+    advancedContainer.appendChild(h3);
+    for (const f of group.fields) advancedContainer.appendChild(renderAdvancedField(f, sv));
+  }
 
   const integrationsContainer = byId("settings-integrations-config");
   integrationsContainer.innerHTML = "";
