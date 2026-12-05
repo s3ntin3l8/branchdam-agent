@@ -302,3 +302,103 @@ func TestArchiveMappingOnlineNASIngestRegistersAtServerLocation(t *testing.T) {
 		t.Errorf("archive copy at %q, want it under %q", res.Files[0].ArchivePath, archive)
 	}
 }
+
+// TestConfigSettingsSetArchiveMappingKeepsPlaceholders: changing only the
+// location must not write expanded values over ${VAR} placeholders --
+// neither in archiveRoot nor in an unrelated mapping that the whole-list
+// patch puts back.
+func TestConfigSettingsSetArchiveMappingKeepsPlaceholders(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("BDA_TEST_NAS", filepath.Join(dir, "nas"))
+	t.Setenv("BDA_TEST_PHOTOS", filepath.Join(dir, "photos"))
+	path := filepath.Join(dir, "config.yaml")
+	content := "" +
+		"server:\n" +
+		"  baseUrl: \"http://localhost:8080\"\n" +
+		"  apiKey: \"0123456789abcdef0123456789abcdef\"\n" +
+		"agentId: \"test-agent\"\n" +
+		"ingest:\n" +
+		"  archiveRoot: \"${BDA_TEST_NAS}/archive\"\n" +
+		"  localEditRoot: " + yamlQuote(filepath.Join(dir, "local")) + "\n" +
+		"pathMappings:\n" +
+		"  - workstationPath: \"${BDA_TEST_PHOTOS}\"\n" +
+		"    containerPath: \"/storage/photos\"\n" +
+		"  - workstationPath: \"${BDA_TEST_NAS}/archive\"\n" +
+		"    containerPath: \"/storage/old\"\n" +
+		"tray:\n" +
+		"  statusAddr: \"127.0.0.1:38080\"\n"
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := newConfigSettings(path, cfg, tray.NewRunner(noopIngester{}, nil, cfg.Ingest.LocalEditRoot))
+	s.SetServerLocations(handshakeLocations{known: true, list: testServerLocations()})
+
+	// What the window sends: the expanded folder it was shown.
+	if err := s.SetArchiveMapping(cfg.Ingest.ArchiveRoot, 3); err != nil {
+		t.Fatalf("SetArchiveMapping: %v", err)
+	}
+
+	raw, err := config.LoadUnexpanded(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if raw.Ingest.ArchiveRoot != "${BDA_TEST_NAS}/archive" {
+		t.Errorf("raw archiveRoot = %q, want the placeholder kept", raw.Ingest.ArchiveRoot)
+	}
+	want := []config.PathMapping{
+		{WorkstationPath: "${BDA_TEST_PHOTOS}", ContainerPath: "/storage/photos"},
+		{WorkstationPath: "${BDA_TEST_NAS}/archive", ContainerPath: "/storage/archive"},
+	}
+	if len(raw.PathMappings) != len(want) {
+		t.Fatalf("raw pathMappings = %+v, want %+v", raw.PathMappings, want)
+	}
+	for i := range want {
+		if raw.PathMappings[i] != want[i] {
+			t.Errorf("raw pathMappings[%d] = %+v, want %+v", i, raw.PathMappings[i], want[i])
+		}
+	}
+}
+
+// TestConfigSettingsSetArchiveMappingCleansPath: a typed path with a
+// doubled separator or a trailing "." is stored in the clean form the
+// engine's archive paths use, so the generated mapping matches them.
+func TestConfigSettingsSetArchiveMappingCleansPath(t *testing.T) {
+	s, path := archiveMappingFixture(t)
+	dir := t.TempDir()
+	clean := filepath.Join(dir, "nas", "archive")
+	typed := dir + string(filepath.Separator) + string(filepath.Separator) + filepath.Join("nas", "archive", ".")
+	if err := s.SetArchiveMapping(typed, 3); err != nil {
+		t.Fatalf("SetArchiveMapping: %v", err)
+	}
+	reloaded, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reloaded.Ingest.ArchiveRoot != clean {
+		t.Errorf("archiveRoot = %q, want %q", reloaded.Ingest.ArchiveRoot, clean)
+	}
+	got, err := ingest.ToContainerPath(reloaded.PathMappings, filepath.Join(clean, "IMG_0001.jpg"))
+	if err != nil || got != "/storage/archive/IMG_0001.jpg" {
+		t.Errorf("ToContainerPath = %q, %v; want /storage/archive/IMG_0001.jpg", got, err)
+	}
+}
+
+// TestConfigSettingsReloadDropsLocationsOfAnotherServer: after the config
+// names a different server and that reload's handshake fails, the old
+// server's locations must not stay pickable.
+func TestConfigSettingsReloadDropsLocationsOfAnotherServer(t *testing.T) {
+	s, _ := archiveMappingFixture(t)
+	if err := s.SetString("server.baseUrl", "http://127.0.0.1:1"); err != nil {
+		t.Fatalf("SetString(server.baseUrl): %v", err)
+	}
+	if got := s.Snapshot().ServerLocations; len(got) != 0 {
+		t.Errorf("ServerLocations after a server change with a failed handshake = %+v, want none", got)
+	}
+	if err := s.SetArchiveMapping(filepath.Join(t.TempDir(), "archive"), 3); err == nil {
+		t.Error("SetArchiveMapping accepted the previous server's location id")
+	}
+}

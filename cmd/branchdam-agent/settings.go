@@ -94,6 +94,11 @@ type configSettings struct {
 	// replaces it after each successful handshake, keeps it when the
 	// handshake fails, and clears it when no server is configured.
 	serverLocations []branchdam.StorageLocation
+	// serverLocationsFrom is the server.baseUrl serverLocations came from.
+	// A reload whose handshake fails keeps the list only while the config
+	// still names that server -- after a re-pair or a baseUrl edit, the old
+	// server's locations would generate mappings the new one doesn't have.
+	serverLocationsFrom string
 }
 
 // enableStartOnLoginFunc is a test seam for the best-effort registration
@@ -175,8 +180,21 @@ func (s *configSettings) SetQueueStore(store *queue.Store) {
 func (s *configSettings) SetServerLocations(locs handshakeLocations) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if locs.known {
+	s.applyServerLocationsLocked(locs, s.cfg.Server.BaseURL)
+}
+
+// applyServerLocationsLocked records what a handshake against baseURL
+// learned: a known list replaces the stored one; an unknown one (the
+// handshake failed) keeps it only if it came from the same server.
+// Callers hold s.mu.
+func (s *configSettings) applyServerLocationsLocked(locs handshakeLocations, baseURL string) {
+	switch {
+	case locs.known:
 		s.serverLocations = locs.list
+		s.serverLocationsFrom = baseURL
+	case strings.TrimSpace(baseURL) != strings.TrimSpace(s.serverLocationsFrom):
+		s.serverLocations = nil
+		s.serverLocationsFrom = ""
 	}
 }
 
@@ -573,6 +591,10 @@ func (s *configSettings) SetArchiveMapping(localPath string, locationID int64) e
 	if localPath == "" {
 		return fmt.Errorf("archive folder must not be empty")
 	}
+	// The engine joins archive paths with filepath.Join, which cleans
+	// them; the generated mapping must use the same form or
+	// ToContainerPath never matches it ("/mnt/nas//archive").
+	localPath = filepath.Clean(localPath)
 	loc, ok := s.serverLocation(locationID)
 	if !ok {
 		return fmt.Errorf("storage location %d is not one the server listed", locationID)
@@ -587,33 +609,56 @@ func (s *configSettings) SetArchiveMapping(localPath string, locationID int64) e
 		return fmt.Errorf("storage location %d (%s) has no root path", locationID, loc.Name)
 	}
 
-	s.mu.Lock()
-	cfg := s.cfg
-	s.mu.Unlock()
+	// Read the file twice: expanded to decide which entries to drop, and
+	// as written to put the kept ones back unchanged -- pathMappings is
+	// patched as a whole list, and an entry written from the expanded
+	// form would lose its ${VAR} placeholders.
+	cfg, err := config.Load(s.path)
+	if err != nil {
+		return fmt.Errorf("read config %q: %w", s.path, err)
+	}
+	raw, err := config.LoadUnexpanded(s.path)
+	if err != nil {
+		return fmt.Errorf("read config %q: %w", s.path, err)
+	}
+	if len(raw.PathMappings) != len(cfg.PathMappings) {
+		return fmt.Errorf("read config %q: pathMappings changed while reading", s.path)
+	}
 
 	// Drop the mapping generated for the previous archive folder, and any
 	// existing entry for the new one, so a change of folder or location
 	// replaces the generated entry instead of adding a second one.
 	oldRoot := cfg.Ingest.ArchiveRoot
+	expanded := make([]config.PathMapping, 0, len(cfg.PathMappings)+1)
 	mappings := make([]config.PathMapping, 0, len(cfg.PathMappings)+1)
-	for _, m := range cfg.PathMappings {
+	for i, m := range cfg.PathMappings {
 		if (strings.TrimSpace(oldRoot) != "" && sameWorkstationPath(m.WorkstationPath, oldRoot)) ||
 			sameWorkstationPath(m.WorkstationPath, localPath) {
 			continue
 		}
-		mappings = append(mappings, m)
+		expanded = append(expanded, m)
+		mappings = append(mappings, raw.PathMappings[i])
 	}
-	mappings = append(mappings, config.PathMapping{WorkstationPath: localPath, ContainerPath: loc.RootPath})
+	generated := config.PathMapping{WorkstationPath: localPath, ContainerPath: loc.RootPath}
+	expanded = append(expanded, generated)
 
+	changes := map[string]any{}
+	if sameWorkstationPath(oldRoot, localPath) {
+		// An unchanged folder is not rewritten, and the generated entry
+		// takes the folder as the file writes it, so a ${VAR} in it
+		// survives a change of location alone.
+		generated.WorkstationPath = raw.Ingest.ArchiveRoot
+	} else {
+		changes["ingest.archiveRoot"] = localPath
+	}
+	mappings = append(mappings, generated)
+	changes["pathMappings"] = mappings
 	cfg.Ingest.ArchiveRoot = localPath
-	cfg.PathMappings = mappings
+	cfg.PathMappings = expanded
 	if err := firstValidateProblem(cfg); err != nil {
 		return err
 	}
-	if err := config.Patch(s.path, map[string]any{
-		"ingest.archiveRoot": localPath,
-		"pathMappings":       mappings,
-	}); err != nil {
+	if err := config.Patch(s.path, changes); err != nil {
 		return fmt.Errorf("save archive folder and mapping: %w", err)
 	}
 	return s.reload()
@@ -955,9 +1000,7 @@ func (s *configSettings) reload() error {
 	s.mu.Lock()
 	oldResolveScriptsDir := s.cfg.Integrations.Resolve.ScriptsDir
 	s.cfg = newCfg
-	if locations.known {
-		s.serverLocations = locations.list
-	}
+	s.applyServerLocationsLocked(locations, newCfg.Server.BaseURL)
 	s.restartKeys = restartRequiredKeys(s.applied, newCfg)
 	s.restartRequired = len(s.restartKeys) > 0
 	queueStore := s.queueStore
