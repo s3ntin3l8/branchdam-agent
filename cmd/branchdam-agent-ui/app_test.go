@@ -1627,7 +1627,9 @@ func TestPruneEnableRequiresConfirmation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	body := string(src)
+	// A Windows checkout (core.autocrlf) has CRLF line endings; the
+	// "\n}\n" function terminator below needs LF.
+	body := strings.ReplaceAll(string(src), "\r\n", "\n")
 
 	descRe := regexp.MustCompile(`key: "prune\.enabled",[^}]*?confirm: confirmPruneEnable,`)
 	if !descRe.MatchString(body) {
