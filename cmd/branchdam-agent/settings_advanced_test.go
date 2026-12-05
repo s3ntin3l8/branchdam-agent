@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"net"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -174,6 +175,7 @@ func TestAdvancedKeysPersist(t *testing.T) {
 	s := newConfigSettings(path, cfg, runner)
 	exiftool := executableForTest(t)
 	queueDB := filepath.Join(t.TempDir(), "queue.db")
+	statusAddr := freeLoopbackAddr(t)
 
 	steps := []struct {
 		name string
@@ -193,7 +195,7 @@ func TestAdvancedKeysPersist(t *testing.T) {
 		{"prune.intervalMinutes", func() error { return s.SetInt("prune.intervalMinutes", 15) }},
 		{"prune.enabled", func() error { return s.SetBool("prune.enabled", true) }},
 		{"selfUpdate.repo", func() error { return s.SetString("selfUpdate.repo", "example-org/branchdam-agent.fork") }},
-		{"tray.statusAddr", func() error { return s.SetString("tray.statusAddr", "127.0.0.2:39000") }},
+		{"tray.statusAddr", func() error { return s.SetString("tray.statusAddr", statusAddr) }},
 	}
 	for _, st := range steps {
 		if err := st.set(); err != nil {
@@ -217,7 +219,7 @@ func TestAdvancedKeysPersist(t *testing.T) {
 		onDisk.Prune.IntervalMinutes != 15 ||
 		!onDisk.Prune.Enabled ||
 		onDisk.SelfUpdate.Repo != "example-org/branchdam-agent.fork" ||
-		onDisk.Tray.StatusAddr != "127.0.0.2:39000" {
+		onDisk.Tray.StatusAddr != statusAddr {
 		t.Errorf("config.yaml after saves = %+v", onDisk)
 	}
 
@@ -227,7 +229,7 @@ func TestAdvancedKeysPersist(t *testing.T) {
 		sv.QueueDBPath != queueDB || !sv.Tier0ContainerRootSet || sv.DrainIntervalSecs != 9 ||
 		!sv.PruneEnabled || sv.PruneMinAgeHours != 48 || sv.PruneMinAgeHoursEffective != 48 ||
 		sv.PruneIntervalMinutes != 15 || sv.SelfUpdateRepo != "example-org/branchdam-agent.fork" ||
-		sv.StatusAddr != "127.0.0.2:39000" {
+		sv.StatusAddr != statusAddr {
 		t.Errorf("Snapshot after saves = %+v", sv)
 	}
 
@@ -240,6 +242,21 @@ func TestAdvancedKeysPersist(t *testing.T) {
 	}
 }
 
+// freeLoopbackAddr returns a 127.0.0.1 address with a port that was free a
+// moment ago.
+func freeLoopbackAddr(t *testing.T) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := ln.Addr().String()
+	if err := ln.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return addr
+}
+
 // TestAdvancedKeysRejectBadValues: each bad value named in issue #408's
 // scope is rejected before config.Patch, so config.yaml is untouched.
 func TestAdvancedKeysRejectBadValues(t *testing.T) {
@@ -249,6 +266,12 @@ func TestAdvancedKeysRejectBadValues(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A port something else holds: the tray couldn't bind it on restart.
+	busy, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = busy.Close() })
 
 	cases := []struct {
 		name string
@@ -260,6 +283,7 @@ func TestAdvancedKeysRejectBadValues(t *testing.T) {
 		{"statusAddr empty host", func() error { return s.SetString("tray.statusAddr", ":38080") }},
 		{"statusAddr no port", func() error { return s.SetString("tray.statusAddr", "127.0.0.1") }},
 		{"statusAddr bad port", func() error { return s.SetString("tray.statusAddr", "127.0.0.1:99999") }},
+		{"statusAddr port in use", func() error { return s.SetString("tray.statusAddr", busy.Addr().String()) }},
 		{"repo no slash", func() error { return s.SetString("selfUpdate.repo", "branchdam-agent") }},
 		{"repo extra segment", func() error { return s.SetString("selfUpdate.repo", "a/b/c") }},
 		{"repo bad chars", func() error { return s.SetString("selfUpdate.repo", "own er/name") }},
@@ -299,6 +323,10 @@ func TestAdvancedKeysRejectBadValues(t *testing.T) {
 func TestAdvancedKeysAcceptDefaultsAndLoopbackForms(t *testing.T) {
 	path, cfg, runner := settingsTestFixture(t)
 	s := newConfigSettings(path, cfg, runner)
+	// Syntax only here: not every host has 127.10.0.1 or ::1 to bind.
+	origProbe := statusAddrProbe
+	statusAddrProbe = func(string) error { return nil }
+	t.Cleanup(func() { statusAddrProbe = origProbe })
 
 	for _, addr := range []string{"127.0.0.1:38081", "127.10.0.1:38081", "[::1]:38081", "localhost:38081", "LOCALHOST:38081", ""} {
 		if err := s.validateStringChange("tray.statusAddr", addr); err != nil {

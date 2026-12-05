@@ -425,8 +425,9 @@ what's verified and what isn't yet.
 ("Open branchDAM" in the tray menu), not through hand-editing `config.yaml`: checkboxes for
 start-at-login, update checking (and its interval), and require-unbuffered-verify; text fields for
 the server URL, API key, the two ingest roots, and the naming template. Most changes apply
-immediately; a change to `tray.statusAddr` or `ingest.cardRoots` needs a restart, since neither can
-be hot-reloaded (see [`docs/platform-support.md`](docs/platform-support.md)). In NAS mode, the Storage panel
+immediately; the window says when one only takes effect after a restart (`tray.statusAddr`,
+`offline.queueDbPath`, `offline.drainIntervalSecs`, turning prune on, `prune.intervalMinutes`,
+`selfUpdate.*`; see [`docs/tray-settings-inventory.md`](docs/tray-settings-inventory.md)). In NAS mode, the Storage panel
 sets `pathMappings` by picking which server location the archive folder is (with a "Custom mappings"
 editor for the rest). The window's Advanced
 panel covers the remaining tuning keys (poll/drain intervals, the offline queue, prune, the update

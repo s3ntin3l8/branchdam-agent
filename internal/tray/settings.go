@@ -313,8 +313,8 @@ type Settings interface {
 	// issue #31's minimum bar: an operator can always find and hand-edit
 	// config.yaml, even for fields this menu doesn't expose a dialog for.
 	//
-	// Hand-edit only: none (issue #408). Every config.yaml key is
-	// editable from the Settings window, through SetBool/SetInt/SetString/
+	// Hand-edit only: none beyond the allowlist below (issue #408). Every
+	// other config.yaml key is editable from the Settings window, through SetBool/SetInt/SetString/
 	// SetStringSlice (validated per key by cmd/branchdam-agent's
 	// validate*Change before config.Patch) or a dedicated setter
 	// (SetPathMappings, SetArchiveMapping, SetTier0Location,

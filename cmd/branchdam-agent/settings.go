@@ -537,6 +537,17 @@ func (s *configSettings) validateStringChange(key, v string) error {
 		if err := validateStatusAddr(v); err != nil {
 			return err
 		}
+		// The tray binds this address only at its next start, and a bind
+		// failure there is fatal (runTrayCmd) -- so a new address must be
+		// bindable now, or saving it would leave an agent that won't start
+		// until config.yaml is fixed by hand. The address this process
+		// already holds is not probed (it is in use by us).
+		next := config.TrayConfig{StatusAddr: v}.StatusAddrOrDefault()
+		if next != s.applied.Tray.StatusAddrOrDefault() {
+			if err := statusAddrProbe(next); err != nil {
+				return fmt.Errorf("tray.statusAddr %q can't be used: %w", next, err)
+			}
+		}
 		cfg.Tray.StatusAddr = v
 	default:
 		// See validateBoolChange's default case for why this exists.
@@ -627,6 +638,17 @@ func validateStatusAddr(v string) error {
 		return fmt.Errorf("tray.statusAddr port %q must be a number from 1 to 65535", port)
 	}
 	return nil
+}
+
+// statusAddrProbe checks that addr can be bound right now by listening on
+// it and closing the listener at once. A test seam, so tests don't depend
+// on which loopback aliases or ports the host has free.
+var statusAddrProbe = func(addr string) error {
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return err
+	}
+	return ln.Close()
 }
 
 // toPathMappingEntries converts a PathMapping slice into the tray-local

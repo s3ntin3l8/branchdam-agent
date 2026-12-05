@@ -2091,6 +2091,7 @@ const ADVANCED_GROUPS = [
         label: "Queue database",
         get: (sv) => sv.QueueDBPath,
         placeholder: () => "(not set — no offline queue)",
+        confirmChange: confirmQueueDbPathChange,
         note: "SQLite file that keeps ingests and uploads the server hasn't accepted yet, so they are retried instead of lost. Needs offline.tier0ContainerRoot to be set. Changing it on a running agent takes effect after a restart.",
         noteFor: (sv) => (sv.Tier0ContainerRootSet ? null : "offline.tier0ContainerRoot isn't set yet, so a queue database can't be saved."),
       },
@@ -2161,18 +2162,41 @@ const ADVANCED_GROUPS = [
   },
 ];
 
+// confirmQueueDbPathChange asks before offline.queueDbPath moves away from
+// a path that is already set: after the restart the agent opens the new
+// file, and whatever is still queued in the old one (uploads, archive
+// copies, registrations) is no longer retried or pruned. Setting a first
+// path asks nothing. Fails closed.
+async function confirmQueueDbPathChange(previous, next) {
+  if (!previous || previous === next) return true;
+  const app = getApp();
+  if (!app) return false;
+  try {
+    return await app.ConfirmAction(
+      "Change the queue database?",
+      `After the agent restarts it uses ${next || "no queue database"} instead of ${previous}. Anything still queued in the old file is no longer retried or pruned until you switch back. Drain the queue first if it isn't empty.`,
+      "Change",
+    );
+  } catch {
+    return false;
+  }
+}
+
 // confirmPruneEnable is prune.enabled's confirmation, asked every time the
 // box is ticked -- regardless of tray.confirmDestructive, since switching
 // prune on is the step that lets the agent delete files at all, and the
 // setter itself (validateBoolChange) asks nothing, so a script can still
 // set it. It reads the effective grace period fresh from the agent rather
-// than from the snapshot the form loaded with, so a minAgeHours edit made
-// a moment ago is the one stated. Fails closed: no app binding, or a
-// failed read or dialog, leaves prune off.
+// than from the snapshot the form loaded with -- after waiting for every
+// save still in flight (pendingSaves), so a minAgeHours edit whose save the
+// click on this box just triggered is the one stated, not the value before
+// it. Fails closed: no app binding, or a failed read or dialog, leaves
+// prune off.
 async function confirmPruneEnable() {
   const app = getApp();
   if (!app) return false;
   try {
+    await Promise.allSettled([...pendingSaves]);
     const sv = JSON.parse(await app.SettingsJSON());
     const hours = sv.PruneMinAgeHoursEffective;
     if (typeof hours !== "number" || hours <= 0) return false;
@@ -2220,7 +2244,19 @@ function savedStatusText(key, sv) {
 // need to react differently on failure (clearing a password field only on
 // success, reverting a checkbox/select to its prior value on failure)
 // check this instead of assuming the call always "took."
-async function saveSetting(key, value, statusEl) {
+// pendingSaves holds every saveSetting call still in flight, so a step
+// that must see their result (confirmPruneEnable's minAgeHours) can wait
+// for them first.
+const pendingSaves = new Set();
+
+function saveSetting(key, value, statusEl) {
+  const p = saveSettingNow(key, value, statusEl);
+  pendingSaves.add(p);
+  p.finally(() => pendingSaves.delete(p));
+  return p;
+}
+
+async function saveSettingNow(key, value, statusEl) {
   const app = getApp();
   if (!app) return false;
   setFieldStatus(statusEl, "Saving…");
@@ -2239,6 +2275,9 @@ async function saveSetting(key, value, statusEl) {
       const sv = JSON.parse(body);
       refreshEnabledByID(sv);
       saved = savedStatusText(key, sv);
+      if (key === "tray.statusAddr" && saved !== "Saved") {
+        saved += " -- this window reconnects once it has restarted";
+      }
     } catch {
       /* see comment above */
     }
@@ -2330,9 +2369,19 @@ function renderTextField(f, sv) {
   // element's dirty flag), so without this explicit call, a Browse pick
   // used to fill the box visually and then silently never reach
   // config.yaml unless the operator also typed into the field by hand.
-  function commit() {
+  // lastSaved backs f.confirmChange (offline.queueDbPath): the value the
+  // confirmation compares against, and what a refused change reverts to.
+  let lastSaved = input.value;
+  async function commit() {
     if (f.password && input.value === "") return; // blank means "leave unchanged"
-    saveSetting(f.key, input.value, status).then((ok) => {
+    if (f.confirmChange && !(await f.confirmChange(lastSaved, input.value))) {
+      input.value = lastSaved;
+      setFieldStatus(status, "Not changed");
+      return;
+    }
+    const value = input.value;
+    saveSetting(f.key, value, status).then((ok) => {
+      if (ok) lastSaved = value;
       // Only clear a typed secret once it's actually saved -- a rejected
       // save must leave it in the field, or retrying means retyping the
       // whole key from scratch (Hermes review finding on this PR).
@@ -2879,6 +2928,12 @@ function renderNumberField(f, sv) {
   const status = document.createElement("span");
   status.className = "field-status";
   input.addEventListener("change", () => {
+    // An unparseable entry ("-", "1e") also reads as "" on a number
+    // input; only a genuinely cleared field means 0 (the default).
+    if (input.validity.badInput) {
+      setFieldStatus(status, "Not a number", "error");
+      return;
+    }
     const raw = input.value.trim();
     const n = raw === "" ? 0 : Number(raw);
     if (!Number.isInteger(n) || (typeof f.min === "number" && n < f.min)) {
@@ -2897,24 +2952,55 @@ function renderNumberField(f, sv) {
 // whole list is saved as a JSON array (SetStringSlice) on every change,
 // blank rows dropped -- so a just-added row is saved once something is
 // typed into it.
+//
+// The card prompt's "Always auto-import" also appends to this key while
+// the window may be open, so each save first re-reads the agent's list and
+// keeps any entry this editor has never shown (seen) -- an edit here never
+// silently drops one added elsewhere, while an entry removed here stays
+// removed. Saves are chained, so two quick edits (a row's blur followed by
+// its Remove click) reach the agent in order.
 function renderTextListField(f, sv) {
   const wrap = document.createElement("div");
   const rows = document.createElement("div");
   wrap.appendChild(rows);
 
   let values = [...(f.get(sv) ?? [])];
+  const seen = new Set(values);
   const status = document.createElement("span");
   status.className = "field-status";
+  let chain = Promise.resolve();
+
+  async function mergeUnseen() {
+    const app = getApp();
+    if (!app) return;
+    try {
+      const current = JSON.parse(await app.SettingsJSON());
+      const added = (f.get(current) ?? []).filter((v) => !seen.has(v));
+      if (added.length) {
+        values.push(...added);
+        render();
+      }
+    } catch {
+      /* the save below still goes through; the agent validates it */
+    }
+  }
 
   function commit() {
-    saveSetting(
-      f.key,
-      values.map((v) => v.trim()).filter((v) => v.length > 0),
-      status,
-    );
+    // Everything typed so far has been "shown" -- record it before the
+    // merge, or a value saved a moment ago would come back as a duplicate.
+    for (const v of values) seen.add(v);
+    chain = chain.then(async () => {
+      await mergeUnseen();
+      await saveSetting(
+        f.key,
+        values.map((v) => v.trim()).filter((v) => v.length > 0),
+        status,
+      );
+    });
   }
 
   function render() {
+    for (const v of values) seen.add(v);
     rows.innerHTML = "";
     if (values.length === 0 && f.emptyNote) {
       const empty = document.createElement("p");

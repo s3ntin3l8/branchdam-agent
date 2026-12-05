@@ -1662,6 +1662,11 @@ func TestPruneEnableRequiresConfirmation(t *testing.T) {
 		t.Fatal("app.js: could not find the end of confirmPruneEnable")
 	}
 	fn := body[start : start+end]
+	waitIdx := strings.Index(fn, "await Promise.allSettled([...pendingSaves]);")
+	readIdx := strings.Index(fn, "app.SettingsJSON()")
+	if waitIdx == -1 || readIdx == -1 || waitIdx > readIdx {
+		t.Error("confirmPruneEnable must wait for in-flight saves (pendingSaves) before reading minAgeHours")
+	}
 	for _, want := range []string{"app.SettingsJSON()", "sv.PruneMinAgeHoursEffective", "app.ConfirmAction(", "${hours} hours", "verified local mirrors", "return false;"} {
 		if !strings.Contains(fn, want) {
 			t.Errorf("confirmPruneEnable must contain %q", want)
