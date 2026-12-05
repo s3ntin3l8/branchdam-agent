@@ -35,6 +35,10 @@ func TestQueueDBPath(t *testing.T) {
 	if got := explicit.QueueDBPath(); got != "/state/queue.db" || !explicit.QueueDBPathExplicit() {
 		t.Errorf("explicit QueueDBPath() = %q (explicit=%v)", got, explicit.QueueDBPathExplicit())
 	}
+	padded := Config{Offline: OfflineConfig{QueueDBPath: "  /state/queue.db "}}
+	if got := padded.QueueDBPath(); got != "/state/queue.db" {
+		t.Errorf("padded QueueDBPath() = %q, want the trimmed path", got)
+	}
 	on := Config{Offline: OfflineConfig{QueueEnabled: &tr}}
 	if got := on.QueueDBPath(); got != filepath.Join(cfgDir, "queue.db") {
 		t.Errorf("queueEnabled: true QueueDBPath() = %q", got)

@@ -259,13 +259,15 @@ type Settings interface {
 	//   * prune.* (enabled, minAgeHours, intervalMinutes): destructive
 	//     subcommand gating; the hand-edit gate is the audit trail.
 	//     Toggles here would let a stray click disable a safety check.
-	//   * offline.* (queueDbPath, tier0ContainerRoot, drainIntervalSecs):
-	//     same shape -- changing the SQLite path or the staging
+	//   * offline.* (queueEnabled, queueDbPath, tier0ContainerRoot,
+	//     drainIntervalSecs): same shape -- changing the SQLite path or the staging
 	//     container root mid-run breaks in-flight drain state, and
 	//     drainIntervalSecs is a tuning knob operators rarely touch.
 	//     Issue #273 (read-only, not editable): queueDbPath's SET-ness
 	//     graduated as SettingsView.OfflineQueueConfigured -- the path
-	//     value itself still never reaches SettingsView.
+	//     value itself still never reaches SettingsView. queueEnabled
+	//     (issue #404, default on; false turns the queue off) is
+	//     restart-only, like queueDbPath.
 	//   * ingest.uploadStream: switches filesystem dual-write vs. direct
 	//     HTTP upload; a mid-run change has real consequences (an
 	//     in-flight ingest built its writer set from whichever mode was

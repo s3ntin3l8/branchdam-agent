@@ -152,7 +152,7 @@ func (c Config) QueueDBPath() string {
 		return ""
 	}
 	if p := strings.TrimSpace(c.Offline.QueueDBPath); p != "" {
-		return c.Offline.QueueDBPath
+		return p
 	}
 	p, err := DefaultQueueDBPath()
 	if err != nil {
