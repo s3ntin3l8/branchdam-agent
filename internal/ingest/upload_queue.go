@@ -17,9 +17,9 @@ import (
 	"github.com/s3ntin3l8/branchdam-agent/internal/queue"
 )
 
-// queueDeferredUpload records a metered-deferred upload in queue.db as an
-// OriginUpload row, so Drain uploads the verified local copy once the link
-// allows it -- without the card, and across a restart. This is invariant 3
+// queueDeferredUpload records a held upload (metered connection or
+// unreachable server, FileResult.HoldReason) in queue.db as an OriginUpload
+// row, so Drain uploads the verified local copy once the link allows it -- without the card, and across a restart. This is invariant 3
 // applied to upload mode: the intent is persisted before any network call
 // (the upload itself is the only call, and it happens later, from the row).
 //
@@ -143,11 +143,13 @@ func (e *Engine) queueDeferredUpload(ctx context.Context, fr FileResult, it uplo
 	return markUploadQueued(fr, nodeUUID)
 }
 
-// markUploadQueued turns a Deferred copy result into the Queued one.
+// markUploadQueued turns a Deferred copy result into the Queued one. The
+// hold reason stays on the result (HoldReason and SkipReason's text) so a
+// summary can say why the file is waiting.
 func markUploadQueued(fr FileResult, queueID string) FileResult {
 	fr.Deferred = false
 	fr.Skipped = false
-	fr.SkipReason = ""
+	fr.SkipReason = queuedReason(fr.HoldReason)
 	fr.Queued = true
 	fr.UploadQueueID = queueID
 	return fr
@@ -261,7 +263,13 @@ func drainUploads(ctx context.Context, up uploadDrainer, store *queue.Store, row
 				return
 			}
 		}
-		drainUploadOne(uctx, up, store, r, nowT, o, ts, stats)
+		if unreachable := drainUploadOne(uctx, up, store, r, nowT, o, ts, stats); unreachable {
+			// The server is not answering: this row counted its attempt
+			// and backs off; the rest wait for the next pass rather than
+			// each wait out its own timeout against a server that is down.
+			slog.Info("drain: the server is unreachable; leaving the remaining queued uploads for the next pass", "node", r.NodeUUID)
+			return
+		}
 	}
 }
 
@@ -282,7 +290,10 @@ func (ts *drainTusState) use(size int64) bool {
 	return ts != nil && !ts.off && tusThreshold(ts.minBytes, size)
 }
 
-func drainUploadOne(uctx context.Context, up uploadDrainer, store *queue.Store, r queue.Record, nowT time.Time, o drainOptions, ts *drainTusState, stats *DrainStats) {
+// drainUploadOne uploads one queued row. It reports unreachable when the
+// upload failed with a transport-class error (branchdam.IsTransportError):
+// the row has counted an attempt, and drainUploads stops the pass.
+func drainUploadOne(uctx context.Context, up uploadDrainer, store *queue.Store, r queue.Record, nowT time.Time, o drainOptions, ts *drainTusState, stats *DrainStats) (unreachable bool) {
 	durable := context.WithoutCancel(uctx)
 	fail := func(msg string) {
 		if err := store.MarkUploadFailed(durable, r.NodeUUID, msg); err == nil {
@@ -415,10 +426,11 @@ func drainUploadOne(uctx context.Context, up uploadDrainer, store *queue.Store, 
 			errors.Is(err, branchdam.ErrTusOffsetMismatch),
 			errors.Is(err, errTusUnresolved):
 			attempt(err.Error()) // the URL (if any) is kept for the next pass
-			return
+			// A down server can surface here too (errTusUnresolved wraps a
+			// failed check-content): stop the pass like any transport error.
+			return branchdam.IsTransportError(err)
 		default:
-			handleDrainUploadErr(err, fail, attempt)
-			return
+			return handleDrainUploadErr(err, fail, attempt)
 		}
 	}
 
@@ -448,8 +460,7 @@ func drainUploadOne(uctx context.Context, up uploadDrainer, store *queue.Store, 
 		if uctx.Err() != nil {
 			return // shutting down: not a failed attempt
 		}
-		handleDrainUploadErr(err, fail, attempt)
-		return
+		return handleDrainUploadErr(err, fail, attempt)
 	}
 	if strings.EqualFold(resp.Status, "DEDUPLICATED") {
 		// The server answers a hash it already holds before reading the
@@ -477,6 +488,7 @@ func drainUploadOne(uctx context.Context, up uploadDrainer, store *queue.Store, 
 		}
 	}
 	finishDrainedUpload(durable, store, r, resp, stats, fail)
+	return false
 }
 
 // finishedByReinsert reports (and logs) whether a card re-insert finished
@@ -507,14 +519,16 @@ func rehashQueuedCopy(ctx context.Context, r queue.Record, onVerify func(int64))
 // handleDrainUploadErr is the queued upload's error policy for everything
 // but a shutdown and the tus-specific outcomes: a hash mismatch or a fatal
 // status fails the row, anything else (network, stall, 401/429/5xx) counts
-// an attempt and backs off.
-func handleDrainUploadErr(err error, fail, attempt func(string)) {
+// an attempt and backs off. It reports whether err was transport-class
+// (branchdam.IsTransportError), so the pass stops sending further rows.
+func handleDrainUploadErr(err error, fail, attempt func(string)) (unreachable bool) {
 	var httpErr *branchdam.HTTPError
 	if errors.Is(err, branchdam.ErrUploadHashMismatch) || (errors.As(err, &httpErr) && httpErr.Classification() == branchdam.ClassificationFatal) {
 		fail(err.Error())
-		return
+		return false
 	}
 	attempt(err.Error())
+	return branchdam.IsTransportError(err)
 }
 
 // drainTusUpload runs a queued row's tus upload: it resumes the row's saved

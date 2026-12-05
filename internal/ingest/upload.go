@@ -54,10 +54,15 @@ import (
 // planned name) and reuses it instead of failing on the existing file, and a
 // re-insert that uploads closes the file's pending row (reconcileQueuedUpload)
 // -- see docs/offline-queue.md's "Upload mode on a metered connection".
-
-// deferredUploadReason is the Deferred (unqueued) file's SkipReason: with no
-// queue row, re-inserting the card is the only retry.
-const deferredUploadReason = "upload skipped on metered connection -- re-insert card to retry"
+//
+// A server that cannot be reached is held back the same way
+// (HoldUnreachable): when the tray's probe failed at card insert
+// (WithUploadHold), or when an upload of this pass hits a transport-class
+// error (branchdam.IsTransportError). In the second case the verified
+// temp copy of that file is kept -- placed like a deferred copy and queued
+// -- and the pass latches, so every later file and sidecar is held at once
+// instead of each waiting for its own timeout -- see docs/offline-queue.md's
+// "Upload mode when the server is unreachable".
 
 // errUnsafeRelativePath is returned (wrapped) when the server's
 // relativePath would place the local edit copy outside LocalEditRoot.
@@ -114,6 +119,11 @@ type uploadPass struct {
 	// once a check-content request fails the way checkContentDedup's
 	// latch does, the rest of the pass uploads without asking.
 	dedup dedupState
+	// hold, when set, holds back every upload of the rest of the pass:
+	// seeded from WithUploadHold (the server was unreachable at card
+	// insert) and latched to HoldUnreachable by the first transport-class
+	// upload error.
+	hold HoldReason
 }
 
 type masterRef struct {
@@ -138,6 +148,9 @@ type uploadedMaster struct {
 	localDir string
 	deferred bool
 	failed   bool
+	// holdReason is why the master's upload was held back, if it was: its
+	// sidecars are held for the same reason.
+	holdReason HoldReason
 	// queueID is the queue.db key of the master's UPLOAD row when its
 	// deferral was queued, so a deferred sidecar's row can link to it.
 	queueID string
@@ -206,8 +219,10 @@ type uploadItem struct {
 	// it is resolved from vars and the path template.
 	deferredLocalPath string
 	// forceDefer defers regardless of the metered probe (the master was
-	// deferred, so the sidecar must not reach the server without it).
+	// deferred, so the sidecar must not reach the server without it), for
+	// holdReason (empty reads as HoldMetered).
 	forceDefer bool
+	holdReason HoldReason
 	// masterQueueID, sidecarTail and sidecarByName link a deferred
 	// sidecar's queue row to its master's (see queue.Record).
 	masterQueueID string
@@ -268,6 +283,7 @@ func (e *Engine) ingestFileUpload(ctx context.Context, srcPath string, pass *upl
 		deferred:         fr.Deferred,
 		failed:           fr.Err != nil,
 		queueID:          fr.UploadQueueID,
+		holdReason:       fr.HoldReason,
 	}
 	if fr.LocalPath != "" {
 		m.finalName = filepath.Base(fr.LocalPath)
@@ -325,6 +341,7 @@ func (e *Engine) uploadSidecar(ctx context.Context, srcPath string, pass *upload
 		it.vars.CapturedAt = master.vars.CapturedAt
 		if master.deferred || master.queueID != "" {
 			it.forceDefer = true
+			it.holdReason = master.holdReason
 			if master.localDir != "" {
 				it.deferredLocalPath = filepath.Join(master.localDir, name)
 			}
@@ -341,10 +358,20 @@ func (e *Engine) uploadSidecar(ctx context.Context, srcPath string, pass *upload
 	return e.uploadFile(ctx, fr, it)
 }
 
-// uploadFile runs the defer-or-upload decision for one prepared item.
+// uploadFile runs the defer-or-upload decision for one prepared item: a
+// sidecar follows its held master, a pass latched unreachable holds
+// everything, and otherwise the metered gate decides.
 func (e *Engine) uploadFile(ctx context.Context, fr FileResult, it uploadItem) FileResult {
-	hold := it.forceDefer
-	if !hold && e.Ingest.PauseUploadOnMetered {
+	var reason HoldReason
+	switch {
+	case it.forceDefer:
+		reason = it.holdReason
+		if reason == "" {
+			reason = HoldMetered
+		}
+	case it.pass != nil && it.pass.hold != "":
+		reason = it.pass.hold
+	case e.Ingest.PauseUploadOnMetered:
 		isMetered := e.IsMetered
 		if isMetered == nil {
 			isMetered = netgate.IsMetered
@@ -353,11 +380,13 @@ func (e *Engine) uploadFile(ctx context.Context, fr FileResult, it uploadItem) F
 		if mErr != nil {
 			slog.Debug("metered probe failed, treating as metered (fail-closed)", "err", mErr)
 		}
-		hold = metered || mErr != nil
+		if metered || mErr != nil {
+			reason = HoldMetered
+		}
 	}
-	if hold {
-		slog.Info("upload held back on metered connection", "path", it.srcPath)
-		return e.deferUpload(ctx, fr, it)
+	if reason != "" {
+		slog.Info("upload held back", "reason", string(reason), "path", it.srcPath)
+		return e.deferUpload(ctx, fr, it, reason)
 	}
 	if e.Uploader == nil {
 		fr.Err = fmt.Errorf("ingest: uploadStream is true but client does not support upload")
@@ -439,10 +468,12 @@ func placeLocalCopy(ctx context.Context, tmpPath, finalPath, wantHash string) (p
 	return true, nil
 }
 
-// deferUpload keeps a verified local edit copy and reports the file
-// Deferred: nothing reached the server, so the card stays the only copy
-// outside this workstation.
-func (e *Engine) deferUpload(ctx context.Context, fr FileResult, it uploadItem) FileResult {
+// deferUpload keeps a verified local edit copy and queues its upload
+// (Queued), or, without a queue row, reports the file Deferred: nothing
+// reached the server, so the card stays the only copy outside this
+// workstation.
+func (e *Engine) deferUpload(ctx context.Context, fr FileResult, it uploadItem, reason HoldReason) FileResult {
+	fr.HoldReason = reason
 	fr = e.deferUploadCopy(ctx, fr, it)
 	if fr.Err != nil || !fr.Deferred {
 		return fr
@@ -461,7 +492,7 @@ func (e *Engine) deferUploadCopy(ctx context.Context, fr FileResult, it uploadIt
 		fr.LocalPath = localPath
 		fr.Skipped = true
 		fr.Deferred = true
-		fr.SkipReason = deferredUploadReason
+		fr.SkipReason = deferredReason(fr.HoldReason)
 		return fr
 	}
 	if localPath == "" {
@@ -472,7 +503,7 @@ func (e *Engine) deferUploadCopy(ctx context.Context, fr FileResult, it uploadIt
 			fr.LocalPath = localPath
 			fr.Skipped = true
 			fr.Deferred = true
-			fr.SkipReason = deferredUploadReason
+			fr.SkipReason = deferredReason(fr.HoldReason)
 			return fr
 		}
 	}
@@ -483,20 +514,58 @@ func (e *Engine) deferUploadCopy(ctx context.Context, fr FileResult, it uploadIt
 		fr.Err = err
 		return fr
 	}
+	if err := e.keepDeferredCopy(ctx, &fr, it, tmpPath, localPath); err != nil {
+		fr.Err = err
+	}
+	return fr
+}
+
+// keepDeferredCopy places the verified temp copy at localPath (or keeps an
+// identical file already there) and marks fr Deferred with fr.HoldReason's
+// text -- deferUploadCopy's tail, shared with an upload held after a
+// transport error (keepUnsentCopy). On error tmpPath is gone and fr is not
+// marked.
+func (e *Engine) keepDeferredCopy(ctx context.Context, fr *FileResult, it uploadItem, tmpPath, localPath string) error {
 	placed, err := placeLocalCopy(ctx, tmpPath, localPath, fr.Write.FullHash)
 	if err != nil {
-		fr.Err = err
-		return fr
+		return err
 	}
+	fr.LocalPath = localPath
 	if placed {
 		preserveMtimeAt(it.srcPath, localPath, it.info.ModTime())
 	}
-	e.localPHash(ctx, &fr, localPath)
+	e.localPHash(ctx, fr, localPath)
 
 	fr.Skipped = true
 	fr.Deferred = true
-	fr.SkipReason = deferredUploadReason
-	return fr
+	fr.SkipReason = deferredReason(fr.HoldReason)
+	return nil
+}
+
+// keepUnsentCopy handles an upload that failed with a transport-class
+// error (the server stopped answering mid-card): the verified temp copy is
+// not deleted but placed where a deferred copy goes -- the agent's own
+// path template, collision-suffixed by comparing against the temp copy
+// itself, so the card is not read again -- and queued like a deferral
+// (queueDeferredUpload). The pass is latched unreachable, so every later
+// file of the card is held straight away. Without a queue the file is
+// Deferred.
+func (e *Engine) keepUnsentCopy(ctx context.Context, fr FileResult, it uploadItem, tmpPath string, upErr error) FileResult {
+	if it.pass != nil && it.pass.hold == "" {
+		slog.Warn("upload: the server is unreachable; holding back the rest of this card's uploads", "path", it.srcPath, "err", upErr)
+		it.pass.hold = HoldUnreachable
+	}
+	fr.HoldReason = HoldUnreachable
+	localPath := it.deferredLocalPath
+	if localPath == "" {
+		res := ResolveDestination([]string{e.Ingest.LocalEditRoot}, e.Ingest.PathTemplate, it.vars, tmpPath, "")
+		localPath = filepath.Join(e.Ingest.LocalEditRoot, res.RelPath)
+	}
+	if err := e.keepDeferredCopy(ctx, &fr, it, tmpPath, localPath); err != nil {
+		fr.Err = fmt.Errorf("upload %s: %w; keeping the verified local copy failed too: %w", it.srcPath, upErr, err)
+		return fr
+	}
+	return e.queueDeferredUpload(ctx, fr, it)
 }
 
 // streamUpload stages the local copy, uploads it with its hash, and
@@ -510,6 +579,9 @@ func (e *Engine) streamUpload(ctx context.Context, fr FileResult, it uploadItem)
 	}
 
 	upResp, err := e.uploadLocalCopy(ctx, tmpPath, fr.Write, it)
+	if heldAfterUploadError(err) {
+		return e.keepUnsentCopy(ctx, fr, it, tmpPath, err)
+	}
 	if err != nil {
 		_ = os.Remove(tmpPath)
 		fr.Err = fmt.Errorf("upload %s: %w", it.srcPath, err)
@@ -745,7 +817,7 @@ func (e *Engine) singleUploadLocalCopy(ctx context.Context, p string, opts branc
 		return nil, fmt.Errorf("open local copy: %w", err)
 	}
 	defer func() { _ = f.Close() }()
-	return e.Uploader.Upload(ctx, &progressReader{r: f, onBytes: onBytes}, opts)
+	return e.Uploader.Upload(ctx, &progressReader{r: localCopyReader{f}, onBytes: onBytes}, opts)
 }
 
 // tusUploadLocalCopy sends the local copy at p over tus. There is no queue

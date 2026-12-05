@@ -61,6 +61,12 @@ In addition to traditional dual-writing to local filesystem mounts (SMB/NFS shar
 - **Handshake Synchronization (`POST /api/v1/agent/handshake`)**: The server returns the active `namingTemplate`, which the workstation agent synchronizes at startup to ensure 100% path parity between local NVMe edit scratch (`LocalEditRoot`) and remote server archive storage.
 - **Cryptographic Verification**: The agent reads the card once into a verified local copy, uploads that copy with its BLAKE3 in `X-Blake3-Hash` (the server refuses mismatching bytes), and checks the BLAKE3 the server reports before granting safe card ejection. Uploads have no total timeout, only connect, response and body-idle deadlines. See [`offline-queue.md`](offline-queue.md#direct-http-streaming-ingest-vs-offline-queue).
 
+**Manual test: upload mode with the server unreachable** (run on each platform, tray build, `ingest.uploadStream: true`, no `offline` section):
+
+1. Stop the branchDAM server (or block its port), insert a card with a few photos and an `.xmp`. The ingest finishes without errors; the window's last-ingest summary shows "N queued — server unreachable, uploads automatically", the card can be ejected, and each file's verified copy is under `localEditRoot`. `queue.db` exists in the config directory next to `config.yaml`.
+2. Start the server again. Within a drain interval the Queue panel's "Waiting to upload" drops to 0, the files appear on the server, and each local copy has moved to the server's `relativePath`.
+3. Start an ingest of a larger card and stop the server partway through. The files uploaded before the stop are submitted, the rest are queued (not failed) with their copies kept, and the tray tooltip ends in "upload paused (server unreachable)" until the server is back and the drain has sent them.
+
 ## Soft-delete trash lifecycle
 
 Asset deletions triggered via `EVENT_NODE_DELETED` do not immediately purge files from disk. Instead, branchDAM isolates the asset in the `.trash/` directory under `TIER3_MASTER_ARCHIVE` with a 30-day safety retention window (`trash.retentionDays`), while immediately purging references from active galleries and database indices.
@@ -1101,7 +1107,7 @@ to say "verified."
    `branchdam-agent update -rollback`) -- confirm both `.exe`s are restored to the pre-update
    version, the tray relaunches, and a second "Roll back" attempt correctly reports nothing left
    to roll back to.
-6. Tray-driven queue: with `offline.queueDbPath` and `prune.enabled: true` set, ingest a card
+6. Tray-driven queue: with the queue on (the default) and `prune.enabled: true` set, ingest a card
    offline, then let the tray's own drain/prune timers run (or use "Drain queue now"/"Prune now")
    -- confirm the Wails window's queue counts update and a card ingest started while a drain/prune
    pass is in flight is never blocked or corrupted.
@@ -1334,7 +1340,7 @@ appropriate:
     detected card volume is ever ejected: "Ingest now", "Import from
     folder…" and `POST /api/actions/ingest` never eject, and neither does
     an ingest that deferred an upload on a metered connection without queueing it (no
-    `offline.queueDbPath`, or the queue insert failed -- a queued deferral is reported as queued
+    queue -- `offline.queueEnabled: false` -- or the queue insert failed -- a queued deferral is reported as queued
     and may eject, see docs/offline-queue.md). On Windows
     specifically, with no `cardRoots` configured, insert an SD card --
     confirm it is detected as its drive letter (`E:\`); confirm a USB SSD
@@ -1361,7 +1367,7 @@ appropriate:
     with `autoEject: true`; ingesting the card again skips what was already done and finishes it.
     "Pause" greys out "Ingest now" and holds card insertions instead of ingesting them; "Resume"
     restores "Ingest now" and offers any card inserted while paused that is still mounted (item 12),
-    and the tray menu's own pause item tracks the window. With `offline.queueDbPath` set and a row forced to
+    and the tray menu's own pause item tracks the window. With the queue on and a row forced to
     FAILED (e.g. a conflicting file at its archive path), the Queue section lists it with its
     error; fix the cause, click "Retry", then "Drain now" -- the row clears. With
     `tray.confirmDestructive` on, "Drain now", "Prune now" and "Roll back to vX" each ask first.

@@ -107,7 +107,17 @@ type OfflineConfig struct {
 	// When set, online ingest also records each file's registration here
 	// before POSTing it, so one the server doesn't accept is retried by the
 	// drain instead of being lost.
+	//
+	// Empty means the default, queue.db in the agent's config directory
+	// (DefaultQueueDBPath), unless QueueEnabled is false. Read it through
+	// Config.QueueDBPath, never directly: that is where the default and
+	// the off switch are applied.
 	QueueDBPath string `yaml:"queueDbPath"`
+	// QueueEnabled turns the queue off when false. Unset (nil) means on:
+	// the queue is what keeps an upload-mode ingest from losing a file
+	// while the server is unreachable. An explicit QueueDBPath still wins
+	// over the default path, but not over QueueEnabled: false.
+	QueueEnabled *bool `yaml:"queueEnabled"`
 	// Tier0ContainerRoot is the server-container path prefix
 	// EVENT_NODE_CREATED targets while a file's archive bytes don't exist
 	// anywhere durable yet -- e.g. "/storage/staging/workstation-01" (the
@@ -124,6 +134,48 @@ type OfflineConfig struct {
 	// from `queue-drain -watch`'s own -interval flag, which defaults to the
 	// same 5s but is a separate process's own loop. Defaults to 5 when <= 0.
 	DrainIntervalSecs int `yaml:"drainIntervalSecs"`
+}
+
+// QueueOn reports whether the queue is enabled: QueueEnabled unset or true.
+func (o OfflineConfig) QueueOn() bool {
+	return o.QueueEnabled == nil || *o.QueueEnabled
+}
+
+// QueueDBPath is the queue.db path every reader uses: "" when the queue
+// is off (offline.queueEnabled: false), the explicit offline.queueDbPath
+// when one is set, else DefaultQueueDBPath. It is also "" when the
+// default is needed but the config directory cannot be resolved (no
+// $HOME), which reads as "no queue" -- the same as before the default
+// existed.
+func (c Config) QueueDBPath() string {
+	if !c.Offline.QueueOn() {
+		return ""
+	}
+	if p := strings.TrimSpace(c.Offline.QueueDBPath); p != "" {
+		return c.Offline.QueueDBPath
+	}
+	p, err := DefaultQueueDBPath()
+	if err != nil {
+		slog.Warn("config: cannot resolve the default queue.db path; the queue is off", "err", err)
+		return ""
+	}
+	return p
+}
+
+// QueueDBPathExplicit reports whether offline.queueDbPath is set by hand
+// (and the queue is on), as opposed to the default path.
+func (c Config) QueueDBPathExplicit() bool {
+	return c.Offline.QueueOn() && strings.TrimSpace(c.Offline.QueueDBPath) != ""
+}
+
+// DefaultQueueDBPath is queue.db in the agent's config directory -- the
+// directory DefaultPath puts config.yaml in.
+func DefaultQueueDBPath() (string, error) {
+	cfgPath, err := DefaultPath()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(filepath.Dir(cfgPath), "queue.db"), nil
 }
 
 // DefaultDrainIntervalSecs is OfflineConfig.DrainIntervalSecs's fallback

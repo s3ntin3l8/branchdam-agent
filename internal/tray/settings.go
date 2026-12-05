@@ -99,16 +99,20 @@ type SettingsView struct {
 	// computes (both call the shared archiveRootRequired helper), so the
 	// window's required-marker can never silently drift from
 	// status.missingFields, the authoritative source for configIncomplete.
-	// UploadStream/OfflineQueueConfigured are exposed alongside it purely
-	// so a UI can explain WHY in a tooltip ("direct-upload mode is on" vs.
-	// "an offline queue is configured") without re-deriving the OR itself
-	// -- cmd/branchdam-agent-ui/frontend/dist/app.js's storageRequiredNote
-	// is the one place that does this: it branches on OfflineQueueConfigured
-	// only for that human-readable WHY, never for the required/optional
-	// decision itself, which always comes from ArchiveRootRequired alone.
+	// UploadStream/OfflineQueueConfigured are exposed alongside it so a UI
+	// can explain WHY in a tooltip without re-deriving the condition
+	// itself -- cmd/branchdam-agent-ui/frontend/dist/app.js's
+	// storageRequiredNote. Since the upload queue (issue #404) a queue no
+	// longer makes the archive required in upload mode, so
+	// ArchiveRootRequired is just "not upload mode"; OfflineQueueConfigured
+	// says whether a queue path resolved (the default or an explicit one).
 	UploadStream           bool
 	OfflineQueueConfigured bool
 	ArchiveRootRequired    bool
+	// OfflineQueueEnabled is offline.queueEnabled (unset reads as true).
+	// The Queue panel says "off" only when this is false; a queue that is
+	// on but did not open is reported as such, not as switched off.
+	OfflineQueueEnabled bool
 
 	// Integrations is CONFIG state only, ordered to match the compile-time
 	// Integrations() registry -- paired with Runner's own

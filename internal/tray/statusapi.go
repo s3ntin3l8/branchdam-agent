@@ -492,23 +492,28 @@ type ingestActionResult struct {
 	Failed    int       `json:"failed"`
 	Deferred  int       `json:"deferred"`
 	Queued    int       `json:"queued"`
-	Offline   bool      `json:"offline"`
-	Err       string    `json:"err,omitempty"`
+	// QueuedUnreachable / DeferredUnreachable: see IngestSummary.
+	QueuedUnreachable   int    `json:"queuedUnreachable"`
+	DeferredUnreachable int    `json:"deferredUnreachable"`
+	Offline             bool   `json:"offline"`
+	Err                 string `json:"err,omitempty"`
 }
 
 func newIngestActionResult(sum IngestSummary) ingestActionResult {
 	return ingestActionResult{
-		CardPath:  sum.CardPath,
-		StartedAt: sum.StartedAt,
-		ElapsedMs: sum.Elapsed.Milliseconds(),
-		Submitted: sum.Submitted,
-		Resumed:   sum.Resumed,
-		Skipped:   sum.Skipped,
-		Failed:    sum.Failed,
-		Deferred:  sum.Deferred,
-		Queued:    sum.Queued,
-		Offline:   sum.Offline,
-		Err:       errString(sum.Err),
+		CardPath:            sum.CardPath,
+		StartedAt:           sum.StartedAt,
+		ElapsedMs:           sum.Elapsed.Milliseconds(),
+		Submitted:           sum.Submitted,
+		Resumed:             sum.Resumed,
+		Skipped:             sum.Skipped,
+		Failed:              sum.Failed,
+		Deferred:            sum.Deferred,
+		Queued:              sum.Queued,
+		QueuedUnreachable:   sum.QueuedUnreachable,
+		DeferredUnreachable: sum.DeferredUnreachable,
+		Offline:             sum.Offline,
+		Err:                 errString(sum.Err),
 	}
 }
 

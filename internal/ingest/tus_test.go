@@ -835,11 +835,16 @@ func TestIngestTusOnlineInterrupt(t *testing.T) {
 		f := newTusFake(t)
 		f.set(func(f *tusFake) { f.cuts = []int64{tusCut, tusCut} })
 		fr := ingestTusCard(t, tusEngine(f, localRoot, 1), "IMG_0001.JPG")[0]
-		if fr.Err == nil {
-			t.Fatal("want an error")
+		// A connection cut is transport-class: the verified copy is kept
+		// and the upload held (Deferred here: this engine has no queue).
+		if fr.Err != nil || !fr.Deferred || fr.HoldReason != HoldUnreachable {
+			t.Fatalf("Err = %v Deferred = %v HoldReason = %q, want a held copy", fr.Err, fr.Deferred, fr.HoldReason)
 		}
 		if f.count("PATCH") != 2 || f.count("DELETE up1") != 1 {
 			t.Fatalf("requests = %v, want two PATCHes and a DELETE", f.log)
+		}
+		if _, err := os.Stat(fr.LocalPath); err != nil {
+			t.Errorf("verified local copy not kept: %v", err)
 		}
 		noAgentTemps(t, localRoot)
 	})

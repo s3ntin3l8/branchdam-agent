@@ -290,17 +290,19 @@ func TestResetFailedReportsCounts(t *testing.T) {
 	}
 }
 
-func TestRunQueueDrainCmdMissingQueueDBPath(t *testing.T) {
+func TestRunQueueDrainCmdQueueDisabled(t *testing.T) {
 	dir := t.TempDir()
 	cfgPath := filepath.Join(dir, "config.yaml")
 	writeFile(t, cfgPath, `server:
   baseUrl: "http://127.0.0.1:1"
   apiKey: "0123456789abcdef0123456789abcdef"
 agentId: "agent-01"
+offline:
+  queueEnabled: false
 `)
 	code := runQueueDrainCmd([]string{"-config", cfgPath})
 	if code != 1 {
-		t.Errorf("exit code = %d, want 1 (missing offline.queueDbPath must be caught before opening anything)", code)
+		t.Errorf("exit code = %d, want 1 (a disabled queue must be caught before opening anything)", code)
 	}
 }
 

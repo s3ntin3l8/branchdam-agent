@@ -12,8 +12,9 @@ import (
 // TrayTooltip is the single tooltip the tray icon shows for st, computed
 // once per refresh. Not-configured and paused take priority (matching the
 // icon choice in run_supported.go's refresh); otherwise it is the live
-// ingest/queue text from FormatTooltip, with a metered-upload note
-// appended when the drain gate is holding uploads back.
+// ingest/queue text from FormatTooltip, with a note appended when uploads
+// are held back: the drain gate on a metered connection, or queued work
+// waiting while the last server probe failed.
 //
 // refresh used to set three tooltips in sequence on every tick and let a
 // trailing metered-only block overwrite the result with a static
@@ -27,8 +28,13 @@ func TrayTooltip(st Status) string {
 		return "branchDAM agent (ingest paused)"
 	}
 	tip := FormatTooltip(st)
-	if st.UploadPausedMetered {
+	switch {
+	case st.UploadPausedMetered:
 		tip += " \u2014 upload paused (metered connection)"
+	case st.ServerProbe != nil && !st.ServerProbe.OK && st.QueueStatus.Counts.AwaitingUpload > 0:
+		// Queued uploads (or other queued work) waiting on a server the
+		// last probe could not reach: the drain sends them once it can.
+		tip += " \u2014 upload paused (server unreachable)"
 	}
 	return tip
 }

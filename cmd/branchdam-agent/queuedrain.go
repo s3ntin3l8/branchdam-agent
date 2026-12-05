@@ -51,8 +51,8 @@ func runQueueDrainCmd(args []string) int {
 		fmt.Fprintf(os.Stderr, "branchdam-agent queue-drain: load config %q: %v\n", resolvedPath, err)
 		return 1
 	}
-	if cfg.Offline.QueueDBPath == "" {
-		fmt.Fprintln(os.Stderr, "branchdam-agent queue-drain: offline.queueDbPath must be set in config")
+	if cfg.QueueDBPath() == "" {
+		fmt.Fprintln(os.Stderr, "branchdam-agent queue-drain: the queue is off (offline.queueEnabled: false) -- it must be on")
 		return 1
 	}
 	if cfg.Server.APIKey == "" {
@@ -60,9 +60,9 @@ func runQueueDrainCmd(args []string) int {
 		return 1
 	}
 
-	store, err := queue.Open(cfg.Offline.QueueDBPath)
+	store, err := openQueueDB(cfg.QueueDBPath())
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "branchdam-agent queue-drain: open queue db %q: %v\n", cfg.Offline.QueueDBPath, err)
+		fmt.Fprintf(os.Stderr, "branchdam-agent queue-drain: open queue db %q: %v\n", cfg.QueueDBPath(), err)
 		return 1
 	}
 	defer func() { _ = store.Close() }()

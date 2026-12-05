@@ -42,8 +42,9 @@ pathMappings:
 ingest:
   # false: stream once to both local and mounted archive storage. true:
   # stream to local storage and branchDAM's HTTP upload endpoint; archiveRoot
-  # and pathMappings are then not required for tray readiness unless an
-  # offline queue is configured (that fallback still writes an archive copy).
+  # and pathMappings are then not required. While the server is unreachable
+  # an upload-mode file's verified local copy is kept and its upload queued
+  # (offline.queueEnabled), so the card can still be ejected.
   uploadStream: false
   archiveRoot: "D:\\Photos\\Archive"
   localEditRoot: "D:\\Photos\\Edit"
@@ -92,13 +93,20 @@ ingest:
   # exiftoolPath: "/opt/homebrew/bin/exiftool"
 
 # M2's offline queue (branchdam-agent ingest --offline / queue-drain) -- see
-# docs/offline-queue.md for the full state machine this backs. Both keys are
-# required for `ingest -offline` and `queue-drain`; neither is used by a
-# plain `ingest` run.
+# docs/offline-queue.md for the full state machine this backs. The queue is
+# on by default; tier0ContainerRoot is needed only for NAS mode's offline
+# ingest (`ingest -offline`, and the tray's fallback when the NAS is
+# unreachable).
 offline:
+  # On by default (unset means true). The queue keeps upload mode from
+  # losing a file while the server is unreachable (see docs/offline-queue.md,
+  # "Upload mode when the server is unreachable"); false turns it off.
+  # queueEnabled: true
   # Where queue.db is created/opened. Must be on writable, persistent local
   # storage -- this file is the entire crash-safety guarantee (see
-  # docs/offline-queue.md).
+  # docs/offline-queue.md). Empty or unset means queue.db in the agent's
+  # config directory, next to config.yaml (%AppData%\\branchdam-agent on
+  # Windows, ~/Library/Application Support/branchdam-agent on macOS).
   queueDbPath: "C:\\ProgramData\\branchdam-agent\\queue.db"
   # Server-container path prefix EVENT_NODE_CREATED targets while a file's
   # archive bytes don't exist anywhere durable yet. The branchDAM server

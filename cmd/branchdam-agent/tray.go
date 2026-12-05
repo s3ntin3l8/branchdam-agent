@@ -360,8 +360,8 @@ func runTrayCmd(args []string) int {
 		}
 		slog.Warn("config problem", "field", agentlog.Sanitize(p.Field), "message", agentlog.Sanitize(p.Message))
 	}
-	if cfg.Offline.QueueDBPath != "" && cfg.Offline.Tier0ContainerRoot == "" {
-		return fail("offline.tier0ContainerRoot must be set in config when offline.queueDbPath is set")
+	if err := tier0Problem(cfg); err != nil {
+		return fail("%v", err)
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -388,6 +388,8 @@ func runTrayCmd(args []string) int {
 	runner.SetArchiveProber(func(pctx context.Context, root string) bool {
 		return probeArchive(pctx, root, client, cfg.Ingest.UploadStream)
 	})
+	runner.SetUploadMode(cfg.Ingest.UploadStream)
+	runner.SetOfflineFallback(offlineFallback(cfg))
 
 	// Server reachability check ("Test connection" / the status page's
 	// Server card), wired unconditionally and independent of the offline
@@ -489,11 +491,11 @@ func runTrayCmd(args []string) int {
 	// `queue-drain -watch` -- is now the single long-running process that
 	// writes it; see docs/offline-queue.md's single-writer note.
 	var queueStore *queue.Store
-	if cfg.Offline.QueueDBPath != "" {
+	if qPath := cfg.QueueDBPath(); qPath != "" {
 		var qErr error
-		queueStore, qErr = queue.Open(cfg.Offline.QueueDBPath)
+		queueStore, qErr = openQueueDB(qPath)
 		if qErr != nil {
-			slog.Warn("could not open offline queue db -- queue status and drain/prune timers are disabled this session", "path", cfg.Offline.QueueDBPath, "err", qErr)
+			slog.Warn("could not open offline queue db -- queue status and drain/prune timers are disabled this session", "path", qPath, "err", qErr)
 			queueStore = nil
 		} else {
 			defer func() { _ = queueStore.Close() }()
@@ -899,8 +901,10 @@ func wireResolveSyncCallback(runtimePath string) func(entries []tray.SyncMembers
 }
 
 // probeArchive tests whether the archive destination is reachable before an
-// online ingest pass is attempted. If uploadStream is true, it verifies the
-// authenticated branchDAM hello endpoint within a 2-second timeout; otherwise,
+// online ingest pass is attempted. If uploadStream is true, it calls the
+// authenticated branchDAM hello endpoint within a 2-second timeout and
+// reports unreachable on no answer or a 5xx (a 4xx refusal is reachable);
+// otherwise,
 // it verifies that archiveRoot can be stat'd within 2 seconds.
 func probeArchive(ctx context.Context, archiveRoot string, client *branchdam.Client, uploadStream bool) bool {
 	probeCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
@@ -911,7 +915,13 @@ func probeArchive(ctx context.Context, archiveRoot string, client *branchdam.Cli
 			return false
 		}
 		_, err := client.Hello(probeCtx)
-		return err == nil
+		// A server that answers with a 4xx refusal (a revoked key, 403) is
+		// reachable: the ingest goes ahead and each file reports the
+		// refusal, rather than every upload of the card being queued as
+		// "server unreachable" (ingest.HoldUnreachable) and retried by the
+		// drain forever. No answer, or a 5xx, is unreachable.
+		var httpErr *branchdam.HTTPError
+		return err == nil || (errors.As(err, &httpErr) && httpErr.StatusCode >= 400 && httpErr.StatusCode < 500)
 	}
 
 	if archiveRoot == "" {

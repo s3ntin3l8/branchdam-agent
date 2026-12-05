@@ -43,10 +43,10 @@ tracked as their own node" behavior.
 
 ### Online ingest rows (`origin = ONLINE`)
 
-When `offline.queueDbPath` is set, online ingest (`IngestCard`, the tray's normal path and plain
+When the queue is on (the default), online ingest (`IngestCard`, the tray's normal path and plain
 `ingest`) also writes one row per media file, with `origin = ONLINE` -- in dual-write mode; upload
-mode (`-upload`) writes a row only for a metered-deferred file (`origin = UPLOAD`), see "Upload mode
-on a metered connection" below. By then both copies are
+mode (`-upload`) writes a row only for a held file (`origin = UPLOAD`), see "Upload mode
+on a metered connection" and "Upload mode when the server is unreachable" below. By then both copies are
 written and verified and `EVENT_NODE_CREATED` already targets the Tier-3 archive path, so the row
 starts with `archive_copy = DONE` and `rebase = SKIPPED`; only `node_created` is left. The row is
 inserted before the POST (ordering invariant 1 below applies to online ingest too). If the POST is
@@ -297,7 +297,7 @@ key's expiry: re-pair with `branchdam-agent pair` before then.
 
 ## Single writer once the tray is running (issue #32)
 
-`branchdam-agent tray` now opens `queue.db` itself (when `offline.queueDbPath` is set) and runs its
+`branchdam-agent tray` now opens `queue.db` itself (unless `offline.queueEnabled: false`) and runs its
 own drain and prune passes on independent timers (`offline.drainIntervalSecs`,
 `prune.intervalMinutes`) via `internal/tray.Runner.TriggerDrain`/`TriggerPrune` -- see
 `cmd/branchdam-agent/queueagent.go`. With the tray running, it is the one long-lived process
@@ -378,7 +378,7 @@ branchdam-agent ingest -config config.yaml -card /media/$USER/UNTITLED -upload
 
 With `ingest.pauseUploadOnMetered: true` and a metered (or unprobeable) link, the upload and its
 sidecars are skipped: the verified local copy is placed under the agent's own `pathTemplate`
-(collision-suffixed like dual-write mode) and, with `offline.queueDbPath` set, recorded in
+(collision-suffixed like dual-write mode) and, with the queue on (the default), recorded in
 `queue.db` as an `origin = UPLOAD` row (below). The file is then reported **Queued** -- success,
 the summary is OK and the card can auto-eject, as in offline mode -- because nothing depends on the
 card any more. Without a queue, or when the insert fails (logged at WARN), the file is reported
@@ -398,6 +398,51 @@ copy is found too; a single absent suffix does not end the sweep (a hand-deleted
 strand a live `_3`), a run of absent suffixes ends the sweep. The lookup compares only a
 regular file of the uploaded size against the hash already computed, so the card is not read
 again.
+
+### Upload mode when the server is unreachable
+
+In upload mode (`ingest.uploadStream: true`) a server that cannot be reached never costs a file. It
+is held back exactly like a metered one (above) -- the verified local copy is kept under the agent's
+own `pathTemplate` and recorded as an `origin = UPLOAD` row that Drain sends later -- with its own
+reason (`ingest.HoldUnreachable`; the file's `SkipReason` reads "server unreachable -- queued,
+uploads automatically"). Two ways in:
+
+- **Down at card insert.** The tray probes the server (`Hello`, 2 seconds) before an ingest. In
+  upload mode a failed probe runs `IngestCard` under `ingest.WithUploadHold(HoldUnreachable)`:
+  every file is read from the card once into a verified local copy and queued, without any upload
+  attempt. `IngestCardOffline` -- NAS mode's offline ingest, which needs `ingest.archiveRoot` and
+  `offline.tier0ContainerRoot` -- is never used in upload mode.
+- **Drops mid-card.** An upload that fails transport-class (`branchdam.IsTransportError`: no HTTP
+  response at all -- dial, DNS, TLS, connection reset, the upload idle watchdog, a deadline -- or a
+  502, 503 or 504) does not delete the verified temp copy. It is placed where a deferred copy goes
+  (collision-suffixed by comparing against the temp copy, so the card is not read again) and
+  queued. The pass then latches unreachable: every later file and sidecar of the card is held at
+  once instead of each waiting out its own timeout, so only one upload is attempted after the first
+  transport error. Everything else still fails the file as before and queues nothing:
+  `ErrUploadHashMismatch` (and the server's 400 `CHECKSUM_MISMATCH`), every fatal classification,
+  401/403, 429, and other 4xx and 5xx statuses.
+
+Sidecars follow their master exactly as for a metered deferral: a sidecar of a held master is held
+too, and its row links to the master's (`MasterNodeUUID`). Queued files are success -- the summary
+is OK and the card may be ejected. The window's last-ingest summary and the tray notification show
+the count per reason ("3 queued -- server unreachable, uploads automatically"), and while queued
+work waits on a server the last probe could not reach the tray tooltip ends in "upload paused
+(server unreachable)". Without a queue (`offline.queueEnabled: false`), or when the insert fails,
+the file is **Deferred** instead: the copy is kept, the card is not ejected, and re-inserting it is
+the only retry.
+
+The queue is on by default: with `offline.queueDbPath` empty it is `queue.db` in the agent's config
+directory (next to `config.yaml`; `config.Config.QueueDBPath()` resolves it), and
+`offline.queueEnabled: false` turns it off. `offline.tier0ContainerRoot` is required only in NAS
+mode with an explicit `queueDbPath` (the tray refuses to start, and a settings reload is refused,
+without it); NAS mode on the default queue keeps its online ingest and simply has no offline
+fallback until a Tier-0 root is set.
+
+The tray's drain timer keeps running while probes fail. A drain pass whose upload hits a
+transport-class error stops sending further rows in that pass: that row counts one attempt with the
+usual backoff, the rest wait for the next pass, so no row is retried in a tight loop and a pass does
+not wait out one timeout per row against a server that is down. Once the server is back, Drain
+uploads the rows and moves each copy to the server's `relativePath`.
 
 #### Queued uploads (`origin = UPLOAD`, schema v4)
 

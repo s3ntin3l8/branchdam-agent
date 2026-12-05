@@ -455,6 +455,54 @@ func TestRunTrayMissingOfflineTier0ContainerRoot(t *testing.T) {
 	}
 }
 
+// TestRunTrayUploadModeDefaultQueueWithoutTier0Starts: upload mode with no
+// offline section at all gets the default queue (<config dir>/queue.db,
+// created on start) and needs no tier0ContainerRoot.
+func TestRunTrayUploadModeDefaultQueueWithoutTier0Starts(t *testing.T) {
+	var messages []string
+	stubTrayDialog(t, func(_ context.Context, args ...string) (string, int, error) {
+		for i := 0; i < len(args)-1; i++ {
+			if args[i] == "-message" {
+				messages = append(messages, args[i+1])
+			}
+		}
+		return "", dialogExitFailed, nil
+	})
+	defaultQueue, err := config.DefaultQueueDBPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Remove(defaultQueue)
+
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "config.yaml")
+	content := "" +
+		"server:\n" +
+		"  baseUrl: \"http://127.0.0.1:1\"\n" +
+		"  apiKey: \"0123456789abcdef0123456789abcdef\"\n" +
+		"agentId: test-agent\n" +
+		"ingest:\n" +
+		"  uploadStream: true\n" +
+		"  localEditRoot: " + strconv.Quote(filepath.Join(dir, "local")) + "\n" +
+		"tray:\n" +
+		"  statusAddr: \"127.0.0.1:0\"\n" +
+		"selfUpdate:\n" +
+		"  enabled: false\n"
+	if err := os.WriteFile(cfgPath, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	_ = run([]string{"tray", "-config", cfgPath})
+	for _, message := range messages {
+		if strings.Contains(message, "tier0ContainerRoot") {
+			t.Fatalf("startup refused: %q", message)
+		}
+	}
+	if _, err := os.Stat(defaultQueue); err != nil {
+		t.Errorf("default queue %s not opened: %v", defaultQueue, err)
+	}
+}
+
 func TestProbeArchiveLocal(t *testing.T) {
 	dir := t.TempDir()
 	archiveDir := filepath.Join(dir, "archive")
@@ -496,6 +544,14 @@ func TestProbeArchiveUploadStream(t *testing.T) {
 	defer srvErr.Close()
 	if probeArchive(context.Background(), "", branchdam.New(srvErr.URL, "0123456789abcdef0123456789abcdef"), true) {
 		t.Errorf("probeArchive with hello 500 returned true, want false")
+	}
+
+	srv401 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "invalid or missing X-API-Key", http.StatusUnauthorized)
+	}))
+	defer srv401.Close()
+	if !probeArchive(context.Background(), "", branchdam.New(srv401.URL, "0123456789abcdef0123456789abcdef"), true) { // pragma: allowlist secret
+		t.Errorf("probeArchive with hello 401 returned false, want true (a refusal is not an unreachable server)")
 	}
 
 	if probeArchive(context.Background(), "", nil, true) {
