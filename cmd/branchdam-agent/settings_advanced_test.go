@@ -161,7 +161,7 @@ func executableForTest(t *testing.T) string {
 // TestAdvancedKeysPersist: each issue #408 key set through its setter is
 // written to config.yaml and visible in the reloaded Snapshot.
 func TestAdvancedKeysPersist(t *testing.T) {
-	path, cfg, runner := settingsTestFixture(t)
+	path, _, runner := settingsTestFixture(t)
 	// offline.queueDbPath is refused without a Tier-0 root (reload's own
 	// rule); set one first, the way a hand-edit would.
 	if err := config.Patch(path, map[string]any{"offline.tier0ContainerRoot": "/storage/staging/ws"}); err != nil {
