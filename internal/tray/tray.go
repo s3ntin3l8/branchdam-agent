@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -80,9 +81,15 @@ type IngestSummary struct {
 	// server". A file whose event POST
 	// merely wasn't accepted (Queued without an UploadQueueID) stays in
 	// Submitted -- its archive copy is in place. Always 0 for offline.
-	Queued  int   `json:"queued"`
-	Err     error `json:"-"`
-	Offline bool  `json:"offline"`
+	Queued int `json:"queued"`
+	// QueuedUnreachable and DeferredUnreachable are the parts of Queued
+	// and Deferred held back because the server was unreachable
+	// (ingest.HoldUnreachable) rather than on a metered connection; the
+	// rest of each count is metered.
+	QueuedUnreachable   int   `json:"queuedUnreachable"`
+	DeferredUnreachable int   `json:"deferredUnreachable"`
+	Err                 error `json:"-"`
+	Offline             bool  `json:"offline"`
 	// Canceled is true when the operator stopped this ingest
 	// (Runner.CancelIngest) before it walked the whole card. The counts
 	// above cover the files handled before the stop; Err wraps
@@ -588,6 +595,14 @@ type Runner struct {
 	// archiveProber is the probe function called by TriggerIngest to verify
 	// reachability before attempting an online dual-write ingest pass.
 	archiveProber func(ctx context.Context, archiveRoot string) bool
+	// uploadMode is ingest.uploadStream: a failed probe then runs
+	// IngestCard with an unreachable hold (every upload queued), never
+	// IngestCardOffline.
+	uploadMode bool
+	// offlineFallbackOff withholds NAS mode's IngestCardOffline fallback
+	// even with a queue open: offline.tier0ContainerRoot, which offline
+	// ingest needs, is unset (SetOfflineFallback).
+	offlineFallbackOff bool
 	// notifyError is called when an ingest fails (e.g. NAS unreachable with
 	// no offline queue configured).
 	notifyError func(title, message string)
@@ -838,6 +853,27 @@ func (r *Runner) SetArchiveProber(prober func(ctx context.Context, archiveRoot s
 	r.archiveProber = prober
 }
 
+// SetUploadMode records whether ingest.uploadStream is on. In upload mode
+// a failed archive probe means the server is unreachable: TriggerIngest
+// then runs IngestCard under ingest.WithUploadHold(HoldUnreachable), so the
+// card is read once into verified local copies whose uploads are queued,
+// and IngestCardOffline is never called.
+func (r *Runner) SetUploadMode(on bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.uploadMode = on
+}
+
+// SetOfflineFallback says whether NAS mode may fall back to
+// IngestCardOffline when the archive is unreachable (it also needs the
+// queue, SetQueueDeps). On by default; the tray turns it off when no
+// offline.tier0ContainerRoot is set, which offline ingest needs.
+func (r *Runner) SetOfflineFallback(on bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.offlineFallbackOff = !on
+}
+
 // SetErrorNotifier sets a callback invoked when an ingest cannot proceed
 // (e.g. archive unreachable and no offline queue configured).
 func (r *Runner) SetErrorNotifier(fn func(title, message string)) {
@@ -901,10 +937,15 @@ func (r *Runner) WatchDirs() []string {
 // the next resume (holdPausedInserts).
 //
 // If the archive destination is probed and found unreachable:
-//   - If offline queueing is configured (queueReader != nil), it transparently
-//     falls back to IngestCardOffline.
-//   - If offline queueing is not configured, it records an error and invokes
-//     the registered error notification handler.
+//   - In upload mode (SetUploadMode), it runs IngestCard with an unreachable
+//     upload hold: every file is read once into a verified local copy and
+//     its upload queued (or Deferred without a queue). Never
+//     IngestCardOffline.
+//   - In NAS mode with offline queueing available (queueReader != nil and
+//     SetOfflineFallback not off), it transparently falls back to
+//     IngestCardOffline.
+//   - Otherwise it records an error and invokes the registered error
+//     notification handler.
 func (r *Runner) TriggerIngest(ctx context.Context, cardPath string) IngestSummary {
 	return r.triggerIngest(ctx, cardPath, false, false)
 }
@@ -987,16 +1028,17 @@ func (r *Runner) triggerIngest(ctx context.Context, cardPath string, isDetection
 	r.mu.Lock()
 	prober := r.archiveProber
 	archiveRoot := r.archiveRoot
-	hasQueue := r.queueReader != nil
+	hasQueue := r.queueReader != nil && !r.offlineFallbackOff
+	uploadMode := r.uploadMode
 	notifyErr := r.notifyError
 	r.mu.Unlock()
 
 	summary := IngestSummary{CardPath: cardPath}
 	reachable := prober == nil || prober(ctx, archiveRoot)
-	if !reachable && !hasQueue {
+	if !reachable && !uploadMode && !hasQueue {
 		summary.StartedAt = time.Now()
 		summary.Elapsed = 0
-		msg := "NAS unreachable. Set offline.queueDbPath to enable field ingest"
+		msg := "NAS unreachable. Set offline.tier0ContainerRoot (with the offline queue on) to enable field ingest"
 		summary.Err = errors.New(msg)
 		if notifyErr != nil {
 			notifyErr("branchDAM Ingest", msg)
@@ -1013,7 +1055,7 @@ func (r *Runner) triggerIngest(ctx context.Context, cardPath string, isDetection
 		r.unlockGate()
 		return summary
 	}
-	if !reachable {
+	if !reachable && !uploadMode {
 		summary.Offline = true
 	}
 
@@ -1053,8 +1095,15 @@ func (r *Runner) triggerIngest(ctx context.Context, cardPath string, isDetection
 	// A stopped walk returns its partial result alongside the error, so
 	// the files are counted whether or not err is set (every other error
 	// comes back with an empty result).
-	if reachable {
-		result, err := ingester.IngestCard(ingestCtx, cardPath)
+	if reachable || uploadMode {
+		cardCtx := ingestCtx
+		if !reachable {
+			// Upload mode with the server unreachable: hold every upload
+			// back from the start rather than let each one time out.
+			slog.Info("tray: server unreachable, ingesting with uploads queued", "path", agentlog.Sanitize(cardPath))
+			cardCtx = ingest.WithUploadHold(ingestCtx, ingest.HoldUnreachable)
+		}
+		result, err := ingester.IngestCard(cardCtx, cardPath)
 		summary.Elapsed = time.Since(summary.StartedAt)
 		if err != nil {
 			summary.Err = err
@@ -1066,8 +1115,14 @@ func (r *Runner) triggerIngest(ctx context.Context, cardPath string, isDetection
 				summary.Failed++
 			case f.UploadQueueID != "" && !f.Deferred:
 				summary.Queued++
+				if f.HoldReason == ingest.HoldUnreachable {
+					summary.QueuedUnreachable++
+				}
 			case f.Deferred:
 				summary.Deferred++
+				if f.HoldReason == ingest.HoldUnreachable {
+					summary.DeferredUnreachable++
+				}
 			case f.Skipped:
 				summary.Skipped++
 			default:
@@ -1111,7 +1166,7 @@ func (r *Runner) triggerIngest(ctx context.Context, cardPath string, isDetection
 	volName := volumeName(cardPath)
 
 	if summary.Deferred > 0 && notifier != nil {
-		notifier("branchDAM Agent", fmt.Sprintf("%d file(s) from %s are waiting for an unmetered connection -- card not ejected; re-insert it to finish", summary.Deferred, volName))
+		notifier("branchDAM Agent", deferredNotice(summary, volName))
 	}
 
 	if shouldAutoEject(autoEject, isDetection, cardPath, cardRoots, destRoots, summary) {
@@ -1127,7 +1182,7 @@ func (r *Runner) triggerIngest(ctx context.Context, cardPath string, isDetection
 			if notifier != nil {
 				msg := fmt.Sprintf("%s ejected — safe to remove", volName)
 				if summary.Queued > 0 {
-					msg += "; " + queuedClause(summary.Queued)
+					msg += "; " + queuedClause(summary)
 				}
 				notifier("branchDAM Agent", msg)
 			}
@@ -1147,7 +1202,7 @@ func (r *Runner) triggerIngest(ctx context.Context, cardPath string, isDetection
 			msg = fmt.Sprintf("%d photos %s from %s", summary.Submitted, action, volName)
 		}
 		if summary.Queued > 0 {
-			q := queuedClause(summary.Queued)
+			q := queuedClause(summary)
 			if msg == "" {
 				msg = fmt.Sprintf("%s from %s", q, volName)
 			} else {
@@ -1161,9 +1216,30 @@ func (r *Runner) triggerIngest(ctx context.Context, cardPath string, isDetection
 }
 
 // queuedClause is the notification wording for uploads recorded in queue.db
-// that Drain sends once the connection is unmetered.
-func queuedClause(n int) string {
-	return fmt.Sprintf("%d queued for upload on an unmetered connection", n)
+// that Drain sends later, one part per hold reason: once the connection is
+// unmetered, or once the server is reachable again.
+func queuedClause(s IngestSummary) string {
+	var parts []string
+	if n := s.QueuedUnreachable; n > 0 {
+		parts = append(parts, fmt.Sprintf("%d queued — server unreachable, uploads automatically", n))
+	}
+	if n := s.Queued - s.QueuedUnreachable; n > 0 {
+		parts = append(parts, fmt.Sprintf("%d queued for upload on an unmetered connection", n))
+	}
+	return strings.Join(parts, ", ")
+}
+
+// deferredNotice is the notification for files whose upload was held back
+// with no queue row: the card is the only other copy, so it is not ejected.
+func deferredNotice(s IngestSummary, volName string) string {
+	var parts []string
+	if n := s.DeferredUnreachable; n > 0 {
+		parts = append(parts, fmt.Sprintf("%d file(s) from %s could not be uploaded (server unreachable)", n, volName))
+	}
+	if n := s.Deferred - s.DeferredUnreachable; n > 0 {
+		parts = append(parts, fmt.Sprintf("%d file(s) from %s are waiting for an unmetered connection", n, volName))
+	}
+	return strings.Join(parts, "; ") + " -- card not ejected; re-insert it to finish"
 }
 
 // CancelIngest asks the in-flight ingest, if any, to stop before its next

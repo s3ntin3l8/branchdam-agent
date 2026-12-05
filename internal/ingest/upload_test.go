@@ -778,7 +778,9 @@ func TestUploadStreamFailureLeavesNoLocalFiles(t *testing.T) {
 	localRoot := filepath.Join(dir, "local")
 	writeUploadCardFile(t, cardRoot, "IMG_0001.JPG", "bytes", time.Time{})
 
-	u := &recordingUploader{err: &branchdam.HTTPError{StatusCode: 503}}
+	// 500, not 502/503/504: those are transport-class and keep the copy
+	// (TestUploadMidCardTransportErrorQueuesRest).
+	u := &recordingUploader{err: &branchdam.HTTPError{StatusCode: 500}}
 	res, err := newUploadEngine(u, localRoot).IngestCard(context.Background(), cardRoot)
 	if err != nil {
 		t.Fatalf("IngestCard: %v", err)

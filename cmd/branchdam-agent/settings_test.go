@@ -165,11 +165,19 @@ func TestConfigSettingsSnapshotExposesArchiveRootRequired(t *testing.T) {
 	if sv.UploadStream {
 		t.Error("expected UploadStream=false (fixture doesn't set ingest.uploadStream)")
 	}
-	if sv.OfflineQueueConfigured {
-		t.Error("expected OfflineQueueConfigured=false (fixture doesn't set offline.queueDbPath)")
+	if !sv.OfflineQueueConfigured || !sv.OfflineQueueEnabled {
+		t.Error("expected OfflineQueueConfigured/Enabled=true (no offline.queueDbPath: the default queue)")
 	}
 	if !sv.ArchiveRootRequired {
-		t.Error("expected ArchiveRootRequired=true (dual-write mode, no offline queue)")
+		t.Error("expected ArchiveRootRequired=true (dual-write mode)")
+	}
+
+	off := cfg
+	f := false
+	off.Offline.QueueEnabled = &f
+	sv = newConfigSettings(path, off, runner).Snapshot()
+	if sv.OfflineQueueConfigured || sv.OfflineQueueEnabled {
+		t.Error("expected OfflineQueueConfigured/Enabled=false with offline.queueEnabled: false")
 	}
 
 	direct := cfg
@@ -179,7 +187,7 @@ func TestConfigSettingsSnapshotExposesArchiveRootRequired(t *testing.T) {
 		t.Error("expected UploadStream=true")
 	}
 	if sv.ArchiveRootRequired {
-		t.Error("expected ArchiveRootRequired=false in direct-upload mode with no offline queue")
+		t.Error("expected ArchiveRootRequired=false in direct-upload mode")
 	}
 
 	directWithQueue := direct
@@ -188,8 +196,8 @@ func TestConfigSettingsSnapshotExposesArchiveRootRequired(t *testing.T) {
 	if !sv.OfflineQueueConfigured {
 		t.Error("expected OfflineQueueConfigured=true")
 	}
-	if !sv.ArchiveRootRequired {
-		t.Error("expected ArchiveRootRequired=true once an offline queue is configured, even in direct-upload mode")
+	if sv.ArchiveRootRequired {
+		t.Error("expected ArchiveRootRequired=false in direct-upload mode with a queue: its outage path is the queued upload, not offline ingest")
 	}
 }
 
@@ -789,12 +797,26 @@ func TestConfigSettingsReloadDetectsRestartRequiredStatusAddr(t *testing.T) {
 
 func TestConfigSettingsReloadRejectsMissingOfflineTier0ContainerRoot(t *testing.T) {
 	path, cfg, runner := settingsTestFixture(t)
-	editConfigFile(t, path, "tray:\n", "offline:\n  queueDbPath: \""+filepath.Join(t.TempDir(), "queue.db")+"\"\n  tier0ContainerRoot: /storage\ntray:\n")
+	editConfigFile(t, path, "tray:\n", "offline:\n  queueDbPath: "+yamlQuote(filepath.Join(t.TempDir(), "queue.db"))+"\n  tier0ContainerRoot: /storage\ntray:\n")
 	editConfigFile(t, path, "  tier0ContainerRoot: /storage", "  tier0ContainerRoot: ")
 	s := newConfigSettings(path, cfg, runner)
 
 	if err := s.Reload(); err == nil {
 		t.Fatal("expected Reload to reject an offline queue with an empty tier0ContainerRoot")
+	}
+}
+
+// TestConfigSettingsReloadUploadModeQueueNeedsNoTier0: Tier-0 is NAS
+// mode's offline-ingest prerequisite; upload mode with a queue reloads
+// without it.
+func TestConfigSettingsReloadUploadModeQueueNeedsNoTier0(t *testing.T) {
+	path, cfg, runner := settingsTestFixture(t)
+	editConfigFile(t, path, "ingest:\n", "ingest:\n  uploadStream: true\n")
+	editConfigFile(t, path, "tray:\n", "offline:\n  queueDbPath: "+yamlQuote(filepath.Join(t.TempDir(), "queue.db"))+"\ntray:\n")
+	s := newConfigSettings(path, cfg, runner)
+
+	if err := s.Reload(); err != nil {
+		t.Fatalf("Reload: %v, want upload mode with a queue and no tier0ContainerRoot accepted", err)
 	}
 }
 
@@ -1314,17 +1336,15 @@ func TestMissingRequiredFieldsByIngestMode(t *testing.T) {
 		}
 	})
 
-	t.Run("direct upload with offline queue requires archive and mapping", func(t *testing.T) {
+	t.Run("direct upload with offline queue does not require archive or mapping", func(t *testing.T) {
 		cfg := base
 		cfg.Ingest.UploadStream = true
 		cfg.Offline.QueueDBPath = "/state/queue.db"
-		got := missingRequiredFields(cfg)
-		want := []string{"ingest.archiveRoot", "pathMappings"}
-		if !slices.Equal(got, want) {
-			t.Fatalf("missingRequiredFields() = %v, want %v", got, want)
+		if got := missingRequiredFields(cfg); len(got) != 0 {
+			t.Fatalf("missingRequiredFields() = %v, want none", got)
 		}
-		if !archiveRootRequired(cfg) {
-			t.Error("archiveRootRequired() = false, want true (must agree with missingRequiredFields above)")
+		if archiveRootRequired(cfg) {
+			t.Error("archiveRootRequired() = true, want false (must agree with missingRequiredFields above)")
 		}
 	})
 
@@ -1341,7 +1361,29 @@ func TestMissingRequiredFieldsByIngestMode(t *testing.T) {
 	})
 }
 
-func TestDirectUploadQueueOutageStopsBeforeOfflineIngestWithoutArchiveConfig(t *testing.T) {
+// holdRecordingIngester records which ingest path ran and the upload hold
+// its context carried.
+type holdRecordingIngester struct {
+	online, offline int
+	hold            ingest.HoldReason
+}
+
+func (h *holdRecordingIngester) IngestCard(ctx context.Context, _ string) (ingest.CardResult, error) {
+	h.online++
+	h.hold = ingest.UploadHoldOf(ctx)
+	return ingest.CardResult{}, nil
+}
+
+func (h *holdRecordingIngester) IngestCardOffline(context.Context, string) (ingest.OfflineCardResult, error) {
+	h.offline++
+	return ingest.OfflineCardResult{}, nil
+}
+
+// TestDirectUploadQueueOutageIngestsWithUploadHold: upload mode with a
+// queue and no archive config is complete, and a server outage at card
+// insert runs IngestCard with an unreachable hold -- never the NAS-only
+// IngestCardOffline, which would need ingest.archiveRoot and Tier-0.
+func TestDirectUploadQueueOutageIngestsWithUploadHold(t *testing.T) {
 	cfg := config.Config{
 		Server:  config.ServerConfig{BaseURL: "https://branchdam.example", APIKey: "0123456789abcdef0123456789abcdef"},
 		AgentID: "workstation-01",
@@ -1349,13 +1391,61 @@ func TestDirectUploadQueueOutageStopsBeforeOfflineIngestWithoutArchiveConfig(t *
 		Offline: config.OfflineConfig{QueueDBPath: "/state/queue.db"},
 	}
 	missing := missingRequiredFields(cfg)
-	runner := tray.NewRunner(noopIngester{}, nil, cfg.Ingest.LocalEditRoot)
-	runner.SetConfigIncomplete(len(missing) > 0, missing)
+	if len(missing) != 0 {
+		t.Fatalf("missingRequiredFields() = %v, want none", missing)
+	}
+	if err := tier0Problem(cfg); err != nil {
+		t.Fatalf("tier0Problem() = %v, want nil in upload mode", err)
+	}
+	if offlineFallback(cfg) {
+		t.Fatal("offlineFallback() = true in upload mode")
+	}
+	ing := &holdRecordingIngester{}
+	runner := tray.NewRunner(ing, nil, cfg.Ingest.LocalEditRoot)
+	runner.SetConfigIncomplete(false, nil)
 	runner.SetArchiveProber(func(context.Context, string) bool { return false })
+	runner.SetUploadMode(cfg.Ingest.UploadStream)
+	runner.SetOfflineFallback(offlineFallback(cfg))
 
 	summary := runner.TriggerIngest(context.Background(), "/media/card")
-	if !errors.Is(summary.Err, tray.ErrConfigIncomplete) {
-		t.Fatalf("TriggerIngest error = %v, want ErrConfigIncomplete", summary.Err)
+	if summary.Err != nil {
+		t.Fatalf("TriggerIngest error = %v", summary.Err)
+	}
+	if ing.online != 1 || ing.offline != 0 || ing.hold != ingest.HoldUnreachable {
+		t.Fatalf("online=%d offline=%d hold=%q, want one IngestCard with an unreachable hold", ing.online, ing.offline, ing.hold)
+	}
+}
+
+// TestTier0RequiredOnlyForExplicitNASQueue: NAS mode keeps its old
+// requirement for an explicit queueDbPath; the default queue and upload
+// mode do not need Tier-0.
+func TestTier0RequiredOnlyForExplicitNASQueue(t *testing.T) {
+	f := false
+	for _, tc := range []struct {
+		name    string
+		upload  bool
+		path    string
+		enabled *bool
+		wantErr bool
+	}{
+		{"NAS explicit queue", false, "/state/queue.db", nil, true},
+		{"NAS default queue", false, "", nil, false},
+		{"NAS queue disabled", false, "/state/queue.db", &f, false},
+		{"upload explicit queue", true, "/state/queue.db", nil, false},
+		{"upload default queue", true, "", nil, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := config.Config{
+				Ingest:  config.IngestConfig{UploadStream: tc.upload},
+				Offline: config.OfflineConfig{QueueDBPath: tc.path, QueueEnabled: tc.enabled},
+			}
+			if err := tier0Problem(cfg); (err != nil) != tc.wantErr {
+				t.Fatalf("tier0Problem() = %v, wantErr %v", err, tc.wantErr)
+			}
+			if offlineFallback(cfg) {
+				t.Error("offlineFallback() = true with no tier0ContainerRoot")
+			}
+		})
 	}
 }
 

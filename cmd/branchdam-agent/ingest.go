@@ -13,7 +13,6 @@ import (
 	"github.com/s3ntin3l8/branchdam-agent/internal/config"
 	"github.com/s3ntin3l8/branchdam-agent/internal/eject"
 	"github.com/s3ntin3l8/branchdam-agent/internal/ingest"
-	"github.com/s3ntin3l8/branchdam-agent/internal/queue"
 	"github.com/s3ntin3l8/branchdam-agent/internal/tray"
 )
 
@@ -115,10 +114,10 @@ func runIngestCmd(args []string) int {
 	// registration in queue.db before POSTing it, so one the server
 	// doesn't accept is retried by `queue-drain` (or the tray's drain
 	// timer) instead of leaving a copied-but-unregistered file.
-	if cfg.Offline.QueueDBPath != "" {
-		store, err := queue.Open(cfg.Offline.QueueDBPath)
+	if cfg.QueueDBPath() != "" {
+		store, err := openQueueDB(cfg.QueueDBPath())
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "branchdam-agent ingest: open queue db %q: %v\n", cfg.Offline.QueueDBPath, err)
+			fmt.Fprintf(os.Stderr, "branchdam-agent ingest: open queue db %q: %v\n", cfg.QueueDBPath(), err)
 			return 1
 		}
 		defer func() { _ = store.Close() }()
@@ -165,8 +164,8 @@ func maybeAutoEject(w io.Writer, prefix string, cfg config.Config, cardPath stri
 // failure mode that matters at ingest time -- everything else (submission,
 // archive copy, rebase) is queued for `queue-drain` to finish later.
 func runIngestOffline(ctx context.Context, engine *ingest.Engine, cfg config.Config, cardPath string) int {
-	if cfg.Offline.QueueDBPath == "" {
-		fmt.Fprintln(os.Stderr, "branchdam-agent ingest -offline: offline.queueDbPath must be set in config")
+	if cfg.QueueDBPath() == "" {
+		fmt.Fprintln(os.Stderr, "branchdam-agent ingest -offline: the queue is off (offline.queueEnabled: false) -- it must be on")
 		return 1
 	}
 	if cfg.Offline.Tier0ContainerRoot == "" {
@@ -182,9 +181,9 @@ func runIngestOffline(ctx context.Context, engine *ingest.Engine, cfg config.Con
 		return 1
 	}
 
-	store, err := queue.Open(cfg.Offline.QueueDBPath)
+	store, err := openQueueDB(cfg.QueueDBPath())
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "branchdam-agent ingest -offline: open queue db %q: %v\n", cfg.Offline.QueueDBPath, err)
+		fmt.Fprintf(os.Stderr, "branchdam-agent ingest -offline: open queue db %q: %v\n", cfg.QueueDBPath(), err)
 		return 1
 	}
 	defer func() { _ = store.Close() }()

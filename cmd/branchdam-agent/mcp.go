@@ -33,7 +33,7 @@ func runMCPCmd(args []string) int {
 	err = mcpserver.Run(context.Background(), mcpserver.Options{
 		Version:    version,
 		ConfigPath: resolvedPath,
-		QueuePath:  cfg.Offline.QueueDBPath,
+		QueuePath:  cfg.QueueDBPath(),
 		StatusAddr: cfg.Tray.StatusAddrOrDefault(),
 		ResolveStatusAddr: func() (string, error) {
 			fresh, err := config.Load(resolvedPath)
@@ -50,7 +50,7 @@ func runMCPCmd(args []string) int {
 			if err != nil {
 				return "", err
 			}
-			return fresh.Offline.QueueDBPath, nil
+			return fresh.QueueDBPath(), nil
 		},
 		Preflight: func(ctx context.Context) ([]mcpserver.CheckResult, bool, error) {
 			fresh, err := config.Load(resolvedPath)

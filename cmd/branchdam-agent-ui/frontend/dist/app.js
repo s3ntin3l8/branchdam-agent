@@ -403,8 +403,17 @@ function renderIngest(status) {
         ["Submitted / Skipped / Failed", `${last.submitted ?? 0} / ${last.skipped ?? 0} / ${last.failed ?? 0}`],
       ];
       if (last.resumed) rows.push(["Resumed from earlier run", `${last.resumed ?? 0}`]);
-      if (last.deferred) rows.push(["Waiting for unmetered connection", raw(pill(`${last.deferred} on card -- not ejected`, "warn"))]);
-      if (last.queued) rows.push(["Queued for upload", `${last.queued} waiting for an unmetered connection`]);
+      // One row per hold reason (ingest.HoldReason): a metered connection
+      // or an unreachable server. queuedUnreachable/deferredUnreachable are
+      // the unreachable part of each count; the rest is metered.
+      const deferredUnreachable = last.deferredUnreachable ?? 0;
+      const deferredMetered = (last.deferred ?? 0) - deferredUnreachable;
+      const queuedUnreachable = last.queuedUnreachable ?? 0;
+      const queuedMetered = (last.queued ?? 0) - queuedUnreachable;
+      if (deferredMetered > 0) rows.push(["Waiting for unmetered connection", raw(pill(`${deferredMetered} on card -- not ejected`, "warn"))]);
+      if (deferredUnreachable > 0) rows.push(["Server unreachable", raw(pill(`${deferredUnreachable} on card -- not ejected; re-insert it to retry`, "warn"))]);
+      if (queuedMetered > 0) rows.push(["Queued for upload", `${queuedMetered} waiting for an unmetered connection`]);
+      if (queuedUnreachable > 0) rows.push(["Queued for upload", `${queuedUnreachable} queued — server unreachable, uploads automatically`]);
       if (last.offline) rows.push(["Mode", "Offline queue"]);
       if (last.canceled) {
         rows.push(["Canceled", raw(pill("stopped before the end of the card -- not ejected; ingest it again to finish", "warn"))]);
@@ -589,9 +598,14 @@ function renderQueue(status, settings) {
   const container = byId("queue-body");
   if (!q || !q.Configured) {
     failedRows = [];
-    container.innerHTML =
-      `<p class="empty">Offline queue is off. An ingest still runs normally when the server is reachable; ` +
-      `set <code>offline.queueDbPath</code> in config.yaml to keep queuing ingests while it isn't.</p>`;
+    // "Off" only when the operator switched it off (offline.queueEnabled:
+    // false). The queue is otherwise on by default, so a missing one means
+    // it could not be opened -- not that it is off.
+    container.innerHTML = settings && settings.OfflineQueueEnabled === false
+      ? `<p class="empty">Offline queue is off. An ingest still runs normally when the server is reachable; ` +
+        `remove <code>offline.queueEnabled: false</code> from config.yaml to keep queuing uploads and ingests while it isn't.</p>`
+      : `<p class="empty">The offline queue could not be opened this session -- see the agent log. ` +
+        `Restart the agent once <code>offline.queueDbPath</code> (or the config directory) is writable.</p>`;
     return;
   }
   const c = q.Counts ?? {};
@@ -1630,7 +1644,7 @@ const SERVER_IDENTITY_FIELDS = [
 // storageRequiredNote computes the SAME conditional requirement
 // missingRequiredFields (cmd/branchdam-agent/settings.go) actually applies
 // to ingest.archiveRoot and pathMappings: required unless
-// ingest.uploadStream is on with no offline queue configured -- see
+// ingest.uploadStream is on (a queue does not change that) -- see
 // config.example.yaml's own ingest.uploadStream comment. Returns null when
 // NOT required for this install (renderTextField/renderPathMappingField
 // then render no "*" marker at all), or the exact reason otherwise, so the
@@ -1645,9 +1659,7 @@ const SERVER_IDENTITY_FIELDS = [
 // precomputed answer, it never re-derives the OR itself).
 function storageRequiredNote(sv) {
   if (!sv.ArchiveRootRequired) return null;
-  return sv.OfflineQueueConfigured
-    ? "Required — an offline queue is configured, which still needs an archive-backed fallback path."
-    : "Required — this agent writes directly to local and archive storage (direct-upload mode is off).";
+  return "Required — this agent writes directly to local and archive storage (direct-upload mode is off).";
 }
 
 // Field order deliberately puts the working copy folder first: it's

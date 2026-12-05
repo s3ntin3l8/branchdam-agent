@@ -126,7 +126,8 @@ func restartRequiredKeys(applied, cfg config.Config) []string {
 		}
 	}
 	add("tray.statusAddr", applied.Tray.StatusAddrOrDefault() != cfg.Tray.StatusAddrOrDefault())
-	add("offline.queueDbPath", strings.TrimSpace(applied.Offline.QueueDBPath) != strings.TrimSpace(cfg.Offline.QueueDBPath))
+	add("offline.queueEnabled", applied.Offline.QueueOn() != cfg.Offline.QueueOn())
+	add("offline.queueDbPath", applied.Offline.QueueOn() && cfg.Offline.QueueOn() && applied.QueueDBPath() != cfg.QueueDBPath())
 	add("offline.drainIntervalSecs", applied.Offline.DrainIntervalSecsOrDefault() != cfg.Offline.DrainIntervalSecsOrDefault())
 	add("prune.enabled", !applied.Prune.Enabled && cfg.Prune.Enabled)
 	add("prune.intervalMinutes", applied.Prune.IntervalMinutesOrDefault() != cfg.Prune.IntervalMinutesOrDefault())
@@ -235,7 +236,8 @@ func (s *configSettings) Snapshot() tray.SettingsView {
 		NodeIndexPath:              cfg.Integrations.NodeIndexPath,
 		NodeIndexPathSet:           cfg.Integrations.NodeIndexPath != "",
 		UploadStream:               cfg.Ingest.UploadStream,
-		OfflineQueueConfigured:     strings.TrimSpace(cfg.Offline.QueueDBPath) != "",
+		OfflineQueueConfigured:     cfg.QueueDBPath() != "",
+		OfflineQueueEnabled:        cfg.Offline.QueueOn(),
 		ArchiveRootRequired:        archiveRootRequired(cfg),
 		Integrations:               integrations,
 	}
@@ -533,17 +535,20 @@ func firstBlockingProblem(cfg config.Config) *config.Problem {
 
 // archiveRootRequired reports whether this config's ingest.archiveRoot and
 // pathMappings are required at all -- filesystem dual-write needs both;
-// direct HTTP upload does not, UNLESS offline queueing is also configured,
-// since its outage fallback is the existing archive-backed queue path and
-// therefore still needs both. Extracted out of missingRequiredFields (not
+// direct HTTP upload does not, with or without a queue (see below).
+// Extracted out of missingRequiredFields (not
 // duplicated) so configSettings.Snapshot can expose the SAME boolean the
 // settings window's Storage panel needs to render its archiveRoot/
 // pathMappings required-marker live instead of as static prose (issue
 // #273) -- missingRequiredFields and Snapshot must never be able to
 // silently disagree about which fields are actually required for a given
 // install.
+//
+// An upload-mode queue (on by default) does not make them required: in
+// upload mode the outage fallback is the queued upload (an UPLOAD row for
+// the verified local copy), never the archive-backed offline ingest.
 func archiveRootRequired(cfg config.Config) bool {
-	return !cfg.Ingest.UploadStream || strings.TrimSpace(cfg.Offline.QueueDBPath) != ""
+	return !cfg.Ingest.UploadStream
 }
 
 // missingRequiredFields returns the list of required config fields that
@@ -779,8 +784,8 @@ func (s *configSettings) reload() error {
 	if problem := firstBlockingProblem(newCfg); problem != nil {
 		return fmt.Errorf("config problem: %s", problem)
 	}
-	if newCfg.Offline.QueueDBPath != "" && newCfg.Offline.Tier0ContainerRoot == "" {
-		return fmt.Errorf("offline.tier0ContainerRoot must be set in config when offline.queueDbPath is set")
+	if err := tier0Problem(newCfg); err != nil {
+		return err
 	}
 
 	// Create the client and handshake if the server side is configured
@@ -811,6 +816,8 @@ func (s *configSettings) reload() error {
 	s.runner.SetArchiveProber(func(pctx context.Context, root string) bool {
 		return probeArchive(pctx, root, client, newCfg.Ingest.UploadStream)
 	})
+	s.runner.SetUploadMode(newCfg.Ingest.UploadStream)
+	s.runner.SetOfflineFallback(offlineFallback(newCfg))
 	// Rebuild the server probe against the freshly reloaded client, same
 	// reasoning as the integration syncers below (issue #57): rotating
 	// server.apiKey or server.baseUrl from the Settings window must not

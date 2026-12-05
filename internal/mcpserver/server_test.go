@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -112,6 +114,15 @@ func TestReadTools(t *testing.T) {
 	missing := callTool(t, Options{}, "queue_summary", map[string]any{})
 	if !missing.IsError || !strings.Contains(toolText(missing), "not configured") {
 		t.Fatalf("missing queue: %s", toolText(missing))
+	}
+
+	absent := filepath.Join(t.TempDir(), "queue.db")
+	notYet := callTool(t, Options{QueuePath: absent}, "queue_summary", map[string]any{})
+	if !notYet.IsError || !strings.Contains(toolText(notYet), "not configured") {
+		t.Fatalf("absent queue.db: %s", toolText(notYet))
+	}
+	if _, err := os.Stat(absent); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("absent queue.db was created: %v", err)
 	}
 
 	after, err := os.Stat(dbPath)

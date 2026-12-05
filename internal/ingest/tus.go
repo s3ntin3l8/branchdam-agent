@@ -276,7 +276,7 @@ func (t *tusRun) patch(ctx context.Context, offset int64) (*branchdam.UploadResp
 	if _, err := f.Seek(offset, io.SeekStart); err != nil {
 		return nil, fmt.Errorf("seek local copy to %d: %w", offset, err)
 	}
-	body := &progressReader{r: f, total: offset, onBytes: t.onBytes}
+	body := &progressReader{r: localCopyReader{f}, total: offset, onBytes: t.onBytes}
 	return t.up.TusPatch(ctx, t.url, body, offset, t.size, t.opts)
 }
 

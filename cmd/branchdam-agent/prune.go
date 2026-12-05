@@ -47,8 +47,8 @@ func runPruneCmd(args []string) int {
 		fmt.Fprintln(os.Stderr, "branchdam-agent prune: prune.enabled is false in config -- refusing to run")
 		return 1
 	}
-	if cfg.Offline.QueueDBPath == "" {
-		fmt.Fprintln(os.Stderr, "branchdam-agent prune: offline.queueDbPath must be set in config -- only offline-ingested files (tracked in queue.db) are ever prune-eligible")
+	if cfg.QueueDBPath() == "" {
+		fmt.Fprintln(os.Stderr, "branchdam-agent prune: the queue is off (offline.queueEnabled: false); only offline-ingested files (tracked in queue.db) are ever prune-eligible")
 		return 1
 	}
 	if cfg.Server.APIKey == "" {
@@ -60,9 +60,9 @@ func runPruneCmd(args []string) int {
 		return 1
 	}
 
-	store, err := queue.Open(cfg.Offline.QueueDBPath)
+	store, err := openQueueDB(cfg.QueueDBPath())
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "branchdam-agent prune: open queue db %q: %v\n", cfg.Offline.QueueDBPath, err)
+		fmt.Fprintf(os.Stderr, "branchdam-agent prune: open queue db %q: %v\n", cfg.QueueDBPath(), err)
 		return 1
 	}
 	defer func() { _ = store.Close() }()

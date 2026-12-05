@@ -211,7 +211,11 @@ type FileResult struct {
 	// node UUID (the server mints that during the upload) -- and Deferred
 	// is not set, since nothing now depends on the card.
 	UploadQueueID string
-	Err           error
+	// HoldReason is why upload mode held this file's upload back (set with
+	// Deferred or with UploadQueueID): a metered connection or an
+	// unreachable server. Empty for every other result.
+	HoldReason HoldReason
+	Err        error
 }
 
 // CardResult is one IngestCard call's full outcome.
@@ -283,6 +287,7 @@ func (e *Engine) IngestCard(ctx context.Context, cardRoot string) (CardResult, e
 	var upload *uploadPass
 	if e.Ingest.UploadStream {
 		upload = newUploadPass()
+		upload.hold = uploadHoldFrom(ctx)
 	}
 	err := filepath.WalkDir(cardRoot, func(path string, d os.DirEntry, err error) error {
 		// Checked before every entry, so an operator stop

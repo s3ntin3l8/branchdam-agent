@@ -1,11 +1,16 @@
 package branchdam
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net"
 	"net/http"
+	"net/url"
 	"strings"
+	"syscall"
 )
 
 // Sentinel validation errors, checked client-side before a request is ever
@@ -245,4 +250,59 @@ func (e *HTTPError) Classification() Classification {
 		}
 	}
 	return ClassificationTransient
+}
+
+// IsTransportError reports whether err means the server could not be
+// reached or stopped answering -- as opposed to a server that answered and
+// refused. Upload mode queues a file on such an error instead of failing it
+// (the verified local copy waits for the drain), and a drain pass stops
+// sending further rows after one.
+//
+// It is a positive match, so an error it does not recognise is NOT
+// transport-class:
+//
+//   - no HTTP response at all: a *url.Error from the HTTP client (dial,
+//     DNS, TLS, connection reset or refused, a body cut off in transit),
+//     a *net.OpError or *net.DNSError, ECONNRESET/ECONNREFUSED/EPIPE, an unexpected EOF, the
+//     upload idle watchdog (ErrUploadStalled), or a deadline
+//     (context.DeadlineExceeded);
+//   - an *HTTPError with status 502, 503 or 504 (a proxy or the server
+//     itself saying it is not there right now).
+//
+// A 502/503/504 whose body classifies as fatal (Classification) is not
+// transport-class either: the server answered with a permanent refusal.
+// context.Canceled is never transport-class (the operator or shutdown
+// stopped the call), nor is ErrUploadHashMismatch, any other *HTTPError
+// (401/403, 429, other 4xx and 5xx), or a plain error the agent raised
+// itself (a server BLAKE3 that differs, a local copy that cannot be
+// opened).
+func IsTransportError(err error) bool {
+	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, ErrUploadHashMismatch) {
+		return false
+	}
+	var httpErr *HTTPError
+	if errors.As(err, &httpErr) {
+		if httpErr.Classification() == ClassificationFatal {
+			return false // an explicit refusal, whatever the status
+		}
+		switch httpErr.StatusCode {
+		case http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+			return true
+		}
+		return false
+	}
+	if errors.Is(err, ErrUploadStalled) || errors.Is(err, context.DeadlineExceeded) ||
+		errors.Is(err, io.ErrUnexpectedEOF) ||
+		errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.EPIPE) {
+		return true
+	}
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		return true
+	}
+	// Not net.Error: a bare syscall.Errno satisfies it, so a local file
+	// error (an EACCES opening the local copy) would read as transport.
+	var opErr *net.OpError
+	var dnsErr *net.DNSError
+	return errors.As(err, &opErr) || errors.As(err, &dnsErr)
 }
