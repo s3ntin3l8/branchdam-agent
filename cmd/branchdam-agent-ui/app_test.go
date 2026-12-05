@@ -440,9 +440,11 @@ func TestSetTier0LocationPostsLocationID(t *testing.T) {
 }
 
 // jsFunctionBody returns app.js's source of function name, up to the next
-// top-level declaration.
+// top-level declaration. body's line endings are normalised to "\n" first:
+// a Windows checkout with core.autocrlf has app.js with CRLF endings.
 func jsFunctionBody(t *testing.T, body, name string) string {
 	t.Helper()
+	body = strings.ReplaceAll(body, "\r\n", "\n")
 	start := strings.Index(body, "function "+name+"(")
 	if start == -1 {
 		t.Fatalf("app.js: could not find function %s", name)
@@ -468,7 +470,7 @@ func TestStoragePanelShowsOnlyFreeTextMappingsWithoutServerLocations(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	body := string(src)
+	body := strings.ReplaceAll(string(src), "\r\n", "\n")
 
 	use := jsFunctionBody(t, body, "useLocationPicker")
 	if !strings.Contains(use, "!sv.UploadStream && serverLocationsOfTier(sv, TIER3).length > 0") {
@@ -509,7 +511,7 @@ func TestArchiveLocationPickerKeepsMappingEditorsInSync(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	body := string(src)
+	body := strings.ReplaceAll(string(src), "\r\n", "\n")
 
 	picker := jsFunctionBody(t, body, "renderArchiveLocationPicker")
 	for _, must := range []string{
