@@ -256,6 +256,8 @@ func TestAPIRoutesRequireToken(t *testing.T) {
 		{http.MethodPost, "/api/settings/integration-path"},
 		{http.MethodPost, "/api/settings/integration-rewrites"},
 		{http.MethodPost, "/api/settings/path-mappings"},
+		{http.MethodPost, "/api/settings/archive-mapping"},
+		{http.MethodPost, "/api/settings/tier0-location"},
 		{http.MethodPost, "/api/actions/ingest"},
 		{http.MethodPost, "/api/actions/drain"},
 		{http.MethodPost, "/api/actions/prune"},
@@ -420,6 +422,9 @@ type spySettings struct {
 	lastRewriteID  IntegrationID
 	lastRewriteVal string
 	lastMappings   []PathMappingEntry
+	lastLocalPath  string
+	lastLocationID int64
+	lastTier0ID    int64
 }
 
 func (s *spySettings) Snapshot() SettingsView { return s.snapshot }
@@ -449,6 +454,14 @@ func (s *spySettings) SetIntegrationRewrites(id IntegrationID, v string) error {
 }
 func (s *spySettings) SetPathMappings(mappings []PathMappingEntry) error {
 	s.lastMappings = mappings
+	return s.setErr
+}
+func (s *spySettings) SetArchiveMapping(localPath string, locationID int64) error {
+	s.lastLocalPath, s.lastLocationID = localPath, locationID
+	return s.setErr
+}
+func (s *spySettings) SetTier0Location(locationID int64) error {
+	s.lastTier0ID = locationID
 	return s.setErr
 }
 func (s *spySettings) Pair(server, key, agent string) error {
@@ -1376,5 +1389,68 @@ func TestHandleActionPairPropagatesInternalError(t *testing.T) {
 	}
 	if !strings.Contains(rec.Body.String(), "disk write failure") {
 		t.Errorf("body = %q, want disk write failure", rec.Body.String())
+	}
+}
+
+func TestHandleAPISettingsArchiveMapping(t *testing.T) {
+	settings := &spySettings{}
+	s := &StatusServer{Addr: "127.0.0.1:38080", Token: "tok", Settings: settings}
+	mux := http.NewServeMux()
+	s.registerAPIRoutes(mux)
+
+	body := []byte(`{"localPath":"/mnt/nas/archive","locationId":3}`)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, newAuthedRequest(http.MethodPost, "/api/settings/archive-mapping", body))
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if settings.lastLocalPath != "/mnt/nas/archive" || settings.lastLocationID != 3 {
+		t.Errorf("SetArchiveMapping called with (%q, %d), want (/mnt/nas/archive, 3)", settings.lastLocalPath, settings.lastLocationID)
+	}
+}
+
+func TestHandleAPISettingsArchiveMappingSurfacesSetterError(t *testing.T) {
+	settings := &spySettings{setErr: errors.New("storage location 9 is not one the server listed")}
+	s := &StatusServer{Addr: "127.0.0.1:38080", Token: "tok", Settings: settings}
+	mux := http.NewServeMux()
+	s.registerAPIRoutes(mux)
+
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, newAuthedRequest(http.MethodPost, "/api/settings/archive-mapping", []byte(`{"localPath":"/a","locationId":9}`)))
+
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("status = %d, want %d", rec.Code, http.StatusBadRequest)
+	}
+}
+
+func TestHandleAPISettingsTier0Location(t *testing.T) {
+	settings := &spySettings{}
+	s := &StatusServer{Addr: "127.0.0.1:38080", Token: "tok", Settings: settings}
+	mux := http.NewServeMux()
+	s.registerAPIRoutes(mux)
+
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, newAuthedRequest(http.MethodPost, "/api/settings/tier0-location", []byte(`{"locationId":5}`)))
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if settings.lastTier0ID != 5 {
+		t.Errorf("SetTier0Location called with %d, want 5", settings.lastTier0ID)
+	}
+}
+
+func TestHandleAPISettingsLocationRoutesNotConfigured(t *testing.T) {
+	s := &StatusServer{Addr: "127.0.0.1:38080", Token: "tok"}
+	mux := http.NewServeMux()
+	s.registerAPIRoutes(mux)
+
+	for _, path := range []string{"/api/settings/archive-mapping", "/api/settings/tier0-location"} {
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, newAuthedRequest(http.MethodPost, path, []byte(`{"locationId":1}`)))
+		if rec.Code != http.StatusServiceUnavailable {
+			t.Errorf("%s: status = %d, want %d", path, rec.Code, http.StatusServiceUnavailable)
+		}
 	}
 }

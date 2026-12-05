@@ -1,1 +1,1 @@
-branchdam c89f87cb7dfa50919c30373983994312cdd15da6 feat(upload): report relativePath on tus completion and in check-content
+branchdam 9126f2fab4e309dee2c3d2b5ceda41025bffd995 feat(agent): list storage locations in the handshake and accept a target on the single-request upload

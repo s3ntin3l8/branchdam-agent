@@ -86,6 +86,14 @@ type configSettings struct {
 	// Drainer/Pruner built from it captured at startup very much can go
 	// stale).
 	queueStore *queue.Store
+	// serverLocations is the storage-location list of the last successful
+	// handshake (issue #407): Snapshot's ServerLocations, and the allowlist
+	// SetArchiveMapping/SetTier0Location resolve a location id against --
+	// a container path is never taken from the caller. Seeded once from
+	// runTrayCmd's startup handshake (SetServerLocations); reload()
+	// replaces it after each successful handshake, keeps it when the
+	// handshake fails, and clears it when no server is configured.
+	serverLocations []branchdam.StorageLocation
 }
 
 // enableStartOnLoginFunc is a test seam for the best-effort registration
@@ -159,6 +167,17 @@ func (s *configSettings) SetQueueStore(store *queue.Store) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.queueStore = store
+}
+
+// SetServerLocations seeds the storage-location list from runTrayCmd's
+// startup handshake, which runs before configSettings exists. A locs that
+// isn't known (the handshake failed) leaves the list empty.
+func (s *configSettings) SetServerLocations(locs handshakeLocations) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if locs.known {
+		s.serverLocations = locs.list
+	}
 }
 
 // currentConfig returns the most recently loaded config -- the live source
@@ -239,8 +258,23 @@ func (s *configSettings) Snapshot() tray.SettingsView {
 		OfflineQueueConfigured:     cfg.QueueDBPath() != "",
 		OfflineQueueEnabled:        cfg.Offline.QueueOn(),
 		ArchiveRootRequired:        archiveRootRequired(cfg),
+		ServerLocations:            toServerLocations(s.serverLocations),
+		Tier0ContainerRoot:         cfg.Offline.Tier0ContainerRoot,
 		Integrations:               integrations,
 	}
+}
+
+// toServerLocations converts the handshake's storage locations into the
+// tray-local shape SettingsView carries.
+func toServerLocations(locs []branchdam.StorageLocation) []tray.ServerLocation {
+	if len(locs) == 0 {
+		return nil
+	}
+	out := make([]tray.ServerLocation, len(locs))
+	for i, l := range locs {
+		out[i] = tray.ServerLocation{ID: l.ID, Name: l.Name, Tier: l.Tier, RootPath: l.RootPath, ReadOnly: l.ReadOnly}
+	}
+	return out
 }
 
 // databaseURLDisplay never exposes userinfo, hosts, database names, or query
@@ -507,6 +541,114 @@ func (s *configSettings) SetPathMappings(entries []tray.PathMappingEntry) error 
 	return s.reload()
 }
 
+// serverLocation returns the handshake's storage location with id, if
+// the last successful handshake listed one.
+func (s *configSettings) serverLocation(id int64) (branchdam.StorageLocation, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, l := range s.serverLocations {
+		if l.ID == id {
+			return l, true
+		}
+	}
+	return branchdam.StorageLocation{}, false
+}
+
+// sameWorkstationPath compares two workstation paths the way
+// ingest.ToContainerPath matches a mapping's workstationPath: slash
+// separators, no trailing slash.
+func sameWorkstationPath(a, b string) bool {
+	norm := func(p string) string { return strings.TrimRight(filepath.ToSlash(strings.TrimSpace(p)), "/") }
+	return norm(a) == norm(b)
+}
+
+// SetArchiveMapping writes ingest.archiveRoot and the pathMappings entry
+// that maps it onto a writable Tier-3 server location, in one
+// config.Patch -- see tray.Settings.SetArchiveMapping.
+func (s *configSettings) SetArchiveMapping(localPath string, locationID int64) error {
+	s.saveMu.Lock()
+	defer s.saveMu.Unlock()
+
+	localPath = strings.TrimSpace(localPath)
+	if localPath == "" {
+		return fmt.Errorf("archive folder must not be empty")
+	}
+	loc, ok := s.serverLocation(locationID)
+	if !ok {
+		return fmt.Errorf("storage location %d is not one the server listed", locationID)
+	}
+	if loc.Tier != branchdam.TierMasterArchive {
+		return fmt.Errorf("storage location %d (%s) is not a Tier-3 archive", locationID, loc.Name)
+	}
+	if loc.ReadOnly {
+		return fmt.Errorf("storage location %d (%s) is read-only", locationID, loc.Name)
+	}
+	if strings.TrimSpace(loc.RootPath) == "" {
+		return fmt.Errorf("storage location %d (%s) has no root path", locationID, loc.Name)
+	}
+
+	s.mu.Lock()
+	cfg := s.cfg
+	s.mu.Unlock()
+
+	// Drop the mapping generated for the previous archive folder, and any
+	// existing entry for the new one, so a change of folder or location
+	// replaces the generated entry instead of adding a second one.
+	oldRoot := cfg.Ingest.ArchiveRoot
+	mappings := make([]config.PathMapping, 0, len(cfg.PathMappings)+1)
+	for _, m := range cfg.PathMappings {
+		if (strings.TrimSpace(oldRoot) != "" && sameWorkstationPath(m.WorkstationPath, oldRoot)) ||
+			sameWorkstationPath(m.WorkstationPath, localPath) {
+			continue
+		}
+		mappings = append(mappings, m)
+	}
+	mappings = append(mappings, config.PathMapping{WorkstationPath: localPath, ContainerPath: loc.RootPath})
+
+	cfg.Ingest.ArchiveRoot = localPath
+	cfg.PathMappings = mappings
+	if err := firstValidateProblem(cfg); err != nil {
+		return err
+	}
+	if err := config.Patch(s.path, map[string]any{
+		"ingest.archiveRoot": localPath,
+		"pathMappings":       mappings,
+	}); err != nil {
+		return fmt.Errorf("save archive folder and mapping: %w", err)
+	}
+	return s.reload()
+}
+
+// SetTier0Location writes offline.tier0ContainerRoot from a Tier-0 server
+// location -- see tray.Settings.SetTier0Location.
+func (s *configSettings) SetTier0Location(locationID int64) error {
+	s.saveMu.Lock()
+	defer s.saveMu.Unlock()
+
+	loc, ok := s.serverLocation(locationID)
+	if !ok {
+		return fmt.Errorf("storage location %d is not one the server listed", locationID)
+	}
+	if loc.Tier != branchdam.TierLocalStaging {
+		return fmt.Errorf("storage location %d (%s) is not a Tier-0 staging location", locationID, loc.Name)
+	}
+	if strings.TrimSpace(loc.RootPath) == "" {
+		return fmt.Errorf("storage location %d (%s) has no root path", locationID, loc.Name)
+	}
+
+	s.mu.Lock()
+	cfg := s.cfg
+	s.mu.Unlock()
+	cfg.Offline.Tier0ContainerRoot = loc.RootPath
+	if err := firstValidateProblem(cfg); err != nil {
+		return err
+	}
+	if err := config.Patch(s.path, map[string]any{"offline.tier0ContainerRoot": loc.RootPath}); err != nil {
+		return fmt.Errorf("save offline.tier0ContainerRoot: %w", err)
+	}
+	return s.reload()
+}
+
 func firstValidateProblem(cfg config.Config) error {
 	if problem := firstBlockingProblem(cfg); problem != nil {
 		return fmt.Errorf("config problem: %s", problem)
@@ -607,25 +749,37 @@ func serverConfigured(cfg config.Config) bool {
 // startup vs. reload log lines without duplicating the surrounding code.
 // configPath is the file cfg was loaded from: a rotated API key delivered
 // on this or any later handshake is stored there (newServerClient).
-func resolveServerConfig(ctx context.Context, cfg *config.Config, configPath string, hsTimeout time.Duration, warnPrefix string) (client *branchdam.Client, missingFields []string) {
+func resolveServerConfig(ctx context.Context, cfg *config.Config, configPath string, hsTimeout time.Duration, warnPrefix string) (client *branchdam.Client, missingFields []string, locations handshakeLocations) {
 	if serverConfigured(*cfg) {
 		client = newServerClient(*cfg, configPath)
 
 		hsCtx, hsCancel := context.WithTimeout(ctx, hsTimeout)
 		if hs, err := client.Handshake(hsCtx, branchdam.HandshakeRequest{AgentID: cfg.AgentID}); err != nil {
 			slog.Warn("could not sync naming template from server handshake"+warnPrefix+"; using config value", "err", err)
-		} else if hs.NamingTemplate != "" {
-			cfg.Ingest.PathTemplate = hs.NamingTemplate
+		} else {
+			if hs.NamingTemplate != "" {
+				cfg.Ingest.PathTemplate = hs.NamingTemplate
+			}
+			locations = handshakeLocations{known: true, list: hs.StorageLocations}
 		}
 		hsCancel()
 	} else {
 		// Dummy client -- the tray starts (or continues) in "not
 		// configured" mode and ingest/drain/prune are blocked via
-		// missingFields below.
+		// missingFields below. No server means no locations to offer.
 		client = branchdam.New("http://localhost:1", "")
+		locations = handshakeLocations{known: true}
 	}
 
-	return client, missingRequiredFields(*cfg)
+	return client, missingRequiredFields(*cfg), locations
+}
+
+// handshakeLocations is the storage-location list resolveServerConfig
+// learned. known is false when the handshake failed: the caller keeps
+// the list it already had rather than offering none.
+type handshakeLocations struct {
+	known bool
+	list  []branchdam.StorageLocation
 }
 
 // patchValueForStringKey converts a raw string value into the shape
@@ -793,7 +947,7 @@ func (s *configSettings) reload() error {
 	// handshake always runs, even with an incomplete config. Handshake
 	// failure must not block settings reload -- continue with
 	// config-file values.
-	client, missingFields := resolveServerConfig(context.Background(), &newCfg, s.path, 5*time.Second, " on reload")
+	client, missingFields, locations := resolveServerConfig(context.Background(), &newCfg, s.path, 5*time.Second, " on reload")
 	configIncomplete := len(missingFields) > 0
 
 	engine := ingest.NewEngine(client, newCfg.AgentID, newCfg.Ingest, newCfg.PathMappings)
@@ -801,6 +955,9 @@ func (s *configSettings) reload() error {
 	s.mu.Lock()
 	oldResolveScriptsDir := s.cfg.Integrations.Resolve.ScriptsDir
 	s.cfg = newCfg
+	if locations.known {
+		s.serverLocations = locations.list
+	}
 	s.restartKeys = restartRequiredKeys(s.applied, newCfg)
 	s.restartRequired = len(s.restartKeys) > 0
 	queueStore := s.queueStore
