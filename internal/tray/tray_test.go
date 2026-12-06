@@ -166,13 +166,15 @@ func TestTriggerIngestOfflineFallbackUnconfiguredShowsError(t *testing.T) {
 	}
 }
 
-// TestTriggerIngestNoWaitNASUnreachableNotifiesOnce: with the NAS down
-// and the gate held, a no-wait ingest reports the NAS reason, and the
-// operator gets that one notification, not a second gate-busy one.
-func TestTriggerIngestNoWaitNASUnreachableNotifiesOnce(t *testing.T) {
+// TestTriggerIngestNoWaitGateHeldNotifiesOnce: the archive probe now runs
+// only once the gate is held (#416), so with the gate busy a no-wait
+// ingest reports the gate-busy reason, probes nothing, and the operator
+// gets exactly that one notification.
+func TestTriggerIngestNoWaitGateHeldNotifiesOnce(t *testing.T) {
 	r := NewRunner(&fakeIngester{}, []string{"/media/card"}, "/scratch")
 	r.SetArchiveRoot("/nas/archive")
-	r.SetArchiveProber(func(context.Context, string) bool { return false })
+	probed := false
+	r.SetArchiveProber(func(context.Context, string) bool { probed = true; return false })
 	var msgs []string
 	r.SetErrorNotifier(func(_, message string) { msgs = append(msgs, message) })
 	release, ok := r.TryLockIdle()
@@ -182,12 +184,14 @@ func TestTriggerIngestNoWaitNASUnreachableNotifiesOnce(t *testing.T) {
 	defer release()
 
 	sum := r.TriggerIngestNoWait(context.Background(), "/media/card")
-	want := "NAS unreachable. Set offline.tier0ContainerRoot (with the offline queue on) to enable field ingest"
-	if sum.Err == nil || sum.Err.Error() != want {
-		t.Errorf("Err = %v, want %q", sum.Err, want)
+	if sum.Err == nil || !strings.Contains(sum.Err.Error(), "holds the gate") {
+		t.Errorf("Err = %v, want the gate-busy reason", sum.Err)
 	}
-	if len(msgs) != 1 || msgs[0] != want {
-		t.Errorf("notifications = %q, want only the NAS one", msgs)
+	if probed {
+		t.Error("the archive probe ran without the gate")
+	}
+	if len(msgs) != 1 {
+		t.Errorf("notifications = %q, want exactly one", msgs)
 	}
 }
 
@@ -1684,7 +1688,10 @@ func TestStatusInFlightPruneFalseWhenIdle(t *testing.T) {
 	}
 }
 
-func TestTriggerIngestProbeDoesNotHoldGate(t *testing.T) {
+// TestTriggerIngestProbeRunsUnderGate: the archive probe and the mode
+// flags are read with the gate held, so a Reconfigure cannot swap the
+// engine between the probe and the ingest (#416).
+func TestTriggerIngestProbeRunsUnderGate(t *testing.T) {
 	started := make(chan struct{})
 	releaseProbe := make(chan struct{})
 	r := NewRunner(&fakeIngester{}, nil, "")
@@ -1700,18 +1707,17 @@ func TestTriggerIngestProbeDoesNotHoldGate(t *testing.T) {
 	}()
 	<-started
 
-	releaseGate, ok := r.TryLockIdle()
-	if !ok {
+	if releaseGate, ok := r.TryLockIdle(); ok {
+		releaseGate()
 		close(releaseProbe)
 		<-done
-		t.Fatal("reachability probe held Runner.gate")
-	}
-	releaseGate()
-	if r.GateHeld() {
-		t.Fatal("GateHeld() = true after idle reservation was released")
+		t.Fatal("reachability probe ran without holding Runner.gate")
 	}
 	close(releaseProbe)
 	<-done
+	if r.GateHeld() {
+		t.Fatal("GateHeld() = true after the ingest finished")
+	}
 }
 
 func TestTriggerIngestStartsClockAfterGate(t *testing.T) {
