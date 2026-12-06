@@ -108,9 +108,9 @@ The issue body lists the graduation candidates in its acceptance-criteria checkl
 | `ingest.uploadTargetLocationId: int64` (default `0` = the server's first writable Tier-3 location) | **Yes**, graduated | #406 | Graduated: `SettingsView.UploadTargetLocationID` + `SetInt("ingest.uploadTargetLocationId", ...)`, shown in upload mode as the Storage panel's **Target archive** dropdown ("Server default" plus each Tier-3 location of the last handshake as `name — rootPath`, read-only ones disabled; hidden when `ServerLocations` has no Tier-3 entry). Sent as `X-Storage-Location-Id` on the single-request upload and as `storageLocationId` in the tus `Upload-Metadata`; omitted when `0`. A deferred upload records the target on its `queue.db` row (`storage_location_id`, schema v6) and drains with that, not the current setting. `validateIntChange` refuses an id that is not a writable Tier-3 location of the last handshake, unless none is known. A server 4xx (read-only, inactive or unknown location) fails the file; it is never retried against the default. The target does not apply to duplicates: the server resolves them by BLAKE3 alone, at the node it already holds. Live. |
 | `ingest.uploadStream: *bool` (absent: `false` when `archiveRoot` is set, otherwise `true`) | **Yes**, graduated | #405 | Graduated: `SettingsView.UploadStream` (the effective value, `IngestConfig.EffectiveUploadStream`) + `SetBool("ingest.uploadStream", ...)`, shown as the Storage panel's **Archive method** radio ("Upload to server (recommended)" / "Copy to a mounted NAS folder"); the archive folder and path mappings render only in NAS mode. Not a restart key: a save made during an ingest swaps the engine through `Runner.Reconfigure` once that ingest finishes (`SettingsView.ApplyPending`), so a card never switches engine mid-copy. The runner's mode flags (`SetUploadMode`, the archive prober, the offline fallback) still apply at once, so an ingest starting right around a save can pair them with the other engine, as a hand-edited reload always could (#416). A save that reload would refuse is rejected before `config.yaml` is touched: switching to NAS mode with a hand-set `offline.queueDbPath` needs `offline.tier0ContainerRoot` first, so the Storage panel also shows **Offline staging location** in upload mode when the queue path is set by hand (`SettingsView.OfflineQueuePathExplicit`). Read-only from #273 until #405. |
 
-## Fields deliberately hand-edit only: none, beyond the allowlist below (issue #408)
+## Fields deliberately hand-edit only: none (issues #408, #410)
 
-Every `config.yaml` key except the one on the allowlist below (owned by a tracked issue) can be edited in the Settings window. `config.yaml` stays the source of truth and stays hand-editable (the Reload / Open config file actions are unchanged), so automation can still configure the agent.
+Every `config.yaml` key can be edited in the Settings window. `config.yaml` stays the source of truth and stays hand-editable (the Reload / Open config file actions are unchanged), so automation can still configure the agent.
 
 Issue #408 moved the last hand-edit-only keys into the window's **Advanced** panel (`ADVANCED_GROUPS` in `cmd/branchdam-agent-ui/frontend/dist/app.js`). Each key is exposed on `SettingsView` and saved through the existing setters. The validation runs in `cmd/branchdam-agent/settings.go`'s `validate*Change`, before `config.Patch`, so a rejected value never reaches the file:
 
@@ -129,6 +129,7 @@ Issue #408 moved the last hand-edit-only keys into the window's **Advanced** pan
 | `prune.minAgeHours` | `SetInt` | ≥ 0 (0 = default 24 h) | live |
 | `prune.intervalMinutes` | `SetInt` | ≥ 0 | restart |
 | `selfUpdate.repo` | `SetString` | empty (default) or `^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$` | restart |
+| `integrations.resolve.scriptsDir` | `SetString` | empty (auto-detect) or an existing directory (a missing path or a file is refused before `config.Patch`). Shown as **Resolve scripts folder** with a Browse button in the Integrations panel (`SettingsView.ResolveScriptsDir`); the reload re-detects the DaVinci Resolve hook against the new folder (#410) | live |
 | `tray.statusAddr` | `SetString` | empty (default) or `host:port` with a loopback host (`127.0.0.0/8`, `::1`, `localhost`) and a port from 1 to 65535. A new address must also be bindable now (a short listen probe), since a bind failure at the next start is fatal. Until that restart the window (which reads the address from `config.yaml`) can't reach the agent; #411 tracks having it follow the bound address | restart |
 
 "Restart" keys are in `restartRequiredKeys`, so after a save the window shows "takes effect after the agent restarts".
@@ -141,8 +142,7 @@ Issue #408 moved the last hand-edit-only keys into the window's **Advanced** pan
 
 - one of the `validate*Change` functions accepts it (only `errNotSettableKey` counts as "not accepted"),
 - a dedicated setter owns it (`pathMappings` → `SetPathMappings`, `offline.tier0ContainerRoot` → `SetTier0Location`, `integrations.resolvedb.pathRewrites` → `SetIntegrationRewrites`),
-- it is on the allowlist. Each allowlisted key has a reason, and a tracked issue owns its setter:
-  - `integrations.resolve.scriptsDir`: Resolve render-hook folder override, #410.
+- it is on the allowlist. Each allowlisted key has a reason, and a tracked issue owns its setter. The allowlist is currently empty (#410, the last entry, added `integrations.resolve.scriptsDir`).
 
 `TestDriftGuardFlagsUnknownKeys` feeds the walker a fake struct with new keys to show that the guard fails on an unsettable key. Remove an allowlist entry here, in the test, and in the comment block in `internal/tray/settings.go` in the PR that adds its setter.
 
