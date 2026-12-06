@@ -69,6 +69,28 @@ func TestDeepLinkPairForwardsToRunningTray(t *testing.T) {
 	}
 }
 
+func TestDeepLinkPairForwardsToRecordedBoundAddress(t *testing.T) {
+	h := newDeepLinkHarness(t)
+	h.forwardErr = nil
+	if _, err := sessiontoken.Generate(); err != nil {
+		t.Fatal(err)
+	}
+	if err := sessiontoken.WriteAddr("127.0.0.1:38099"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(h.cfgPath, []byte("tray:\n  statusAddr: 127.0.0.1:38001\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var got string
+	deepLinkForward = func(addr, _ string) error { got = addr; return nil }
+	if rc := h.run(); rc != 0 {
+		t.Fatalf("rc = %d, want 0", rc)
+	}
+	if got != "127.0.0.1:38099" {
+		t.Errorf("forward addr = %q, want the recorded bound address, not config.yaml's", got)
+	}
+}
+
 func TestDeepLinkPairTrayRejectionDoesNotFallBackToLocalWrite(t *testing.T) {
 	h := newDeepLinkHarness(t)
 	h.forwardErr = errors.New("the running tray rejected the request (503)")
@@ -201,7 +223,7 @@ func TestForwardDeepLinkRefusesNonLoopbackBeforeDialing(t *testing.T) {
 		t.Error("a non-loopback address was dialed")
 	}
 	for _, addr := range []string{"127.0.0.1:38080", "[::1]:38080", "localhost:38080"} {
-		if !isLoopbackAddr(addr) {
+		if !sessiontoken.IsLoopbackAddr(addr) {
 			t.Errorf("%s should count as loopback", addr)
 		}
 	}

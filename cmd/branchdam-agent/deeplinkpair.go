@@ -10,7 +10,6 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"strings"
 	"time"
 
 	"github.com/s3ntin3l8/branchdam-agent/internal/agentlog"
@@ -117,7 +116,7 @@ func forwardDeepLinkToTray(addr, rawURL string) error {
 	// The body carries the API key: never dial anything but this machine. A
 	// widened tray.statusAddr can't accept the hand-off anyway (the route is
 	// loopback-only), so fall back to the local confirmation.
-	if !isLoopbackAddr(addr) {
+	if !sessiontoken.IsLoopbackAddr(addr) {
 		slog.Warn("tray status address is not loopback; not forwarding the pairing URL", "addr", agentlog.Sanitize(addr))
 		return errNoTray
 	}
@@ -164,17 +163,4 @@ func forwardDeepLinkToTray(addr, rawURL string) error {
 	// Deliberately not echoing the response body: a non-tray listener on the
 	// port could reflect the request (API key) onto the screen.
 	return fmt.Errorf("the running tray rejected the request (HTTP %d)", resp.StatusCode)
-}
-
-// isLoopbackAddr reports whether host:port names the local machine.
-func isLoopbackAddr(addr string) bool {
-	host, _, err := net.SplitHostPort(addr)
-	if err != nil {
-		return false
-	}
-	if strings.EqualFold(host, "localhost") {
-		return true
-	}
-	ip := net.ParseIP(host)
-	return ip != nil && ip.IsLoopback()
 }
