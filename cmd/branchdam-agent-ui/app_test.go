@@ -1678,3 +1678,47 @@ func TestPruneEnableRequiresConfirmation(t *testing.T) {
 		t.Error("confirmPruneEnable must ask regardless of tray.confirmDestructive")
 	}
 }
+
+// TestTextListTrimsBeforeSeen pins renderTextListField's rule that seen
+// holds exactly what is saved: commit() trims values before recording them
+// as seen, and a row's change handler stores the trimmed input. Otherwise
+// a row typed as " CARD " is saved trimmed, read back as "CARD", missing
+// from seen, and re-added by mergeUnseen as a duplicate. Like
+// TestPruneEnableRequiresConfirmation this checks the source wiring, since
+// there is no JS test harness in this repo.
+func TestTextListTrimsBeforeSeen(t *testing.T) {
+	src, err := os.ReadFile("frontend/dist/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := strings.ReplaceAll(string(src), "\r\n", "\n")
+
+	start := strings.Index(body, "function renderTextListField(")
+	if start == -1 {
+		t.Fatal("app.js: could not find `function renderTextListField(`")
+	}
+	end := strings.Index(body[start:], "\n}\n")
+	if end == -1 {
+		t.Fatal("app.js: could not find the end of renderTextListField")
+	}
+	fn := body[start : start+end]
+
+	cStart := strings.Index(fn, "function commit() {")
+	if cStart == -1 {
+		t.Fatal("renderTextListField: could not find `function commit() {`")
+	}
+	cEnd := strings.Index(fn[cStart:], "\n  }\n")
+	if cEnd == -1 {
+		t.Fatal("renderTextListField: could not find the end of commit()")
+	}
+	commit := fn[cStart : cStart+cEnd]
+	trimIdx := strings.Index(commit, "values = values.map((v) => v.trim());")
+	seenIdx := strings.Index(commit, "for (const v of values) seen.add(v);")
+	if trimIdx == -1 || seenIdx == -1 || trimIdx > seenIdx {
+		t.Error("commit() must trim values before adding them to seen")
+	}
+
+	if !strings.Contains(fn, "values[i] = input.value.trim();") {
+		t.Error("a row's change handler must store the trimmed input value")
+	}
+}
