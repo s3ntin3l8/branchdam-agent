@@ -50,9 +50,16 @@ const withNote = (row) => row;
 const setFieldStatus = () => {};
 const refreshEnabledByID = () => {};
 const savedStatusText = () => "Saved";
-const TIER3 = "TIER3_MASTER_ARCHIVE";
-const TIER0 = "TIER0_LOCAL_STAGING";
 `)
+	// Use app.js's real tier constants, so a rename or a changed tier
+	// string fails here instead of rendering an empty dropdown.
+	for _, c := range []string{"TIER3", "TIER0"} {
+		m := regexp.MustCompile(`(?m)^const ` + c + ` = .*;$`).FindString(src)
+		if m == "" {
+			t.Fatalf("const %s not found in app.js", c)
+		}
+		b.WriteString(m + "\n")
+	}
 	for _, fn := range []string{"serverLocationsOfTier", "normPath", "locationOption", "renderTier0LocationField"} {
 		b.WriteString(extractJSFunction(t, src, fn))
 	}
