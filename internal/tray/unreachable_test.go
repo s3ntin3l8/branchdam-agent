@@ -49,7 +49,7 @@ func TestTriggerIngestUploadModeServerUnreachableQueuesEveryFile(t *testing.T) {
 
 	e := ingest.NewEngine(nil, "agent-1", config.IngestConfig{
 		LocalEditRoot: localRoot,
-		UploadStream:  true,
+		UploadStream:  new(true),
 		PathTemplate:  "2026/{original_name}",
 	}, nil)
 	e.Exiftool = &ingest.Exiftool{}

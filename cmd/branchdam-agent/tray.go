@@ -386,9 +386,9 @@ func runTrayCmd(args []string) int {
 	runner.SetConfigIncomplete(configIncomplete, missingFields)
 	runner.SetArchiveRoot(cfg.Ingest.ArchiveRoot)
 	runner.SetArchiveProber(func(pctx context.Context, root string) bool {
-		return probeArchive(pctx, root, client, cfg.Ingest.UploadStream)
+		return probeArchive(pctx, root, client, cfg.Ingest.EffectiveUploadStream())
 	})
-	runner.SetUploadMode(cfg.Ingest.UploadStream)
+	runner.SetUploadMode(cfg.Ingest.EffectiveUploadStream())
 	runner.SetOfflineFallback(offlineFallback(cfg))
 
 	// Server reachability check ("Test connection" / the status page's

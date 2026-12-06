@@ -144,7 +144,9 @@ downloads, not a recommended manual-install path.
 4. The tray starts in **"not configured" mode** (gray icon) - click "Open branchDAM" in the tray
    menu to open the native window and configure:
    - Set your server URL, API key, and agent ID
-   - Configure path mappings (archive root, edit root, container paths)
+   - Under Storage, set the working copy folder and pick the **Archive method**: "Upload to
+     server" (the default) needs nothing else; "Copy to a mounted NAS folder" also needs the
+     archive folder and its path mappings (workstation path → server container path)
    - Set card detection roots and other preferences
 
 The installer does not collect any configuration at install time (except the default agent ID) - all settings are configured through the native branchDAM window after installation.
@@ -252,10 +254,13 @@ automatically without a flag on every invocation.
 ### 4. Ingest an SD card, including direct HTTP streaming and offline
 
 ```sh
-# Online (server reachable with local SMB/NFS mount): dual-copy write, immediate EVENT_NODE_CREATED.
+# Uses ingest.uploadStream: upload mode (the default, no SMB/NFS mount required) uploads each
+# verified local copy to the server; NAS mode (uploadStream: false) dual-writes to the mounted
+# archiveRoot and posts EVENT_NODE_CREATED. With the key absent, a config that sets archiveRoot
+# keeps NAS mode and any other config uploads.
 go run ./cmd/branchdam-agent ingest -config config.yaml -card /media/$USER/UNTITLED
 
-# Direct HTTP streaming (no SMB/NFS share mount required): streams to server Master Archive.
+# Force upload mode for this run, whatever config.yaml says.
 go run ./cmd/branchdam-agent ingest -config config.yaml -card /media/$USER/UNTITLED -upload
 
 # Offline (no route to the NAS/server): local copy only, everything else queued.

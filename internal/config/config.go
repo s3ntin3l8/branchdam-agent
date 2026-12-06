@@ -549,9 +549,12 @@ type IngestConfig struct {
 	// Default false. When true, only camera cards with a standard DCIM layout
 	// are auto-detected; USB sticks and backup drives are silently skipped.
 	RequireDCIM bool `yaml:"requireDCIM"`
-	// UploadStream enables direct HTTP streaming upload to POST /api/v1/agent/upload
-	// rather than writing directly to a mounted ArchiveRoot. Defaults to false.
-	UploadStream bool `yaml:"uploadStream"`
+	// UploadStream chooses the archive method: true uploads a verified local
+	// copy over HTTP (POST /api/v1/agent/upload, or tus for large files);
+	// false dual-writes to a mounted ArchiveRoot (NAS mode). A pointer so an
+	// absent key is distinguishable from an explicit false -- always read it
+	// through EffectiveUploadStream, never directly.
+	UploadStream *bool `yaml:"uploadStream"`
 	// AllowedExtensions is the M5/#100 allowlist of file extensions a card
 	// walk ingests; the walk also unconditionally skips OS-metadata files
 	// (Thumbs.db, System Volume Information, any dotfile) regardless of
@@ -601,6 +604,17 @@ type IngestConfig struct {
 	// DefaultResumableUploadMinBytes (256 MiB); a negative value disables
 	// tus, so every file uses the single-request upload.
 	ResumableUploadMinBytes int64 `yaml:"resumableUploadMinBytes"`
+}
+
+// EffectiveUploadStream resolves the archive method. An explicit
+// ingest.uploadStream wins. With the key absent, an install that has an
+// ingest.archiveRoot keeps NAS mode (false) -- the behaviour it had before
+// upload mode became the default -- and every other install uploads (true).
+func (c IngestConfig) EffectiveUploadStream() bool {
+	if c.UploadStream != nil {
+		return *c.UploadStream
+	}
+	return c.ArchiveRoot == ""
 }
 
 // DefaultResumableUploadMinBytes is IngestConfig.ResumableUploadMinBytes's

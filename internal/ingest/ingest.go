@@ -285,7 +285,7 @@ func (e *Engine) IngestCard(ctx context.Context, cardRoot string) (CardResult, e
 	var dedup dedupState
 	var result CardResult
 	var upload *uploadPass
-	if e.Ingest.UploadStream {
+	if e.Ingest.EffectiveUploadStream() {
 		upload = newUploadPass()
 		upload.hold = uploadHoldFrom(ctx)
 	}

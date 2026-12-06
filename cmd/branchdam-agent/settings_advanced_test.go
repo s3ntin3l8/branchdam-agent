@@ -30,8 +30,6 @@ var dedicatedSetterKeys = map[string]string{
 // that has since gained a setter) is not an error, so sibling issues can
 // land in any order.
 var settingsAllowlist = map[string]string{
-	// Archive method -- #405 makes it settable (with a migration to *bool).
-	"ingest.uploadStream": "#405",
 	// Resolve render-hook Scripts/Utility override -- #410.
 	"integrations.resolve.scriptsDir": "#410",
 }

@@ -789,7 +789,7 @@ func TestDrainTusOldServerLatchesForPass(t *testing.T) {
 func tusEngine(f *tusFake, localRoot string, minBytes int64) *Engine {
 	e := NewEngine(f.client(), "test-agent", config.IngestConfig{
 		LocalEditRoot:           localRoot,
-		UploadStream:            true,
+		UploadStream:            new(true),
 		PathTemplate:            "2026/{original_name}",
 		ResumableUploadMinBytes: minBytes,
 	}, nil)

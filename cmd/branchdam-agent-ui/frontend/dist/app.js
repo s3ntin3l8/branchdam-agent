@@ -1643,15 +1643,15 @@ const SERVER_IDENTITY_FIELDS = [
 
 // storageRequiredNote computes the SAME conditional requirement
 // missingRequiredFields (cmd/branchdam-agent/settings.go) actually applies
-// to ingest.archiveRoot and pathMappings: required unless
-// ingest.uploadStream is on (a queue does not change that) -- see
-// config.example.yaml's own ingest.uploadStream comment. Returns null when
+// to ingest.archiveRoot and pathMappings: required in NAS mode only
+// (sv.UploadStream is the effective ingest.uploadStream; a queue does not
+// change that) -- see config.example.yaml's own ingest.uploadStream
+// comment. Returns null when
 // NOT required for this install (renderTextField/renderPathMappingField
 // then render no "*" marker at all), or the exact reason otherwise, so the
 // tooltip states a real fact about THIS config rather than a static rule
 // every install saw regardless of whether it currently applies (issue
-// #273 -- sv.UploadStream/sv.OfflineQueueConfigured are read-only fields
-// SettingsView didn't carry before that issue; sv.ArchiveRootRequired is
+// #273; sv.ArchiveRootRequired is
 // the exact boolean cmd/branchdam-agent/settings.go's own
 // archiveRootRequired helper computes, so this can never disagree with
 // status.missingFields, the authoritative source for configIncomplete --
@@ -1659,7 +1659,7 @@ const SERVER_IDENTITY_FIELDS = [
 // precomputed answer, it never re-derives the OR itself).
 function storageRequiredNote(sv) {
   if (!sv.ArchiveRootRequired) return null;
-  return "Required — this agent writes directly to local and archive storage (direct-upload mode is off).";
+  return "Required — this agent copies each card to a mounted NAS folder (NAS mode).";
 }
 
 // Field order deliberately puts the working copy folder first: it's
@@ -1681,7 +1681,8 @@ const STORAGE_NAMING_FIELDS = [
     get: (sv) => sv.ArchiveRoot,
     browseDir: true,
     requiredNote: storageRequiredNote,
-    note: "Mounted NAS folder that gets the verified archive copy. Not required if this agent uploads straight to the server instead (config.yaml's ingest.uploadStream).",
+    nasOnly: true,
+    note: "Mounted NAS folder that receives the archive copy. Only used in NAS mode.",
   },
   {
     key: "ingest.cardRoots",
@@ -1718,6 +1719,7 @@ const STORAGE_NAMING_FIELDS = [
     kind: "pathMappings",
     get: (sv) => sv.PathMappingEntries ?? [],
     requiredNote: storageRequiredNote,
+    nasOnly: true,
     note:
       "How branchDAM's server sees your archive folder, e.g. /Volumes/NAS/archive → /data/archive -- " +
       "the archive folder above must fall under one mapping. Separate from the server's own Operator Path " +
@@ -1772,7 +1774,7 @@ function archiveLocationIDFor(sv) {
 // the editor saves its whole list -- so after either one saves, the other
 // is refreshed from the returned SettingsView. Without that, the editor's
 // next save would post its stale list and drop the picker's mapping.
-// renderStorageForm resets both before it builds the fields.
+// renderStorageFields resets both before it builds the fields.
 let refreshCustomMappings = null;
 let refreshArchivePicker = null;
 
@@ -2256,19 +2258,23 @@ function savedStatusText(key, sv) {
 // need to react differently on failure (clearing a password field only on
 // success, reverting a checkbox/select to its prior value on failure)
 // check this instead of assuming the call always "took."
+//
+// onSnapshot, when given, is called with the SettingsView the save
+// returned -- for a field whose save changes what else the form shows
+// (renderArchiveMethodField).
 // pendingSaves holds every saveSetting call still in flight, so a step
 // that must see their result (confirmPruneEnable's minAgeHours) can wait
 // for them first.
 const pendingSaves = new Set();
 
-function saveSetting(key, value, statusEl) {
-  const p = saveSettingNow(key, value, statusEl);
+function saveSetting(key, value, statusEl, onSnapshot) {
+  const p = saveSettingNow(key, value, statusEl, onSnapshot);
   pendingSaves.add(p);
   p.finally(() => pendingSaves.delete(p));
   return p;
 }
 
-async function saveSettingNow(key, value, statusEl) {
+async function saveSettingNow(key, value, statusEl, onSnapshot) {
   const app = getApp();
   if (!app) return false;
   setFieldStatus(statusEl, "Saving…");
@@ -2290,6 +2296,7 @@ async function saveSettingNow(key, value, statusEl) {
       if (key === "tray.statusAddr" && saved !== "Saved") {
         saved += " -- this window reconnects once it has restarted";
       }
+      if (onSnapshot) onSnapshot(sv);
     } catch {
       /* see comment above */
     }
@@ -2799,6 +2806,84 @@ function renderPathMappingField(f, sv) {
   };
   if (f.note) wrap.appendChild(fieldNote(f.note));
   return wrap;
+}
+
+// renderArchiveMethodField is the Storage panel's "Archive method" radio
+// (issue #405): it writes ingest.uploadStream. sv.UploadStream is the
+// effective mode (config.IngestConfig.EffectiveUploadStream), so an install
+// that never set the key still shows the mode it actually runs in. A save
+// re-renders only the fields below it (onModeSaved), from the SettingsView
+// the save returned, so the NAS-only fields and their required markers
+// follow the new mode; the radio row itself is never rebuilt, keeping its
+// "Saved" status visible. A rejected save puts the radio back.
+function renderArchiveMethodField(sv, onModeSaved) {
+  const row = document.createElement("div");
+  row.className = "field-row";
+  row.dataset.key = "ingest.uploadStream";
+
+  const label = document.createElement("label");
+  label.textContent = "Archive method";
+  row.appendChild(label);
+
+  const group = document.createElement("div");
+  group.className = "radio-group";
+  group.setAttribute("role", "radiogroup");
+  group.setAttribute("aria-label", "Archive method");
+
+  const status = document.createElement("span");
+  status.className = "field-status";
+
+  const options = [
+    [true, "Upload to server (recommended)"],
+    [false, "Copy to a mounted NAS folder"],
+  ];
+  const inputs = [];
+  let current = !!sv.UploadStream;
+  for (const [value, text] of options) {
+    const optLabel = document.createElement("label");
+    optLabel.className = "radio-option";
+    const input = document.createElement("input");
+    input.type = "radio";
+    input.name = "archive-method";
+    input.checked = value === current;
+    input.addEventListener("change", async () => {
+      if (!input.checked) return;
+      const ok = await saveSetting("ingest.uploadStream", value, status, (next) => onModeSaved(next));
+      if (ok) {
+        current = value;
+      } else {
+        for (const [i, [v]] of options.entries()) inputs[i].checked = v === current;
+      }
+    });
+    inputs.push(input);
+    optLabel.appendChild(input);
+    optLabel.appendChild(document.createTextNode(" " + text));
+    group.appendChild(optLabel);
+  }
+  row.appendChild(group);
+  row.appendChild(status);
+  return withNote(
+    row,
+    "Upload sends each verified file to the branchDAM server over HTTP -- no NAS mount or path mappings needed. NAS mode copies each card to a mounted NAS folder instead.",
+  );
+}
+
+// renderStorageFields fills container with STORAGE_NAMING_FIELDS for sv,
+// skipping the NAS-only ones (archive folder, path mappings) in upload
+// mode. The working copy folder stays visible in both modes.
+// A field renderer may return null (the Tier-0 dropdown outside NAS mode or
+// without server locations). The picker/custom-mappings refresh hooks are
+// reset first: a re-render after a mode save rebuilds whichever of them the
+// new mode shows.
+function renderStorageFields(container, sv) {
+  container.innerHTML = "";
+  refreshCustomMappings = null;
+  refreshArchivePicker = null;
+  for (const f of STORAGE_NAMING_FIELDS) {
+    if (f.nasOnly && sv.UploadStream) continue;
+    const el = renderStorageField(f, sv);
+    if (el) container.appendChild(el);
+  }
 }
 
 // renderStorageField dispatches STORAGE_NAMING_FIELDS entries by f.kind --
@@ -3333,12 +3418,10 @@ function renderSettingsForm(sv) {
 
   const storageContainer = byId("settings-storage-config");
   storageContainer.innerHTML = "";
-  refreshCustomMappings = null;
-  refreshArchivePicker = null;
-  for (const f of STORAGE_NAMING_FIELDS) {
-    const el = renderStorageField(f, sv);
-    if (el) storageContainer.appendChild(el);
-  }
+  const storageFields = document.createElement("div");
+  storageContainer.appendChild(renderArchiveMethodField(sv, (next) => renderStorageFields(storageFields, next)));
+  storageContainer.appendChild(storageFields);
+  renderStorageFields(storageFields, sv);
 
   const behaviorContainer = byId("settings-behavior-config");
   behaviorContainer.innerHTML = "";

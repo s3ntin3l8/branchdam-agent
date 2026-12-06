@@ -277,7 +277,7 @@ func (s *configSettings) Snapshot() tray.SettingsView {
 		ApplyPending:               s.runner != nil && s.runner.ReconfigurePending(),
 		NodeIndexPath:              cfg.Integrations.NodeIndexPath,
 		NodeIndexPathSet:           cfg.Integrations.NodeIndexPath != "",
-		UploadStream:               cfg.Ingest.UploadStream,
+		UploadStream:               cfg.Ingest.EffectiveUploadStream(),
 		OfflineQueueConfigured:     cfg.QueueDBPath() != "",
 		OfflineQueueEnabled:        cfg.Offline.QueueOn(),
 		ArchiveRootRequired:        archiveRootRequired(cfg),
@@ -425,6 +425,12 @@ func (s *configSettings) validateBoolChange(key string, v bool) error {
 		// Settings window asks before turning prune on), so the setter
 		// stays scriptable over the loopback API.
 		cfg.Prune.Enabled = v
+	case "ingest.uploadStream":
+		// Not a restart key: reload() rebuilds the engine with the new
+		// mode, and Runner.Reconfigure defers that swap until an in-flight
+		// ingest has finished (SettingsView.ApplyPending), so a copy never
+		// changes mode mid-card.
+		cfg.Ingest.UploadStream = new(v)
 	default:
 		// config.Patch does no schema validation of its own -- these three
 		// switches (this one plus validateIntChange/validateStringChange
@@ -890,7 +896,7 @@ func firstBlockingProblem(cfg config.Config) *config.Problem {
 // upload mode the outage fallback is the queued upload (an UPLOAD row for
 // the verified local copy), never the archive-backed offline ingest.
 func archiveRootRequired(cfg config.Config) bool {
-	return !cfg.Ingest.UploadStream
+	return !cfg.Ingest.EffectiveUploadStream()
 }
 
 // missingRequiredFields returns the list of required config fields that
@@ -1169,9 +1175,9 @@ func (s *configSettings) reload() error {
 
 	s.runner.SetArchiveRoot(newCfg.Ingest.ArchiveRoot)
 	s.runner.SetArchiveProber(func(pctx context.Context, root string) bool {
-		return probeArchive(pctx, root, client, newCfg.Ingest.UploadStream)
+		return probeArchive(pctx, root, client, newCfg.Ingest.EffectiveUploadStream())
 	})
-	s.runner.SetUploadMode(newCfg.Ingest.UploadStream)
+	s.runner.SetUploadMode(newCfg.Ingest.EffectiveUploadStream())
 	s.runner.SetOfflineFallback(offlineFallback(newCfg))
 	// Rebuild the server probe against the freshly reloaded client, same
 	// reasoning as the integration syncers below (issue #57): rotating

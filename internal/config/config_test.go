@@ -937,3 +937,25 @@ func TestLoadIngestResumableUploadMinBytes(t *testing.T) {
 		}
 	}
 }
+
+// TestEffectiveUploadStream: an explicit ingest.uploadStream wins; with
+// the key absent an install that has an archiveRoot keeps NAS mode and
+// every other install uploads (issue #405).
+func TestEffectiveUploadStream(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		cfg  IngestConfig
+		want bool
+	}{
+		{"explicit true", IngestConfig{UploadStream: new(true), ArchiveRoot: "/nas"}, true},
+		{"explicit false", IngestConfig{UploadStream: new(false)}, false},
+		{"absent with archiveRoot", IngestConfig{ArchiveRoot: "/nas"}, false},
+		{"absent without archiveRoot", IngestConfig{}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := tc.cfg.EffectiveUploadStream(); got != tc.want {
+				t.Errorf("EffectiveUploadStream() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}

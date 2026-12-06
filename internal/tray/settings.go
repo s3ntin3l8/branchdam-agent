@@ -82,22 +82,20 @@ type SettingsView struct {
 	NodeIndexPath    string
 	NodeIndexPathSet bool
 
-	// UploadStream/OfflineQueueConfigured/ArchiveRootRequired expose the
-	// archive method (ingest.uploadStream, still read-only here -- #405
-	// makes it settable) and whether an offline queue is configured
-	// (offline.queueDbPath, editable as QueueDBPath below), plus the
-	// boolean they jointly decide (issue #273): whether ArchiveRoot/
-	// PathMappingEntries are actually required for THIS install.
-	// ArchiveRootRequired is the exact same boolean
-	// cmd/branchdam-agent/settings.go's missingRequiredFields already
-	// computes (both call the shared archiveRootRequired helper), so the
-	// window's required-marker can never silently drift from
-	// status.missingFields, the authoritative source for configIncomplete.
-	// UploadStream/OfflineQueueConfigured are exposed alongside it so a UI
-	// can explain WHY in a tooltip without re-deriving the condition
-	// itself -- cmd/branchdam-agent-ui/frontend/dist/app.js's
-	// storageRequiredNote. Since the upload queue (issue #404) a queue no
-	// longer makes the archive required in upload mode, so
+	// UploadStream is ingest.uploadStream's effective value
+	// (config.IngestConfig.EffectiveUploadStream: an explicit key wins;
+	// absent, an install with an archiveRoot keeps NAS mode and every
+	// other one uploads). It is editable through SetBool
+	// ("ingest.uploadStream"); a save made during an ingest applies once
+	// that ingest finishes (ApplyPending). OfflineQueueConfigured says
+	// whether an offline queue is configured (offline.queueDbPath,
+	// editable as QueueDBPath below). ArchiveRootRequired
+	// is the exact same boolean cmd/branchdam-agent/settings.go's
+	// missingRequiredFields computes (both call the shared
+	// archiveRootRequired helper), so the window's required-marker can
+	// never silently drift from status.missingFields, the authoritative
+	// source for configIncomplete. Since the upload queue (issue #404) a
+	// queue no longer makes the archive required in upload mode, so
 	// ArchiveRootRequired is just "not upload mode"; OfflineQueueConfigured
 	// says whether a queue path resolved (the default or an explicit one).
 	UploadStream           bool
@@ -324,8 +322,6 @@ type Settings interface {
 	// key of config.Config and fails on one with no setter, except a short
 	// allowlist whose setters belong to other tracked issues:
 	//
-	//   * ingest.uploadStream: the archive method (#405); read-only here
-	//     as SettingsView.UploadStream until then.
 	//   * integrations.resolve.scriptsDir: the Resolve hook folder
 	//     override (#410).
 	//

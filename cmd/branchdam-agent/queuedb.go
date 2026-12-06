@@ -30,7 +30,7 @@ func openQueueDB(path string) (*queue.Store, error) {
 // default existed, gets no offline fallback (offlineFallback). Upload mode
 // never needs it: its outage path is the queued upload.
 func tier0Problem(cfg config.Config) error {
-	if !cfg.Ingest.UploadStream && cfg.QueueDBPathExplicit() && cfg.Offline.Tier0ContainerRoot == "" {
+	if !cfg.Ingest.EffectiveUploadStream() && cfg.QueueDBPathExplicit() && cfg.Offline.Tier0ContainerRoot == "" {
 		return fmt.Errorf("offline.tier0ContainerRoot must be set in config when offline.queueDbPath is set (NAS mode, ingest.uploadStream: false)")
 	}
 	return nil
@@ -41,5 +41,5 @@ func tier0Problem(cfg config.Config) error {
 // mode, a Tier-0 root, and a queue. Upload mode never does -- it queues
 // the upload instead.
 func offlineFallback(cfg config.Config) bool {
-	return !cfg.Ingest.UploadStream && cfg.Offline.Tier0ContainerRoot != "" && cfg.QueueDBPath() != ""
+	return !cfg.Ingest.EffectiveUploadStream() && cfg.Offline.Tier0ContainerRoot != "" && cfg.QueueDBPath() != ""
 }
