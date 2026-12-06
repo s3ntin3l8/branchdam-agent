@@ -1151,6 +1151,44 @@ func TestIngestTusInterruptRowFailureDeletes(t *testing.T) {
 	}
 }
 
+// TestIngestTusInterruptKeepCopyFailureDeletes: when the verified copy cannot
+// be placed (the edit root is read-only), no row can take the URL, so the
+// upload is DELETEd and the file fails.
+func TestIngestTusInterruptKeepCopyFailureDeletes(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("directory permissions are not enforced for root")
+	}
+	base := t.TempDir()
+	localRoot := filepath.Join(base, "local")
+	ro := filepath.Join(base, "readonly")
+	if err := os.MkdirAll(ro, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(ro, 0o700) })
+	tmp := filepath.Join(localRoot, ".IMG_0001.JPG.branchdam-agent-tmp")
+	if err := os.MkdirAll(localRoot, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(tmp, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store, _ := openUploadQueue(t)
+	f := newTusFake(t)
+	e := tusQueueEngine(f, localRoot, store)
+	upErr := &tusInterruptedError{err: branchdam.ErrTusUploadGone, url: f.srv.URL + "/api/v1/agent/uploads/tus/up1"}
+	it := uploadItem{srcPath: filepath.Join(base, "card", "IMG_0001.JPG"), deferredLocalPath: filepath.Join(ro, "sub", "IMG_0001.JPG")}
+	fr := e.keepUnsentCopy(context.Background(), FileResult{}, it, tmp, upErr)
+	if fr.Err == nil || fr.Queued {
+		t.Fatalf("Err = %v Queued = %v, want a failed file", fr.Err, fr.Queued)
+	}
+	if f.count("DELETE up1") != 1 {
+		t.Fatalf("requests = %v, want the upload DELETEd", f.log)
+	}
+	if rows := allRows(t, store); len(rows) != 0 {
+		t.Fatalf("rows = %+v, want none", rows)
+	}
+}
+
 // TestIngestTusFatalRejectionQueuesNothing: a fatal rejection mid-upload
 // still DELETEs the upload, fails the file and writes no row.
 func TestIngestTusFatalRejectionQueuesNothing(t *testing.T) {
