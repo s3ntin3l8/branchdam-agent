@@ -28,11 +28,8 @@ var dedicatedSetterKeys = map[string]string{
 // does not edit yet, each with the reason. Keep it short: a key belongs
 // here only while a tracked issue owns its setter. A stale entry (a key
 // that has since gained a setter) is not an error, so sibling issues can
-// land in any order.
-var settingsAllowlist = map[string]string{
-	// Resolve render-hook Scripts/Utility override -- #410.
-	"integrations.resolve.scriptsDir": "#410",
-}
+// land in any order. Currently empty (#410 was the last entry).
+var settingsAllowlist = map[string]string{}
 
 // yamlLeafKeys walks t's yaml-tagged fields, recursing into nested structs,
 // and returns every leaf key in dotted form with its Go type. A slice of
@@ -364,5 +361,49 @@ func TestSnapshotPruneMinAgeHoursEffectiveDefault(t *testing.T) {
 	sv := newConfigSettings(path, cfg, runner).Snapshot()
 	if sv.PruneMinAgeHours != 0 || sv.PruneMinAgeHoursEffective != 24 {
 		t.Errorf("PruneMinAgeHours = %d, PruneMinAgeHoursEffective = %d, want 0 and 24", sv.PruneMinAgeHours, sv.PruneMinAgeHoursEffective)
+	}
+}
+
+// TestResolveScriptsDirSetString: an existing directory (or empty, meaning
+// auto-detect) is persisted; a missing path or a file is rejected and
+// config.yaml is left byte-for-byte unchanged (#410).
+func TestResolveScriptsDirSetString(t *testing.T) {
+	path, cfg, runner := settingsTestFixture(t)
+	s := newConfigSettings(path, cfg, runner)
+	dir := t.TempDir()
+	file := filepath.Join(dir, "a-file")
+	if err := os.WriteFile(file, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{filepath.Join(dir, "missing"), file} {
+		if err := s.SetString("integrations.resolve.scriptsDir", bad); err == nil {
+			t.Errorf("SetString(%q) accepted, want an error", bad)
+		}
+	}
+	after, _ := os.ReadFile(path)
+	if string(before) != string(after) {
+		t.Errorf("config.yaml changed by rejected values:\n%s", after)
+	}
+
+	if err := s.SetString("integrations.resolve.scriptsDir", dir); err != nil {
+		t.Fatalf("existing directory rejected: %v", err)
+	}
+	onDisk, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := onDisk.Integrations.Resolve.ScriptsDir; got != dir {
+		t.Errorf("scriptsDir on disk = %q, want %q", got, dir)
+	}
+	if got := s.Snapshot().ResolveScriptsDir; got != dir {
+		t.Errorf("SettingsView.ResolveScriptsDir = %q, want %q", got, dir)
+	}
+	if err := s.SetString("integrations.resolve.scriptsDir", ""); err != nil {
+		t.Errorf("empty (auto-detect) rejected: %v", err)
 	}
 }
