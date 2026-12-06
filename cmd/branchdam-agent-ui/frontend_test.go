@@ -51,8 +51,8 @@ const setFieldStatus = () => {};
 const refreshEnabledByID = () => {};
 const savedStatusText = () => "Saved";
 `)
-	// Use app.js's real tier constants, so a rename or a changed tier
-	// string fails here instead of rendering an empty dropdown.
+	// Use app.js's real tier constants, so a removed or renamed declaration
+	// fails here; the script below pins their wire values.
 	for _, c := range []string{"TIER3", "TIER0"} {
 		m := regexp.MustCompile(`(?m)^const ` + c + ` = .*;$`).FindString(src)
 		if m == "" {
@@ -65,6 +65,9 @@ const savedStatusText = () => "Saved";
 	}
 	b.WriteString(`
 const assert = require("node:assert");
+// Pin the wire contract: the fixture below is built from the constants.
+assert.strictEqual(TIER0, "TIER0_LOCAL_STAGING");
+assert.strictEqual(TIER3, "TIER3_MASTER_ARCHIVE");
 const sv = { UploadStream: false, Tier0ContainerRoot: "", ServerLocations: [
   { ID: 5, Name: "staging", Tier: TIER0, RootPath: "/storage/staging", ReadOnly: true },
   { ID: 4, Name: "old", Tier: TIER3, RootPath: "/storage/old", ReadOnly: true },
