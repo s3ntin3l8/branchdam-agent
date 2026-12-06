@@ -588,12 +588,14 @@ func (s *configSettings) validateStringChange(key, v string) error {
 		// it must be an existing directory: the installer writes into it
 		// and does not create it.
 		if v != "" {
-			// Only an absolute path with no ".." segment reaches the
+			// Only an absolute path with no ".." substring reaches the
 			// filesystem. Do not drop this as redundant with the stat
-			// below: it is the sanitizer that closed CodeQL
-			// go/path-injection alert #23 on that os.Stat. The value is operator-typed (or picked in the
-			// Browse dialog) and is stat'ed, never joined onto another
-			// root, so a traversal segment has no legitimate use.
+			// below: it is the sanitizer that closed CodeQL go/path-injection
+			// alert #23 on that os.Stat. It is deliberately stricter than a
+			// segment check, so a real folder named "Resolve..backup" is
+			// refused too. The value is operator-typed (or picked in the
+			// Browse dialog) and is stat'ed, never joined onto another root,
+			// so a traversal segment has no legitimate use.
 			if !filepath.IsAbs(v) || strings.Contains(v, "..") {
 				return fmt.Errorf("integrations.resolve.scriptsDir %q must be an absolute path without \"..\"", v)
 			}
