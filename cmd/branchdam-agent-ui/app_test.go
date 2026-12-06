@@ -1047,6 +1047,7 @@ func TestCategoryPanelsGroupSettingsWithTheirStatus(t *testing.T) {
 		{"panel-integrations", "settings-integrations-config", []string{"integrations-body", "hooks-body"}},
 		{"panel-behavior", "settings-behavior-config", nil},
 		{"panel-selfupdate", "settings-selfupdate-config", []string{"selfupdate-body"}},
+		{"panel-advanced", "settings-advanced-config", nil},
 	}
 
 	mainEnd := strings.Index(body, "</main>")
@@ -1606,5 +1607,118 @@ func TestIngestRendersQueuedCount(t *testing.T) {
 		if !strings.Contains(body, want) {
 			t.Errorf("frontend/dist/app.js no longer renders %q", want)
 		}
+	}
+}
+
+// TestPruneEnableRequiresConfirmation pins issue #408's rule for the
+// Advanced section: ticking "Prune verified local mirrors" (prune.enabled)
+// asks first, through the native dialog, stating the effective
+// minAgeHours and that verified local mirrors are deleted -- and a
+// cancelled confirmation never reaches SetSetting. The setter itself has
+// no confirmation, so this frontend gate is the only one. There is no JS
+// test harness in this repo (see TestIntegrationBlockWritesSyncTimeoutKey),
+// so this checks the wiring in the source: the descriptor carries the
+// confirm hook, renderCheckboxField awaits it before saveSetting and
+// returns on a refusal, and confirmPruneEnable asks unconditionally (not
+// through confirmDestructive, which tray.confirmDestructive can switch
+// off) with the fresh effective hours in the message.
+func TestPruneEnableRequiresConfirmation(t *testing.T) {
+	src, err := os.ReadFile("frontend/dist/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A Windows checkout (core.autocrlf) has CRLF line endings; the
+	// "\n}\n" function terminator below needs LF.
+	body := strings.ReplaceAll(string(src), "\r\n", "\n")
+
+	descRe := regexp.MustCompile(`key: "prune\.enabled",[^}]*?confirm: confirmPruneEnable,`)
+	if !descRe.MatchString(body) {
+		t.Error(`ADVANCED_GROUPS' prune.enabled descriptor must carry confirm: confirmPruneEnable`)
+	}
+
+	start := strings.Index(body, "function renderCheckboxField(")
+	if start == -1 {
+		t.Fatal("app.js: could not find `function renderCheckboxField(`")
+	}
+	end := strings.Index(body[start:], "\nfunction ")
+	if end == -1 {
+		t.Fatal("app.js: could not find the end of renderCheckboxField")
+	}
+	cb := body[start : start+end]
+	confirmIdx := strings.Index(cb, "if (f.confirm && input.checked && !(await f.confirm())) {")
+	saveIdx := strings.Index(cb, "await saveSetting(f.key, input.checked, status)")
+	if confirmIdx == -1 || saveIdx == -1 || confirmIdx > saveIdx {
+		t.Fatal("renderCheckboxField must await f.confirm() for a newly ticked box before saveSetting")
+	}
+	refusal := cb[confirmIdx:saveIdx]
+	if !strings.Contains(refusal, "input.checked = previous;") || !strings.Contains(refusal, "return;") {
+		t.Error("a refused confirmation must revert the checkbox and return without saving")
+	}
+
+	start = strings.Index(body, "async function confirmPruneEnable(")
+	if start == -1 {
+		t.Fatal("app.js: could not find `async function confirmPruneEnable(`")
+	}
+	end = strings.Index(body[start:], "\n}\n")
+	if end == -1 {
+		t.Fatal("app.js: could not find the end of confirmPruneEnable")
+	}
+	fn := body[start : start+end]
+	waitIdx := strings.Index(fn, "await Promise.allSettled([...pendingSaves]);")
+	readIdx := strings.Index(fn, "app.SettingsJSON()")
+	if waitIdx == -1 || readIdx == -1 || waitIdx > readIdx {
+		t.Error("confirmPruneEnable must wait for in-flight saves (pendingSaves) before reading minAgeHours")
+	}
+	for _, want := range []string{"app.SettingsJSON()", "sv.PruneMinAgeHoursEffective", "app.ConfirmAction(", "${hours} hours", "verified local mirrors", "return false;"} {
+		if !strings.Contains(fn, want) {
+			t.Errorf("confirmPruneEnable must contain %q", want)
+		}
+	}
+	if strings.Contains(fn, "confirmDestructive(") || strings.Contains(fn, "ConfirmDestructive") {
+		t.Error("confirmPruneEnable must ask regardless of tray.confirmDestructive")
+	}
+}
+
+// TestTextListTrimsBeforeSeen pins renderTextListField's rule that seen
+// holds exactly what is saved: commit() trims values before recording them
+// as seen, and a row's change handler stores the trimmed input. Otherwise
+// a row typed as " CARD " is saved trimmed, read back as "CARD", missing
+// from seen, and re-added by mergeUnseen as a duplicate. Like
+// TestPruneEnableRequiresConfirmation this checks the source wiring, since
+// there is no JS test harness in this repo.
+func TestTextListTrimsBeforeSeen(t *testing.T) {
+	src, err := os.ReadFile("frontend/dist/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := strings.ReplaceAll(string(src), "\r\n", "\n")
+
+	start := strings.Index(body, "function renderTextListField(")
+	if start == -1 {
+		t.Fatal("app.js: could not find `function renderTextListField(`")
+	}
+	end := strings.Index(body[start:], "\n}\n")
+	if end == -1 {
+		t.Fatal("app.js: could not find the end of renderTextListField")
+	}
+	fn := body[start : start+end]
+
+	cStart := strings.Index(fn, "function commit() {")
+	if cStart == -1 {
+		t.Fatal("renderTextListField: could not find `function commit() {`")
+	}
+	cEnd := strings.Index(fn[cStart:], "\n  }\n")
+	if cEnd == -1 {
+		t.Fatal("renderTextListField: could not find the end of commit()")
+	}
+	commit := fn[cStart : cStart+cEnd]
+	trimIdx := strings.Index(commit, "values = values.map((v) => v.trim());")
+	seenIdx := strings.Index(commit, "for (const v of values) seen.add(v);")
+	if trimIdx == -1 || seenIdx == -1 || trimIdx > seenIdx {
+		t.Error("commit() must trim values before adding them to seen")
+	}
+
+	if !strings.Contains(fn, "values[i] = input.value.trim();") {
+		t.Error("a row's change handler must store the trimmed input value")
 	}
 }

@@ -151,7 +151,8 @@ field) -- see `docs/tray-settings-inventory.md`. The fields listed in
 `settings.go`'s own audit comment block (`ingest.pollIntervalSecs`, `prune.*`, `offline.*`,
 `selfUpdate.repo`, `tray.statusAddr`, `ingest.exiftoolPath`) remained hand-edit only, unchanged by
 this PR. (`pathMappings` and `offline.tier0ContainerRoot` have since graduated to the Settings
-window in #407 -- see `docs/tray-settings-inventory.md`.)
+window in #407, and issue #408 made the rest editable in the Settings window's Advanced panel, with a
+list editor for `ingest.autoImportPaths` -- see `docs/tray-settings-inventory.md`.)
 
 The embedded status page used to also render an "Integrations" section (per-integration
 enabled/dry-run config state joined by ID against the last sync summary) and a "DaVinci Resolve

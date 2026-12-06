@@ -82,18 +82,12 @@ type SettingsView struct {
 	NodeIndexPath    string
 	NodeIndexPathSet bool
 
-	// UploadStream/OfflineQueueConfigured/ArchiveRootRequired surface two
-	// hand-edit-only config keys (ingest.uploadStream, offline.queueDbPath
-	// -- see docs/tray-settings-inventory.md's "Fields deliberately
-	// hand-edit only" section) read-only, plus the boolean they jointly
-	// decide (issue #273). Neither key gets a setter here -- both have
-	// real operational consequences (switching upload mode or moving the
-	// queue DB file mid-run) that keep them out of this window's editable
-	// form -- but a settings window needs SOME way to tell whether
-	// ArchiveRoot/PathMappingEntries are actually required for THIS
-	// install, rather than showing every install the same static "*
-	// required unless direct-upload mode is on with no offline queue"
-	// prose regardless of whether that condition currently applies.
+	// UploadStream/OfflineQueueConfigured/ArchiveRootRequired expose the
+	// archive method (ingest.uploadStream, still read-only here -- #405
+	// makes it settable) and whether an offline queue is configured
+	// (offline.queueDbPath, editable as QueueDBPath below), plus the
+	// boolean they jointly decide (issue #273): whether ArchiveRoot/
+	// PathMappingEntries are actually required for THIS install.
 	// ArchiveRootRequired is the exact same boolean
 	// cmd/branchdam-agent/settings.go's missingRequiredFields already
 	// computes (both call the shared archiveRootRequired helper), so the
@@ -125,6 +119,35 @@ type SettingsView struct {
 	// window can pre-select the matching Tier-0 location
 	// (SetTier0Location).
 	Tier0ContainerRoot string
+
+	// The Settings window's Advanced section (issue #408). Each mirrors its
+	// config key verbatim -- 0 means "unset, use the default" exactly as it
+	// does in config.yaml -- and is written through SetBool/SetInt/
+	// SetString/SetStringSlice under the dotted key named on each line.
+	PollIntervalSecs        int    // ingest.pollIntervalSecs
+	PreflightTimeoutSecs    int    // ingest.preflightTimeoutSecs (-1 disables)
+	ResumableUploadMinBytes int64  // ingest.resumableUploadMinBytes (-1 disables)
+	ExiftoolPath            string // ingest.exiftoolPath
+	// AutoImportPaths is ingest.autoImportPaths: volume paths or labels
+	// that skip the card-detection prompt. Also appended to by the
+	// IngestGate's "Always auto-import" answer.
+	AutoImportPaths         []string
+	StrictConfigPermissions bool   // strictConfigPermissions
+	QueueDBPath             string // offline.queueDbPath (restart required)
+	// Tier0ContainerRootSet reports whether offline.tier0ContainerRoot is
+	// set -- in NAS mode the setter refuses a queueDbPath without it, and
+	// the window says so up front.
+	Tier0ContainerRootSet bool
+	DrainIntervalSecs     int  // offline.drainIntervalSecs (restart required)
+	PruneEnabled          bool // prune.enabled (restart required when switched on)
+	PruneMinAgeHours      int  // prune.minAgeHours as configured
+	// PruneMinAgeHoursEffective is the grace period prune actually applies
+	// (PruneMinAgeHours, or its 24h default when unset) -- what the
+	// window's "turn prune on" confirmation states.
+	PruneMinAgeHoursEffective int
+	PruneIntervalMinutes      int    // prune.intervalMinutes (restart required)
+	SelfUpdateRepo            string // selfUpdate.repo (restart required)
+	StatusAddr                string // tray.statusAddr (restart required)
 
 	// Integrations is CONFIG state only, ordered to match the compile-time
 	// Integrations() registry -- paired with Runner's own
@@ -290,52 +313,24 @@ type Settings interface {
 	// issue #31's minimum bar: an operator can always find and hand-edit
 	// config.yaml, even for fields this menu doesn't expose a dialog for.
 	//
-	// Hand-edit only, on purpose (issue #110 / audit F-14 inventory).
-	// The list below enumerates every config field intentionally NOT
-	// surfaced by SettingsView, with the reason for each. Fields graduate
-	// to SettingsView as their M5/E3 sub-issue lands -- see
-	// docs/tray-settings-inventory.md for the per-field tracking table.
-	// When a field graduates, remove the matching entry below in the
-	// same PR so this comment and the inventory doc never disagree.
+	// Hand-edit only: none beyond the allowlist below (issue #408). Every
+	// other config.yaml key is editable from the Settings window, through SetBool/SetInt/SetString/
+	// SetStringSlice (validated per key by cmd/branchdam-agent's
+	// validate*Change before config.Patch) or a dedicated setter
+	// (SetPathMappings, SetArchiveMapping, SetTier0Location,
+	// SetIntegrationPath, SetIntegrationRewrites, Pair).
+	// config.yaml stays the source of truth and stays hand-editable.
+	// cmd/branchdam-agent's TestEveryConfigKeyIsSettable walks every yaml
+	// key of config.Config and fails on one with no setter, except a short
+	// allowlist whose setters belong to other tracked issues:
 	//
-	//   * ingest.pollIntervalSecs: low-frequency knob (applied on
-	//     reload, like the engine); not worth a menu slot. Operators
-	//     adjust via OpenConfigFile.
-	//   * prune.* (enabled, minAgeHours, intervalMinutes): destructive
-	//     subcommand gating; the hand-edit gate is the audit trail.
-	//     Toggles here would let a stray click disable a safety check.
-	//   * offline.* (queueEnabled, queueDbPath, drainIntervalSecs): same
-	//     shape -- changing the SQLite path mid-run breaks in-flight drain
-	//     state, and drainIntervalSecs is a tuning knob operators rarely
-	//     touch. offline.tier0ContainerRoot graduated (issue #407): it is
-	//     picked from the server's Tier-0 locations via SetTier0Location.
-	//     It is read per offline ingest and recorded on each queue row, so
-	//     a reload applies it to the next ingest without breaking rows
-	//     already queued.
-	//     Issue #273 (read-only, not editable): queueDbPath's SET-ness
-	//     graduated as SettingsView.OfflineQueueConfigured -- the path
-	//     value itself still never reaches SettingsView. queueEnabled
-	//     (issue #404, default on; false turns the queue off) is
-	//     restart-only, like queueDbPath.
-	//   * ingest.uploadStream: switches filesystem dual-write vs. direct
-	//     HTTP upload; a mid-run change has real consequences (an
-	//     in-flight ingest built its writer set from whichever mode was
-	//     active at IngestCard call time), so it stays hand-edit only.
-	//     Issue #273 (read-only, not editable): graduated as
-	//     SettingsView.UploadStream.
-	//   * selfUpdate.repo: a typo in the "owner/name" slug causes the
-	//     next update check to fetch from a non-existent or wrong
-	//     repo; the hand-edit gate (with a selfupdate log line naming
-	//     the resolved repo on every check) is the safety net.
-	//   * tray.statusAddr: loopback bind address; a non-loopback
-	//     value here would expose the unauthenticated status page on
-	//     the network. Restart-only and intentionally hand-edit.
-	//   * ingest.exiftoolPath: overrides which exiftool binary the
-	//     pooled subprocess manager (internal/exiftool.Pool) invokes;
-	//     empty (the default) resolves "exiftool" through PATH. A
-	//     rarely-touched operator override, not worth a menu slot --
-	//     OpenConfigFile is the path for the (uncommon) machine with
-	//     more than one exiftool install.
+	//   * ingest.uploadStream: the archive method (#405); read-only here
+	//     as SettingsView.UploadStream until then.
+	//   * integrations.resolve.scriptsDir: the Resolve hook folder
+	//     override (#410).
+	//
+	// See docs/tray-settings-inventory.md. Remove an entry from both
+	// places in the PR that adds its setter.
 	OpenConfigFile() error
 	RevealConfigFolder() error
 }

@@ -30,6 +30,17 @@ import (
 // pattern), so this lives at the point of use.
 const defaultMinAgeHours = 24
 
+// EffectiveMinAgeHours resolves a configured prune.minAgeHours to the
+// grace period Pass actually applies: the value itself, or
+// defaultMinAgeHours when it is <= 0. The Settings window states this
+// resolved value in its "turn prune on" confirmation.
+func EffectiveMinAgeHours(configured int) int {
+	if configured <= 0 {
+		return defaultMinAgeHours
+	}
+	return configured
+}
+
 // nodeStatusBatchSize chunks NodeUUID lookups to stay under the server's
 // own per-request cap (branchDAM's agentNodeStatusMaxUUIDs: 400 now, 200
 // on older servers, so 200 works against both).
@@ -102,10 +113,7 @@ type Stats struct {
 func Pass(ctx context.Context, w io.Writer, client *branchdam.Client, store *queue.Store, cfg config.Config, now time.Time, dryRun bool) (Stats, error) {
 	var stats Stats
 
-	minAgeHours := cfg.Prune.MinAgeHours
-	if minAgeHours <= 0 {
-		minAgeHours = defaultMinAgeHours
-	}
+	minAgeHours := EffectiveMinAgeHours(cfg.Prune.MinAgeHours)
 	minAgeSecs := int64(minAgeHours) * 3600
 
 	resolvedRoot, err := filepath.EvalSymlinks(cfg.Ingest.LocalEditRoot)

@@ -23,7 +23,7 @@
          the 5s poll) by showCategory's own call to it. -->
     <div id="setup-banner"></div>
     <!-- Hoisted here (out of any one panel) because loadSettings() fills
-         all five config panels from a single fetch -- a load failure needs
+         all six config panels from a single fetch -- a load failure needs
          to be visible no matter which category the operator has open. -->
     <div id="settings-error"></div>
   </header>
@@ -41,6 +41,7 @@
       <button type="button" class="nav-item" data-panel="panel-integrations" aria-controls="panel-integrations">Integrations</button>
       <button type="button" class="nav-item" data-panel="panel-behavior" aria-controls="panel-behavior">Behavior</button>
       <button type="button" class="nav-item" data-panel="panel-selfupdate" aria-controls="panel-selfupdate">Self-update</button>
+      <button type="button" class="nav-item" data-panel="panel-advanced" aria-controls="panel-advanced">Advanced</button>
     </nav>
 
     <!-- Every panel stays in the DOM at all times (app.js's showCategory
@@ -147,6 +148,14 @@
           <h2>Update status</h2>
           <p class="section-intro">The installed version, and whether a newer one is ready.</p>
           <div id="selfupdate-body"></div>
+        </section>
+      </div>
+
+      <div class="panel" id="panel-advanced">
+        <section id="sec-settings-advanced">
+          <h2>Advanced</h2>
+          <p class="section-intro">Tuning, the offline queue, prune, and where the agent fetches updates and listens. Everything here is also in config.yaml, which you can still edit by hand.</p>
+          <div id="settings-advanced-config"></div>
         </section>
       </div>
     </main>
