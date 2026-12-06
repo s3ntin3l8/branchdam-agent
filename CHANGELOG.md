@@ -1,5 +1,25 @@
 # Changelog
 
+## [1.21.0](https://github.com/s3ntin3l8/branchdam-agent/compare/v1.20.0...v1.21.0) (2026-12-06)
+
+
+### Features
+
+* **ingest:** choose the target Tier-3 archive for uploads ([7f2affd](https://github.com/s3ntin3l8/branchdam-agent/commit/7f2affdcb81a893ae3a3ce59e926449fa983d840))
+* **ingest:** make upload mode the default and choosable in Settings ([92e2126](https://github.com/s3ntin3l8/branchdam-agent/commit/92e2126ea0e56b460519cd317d9b8cbb1e180325))
+* **ingest:** queue uploads when the server is unreachable ([a0d57d2](https://github.com/s3ntin3l8/branchdam-agent/commit/a0d57d2f68cb0a022f566e5d4441606f4478381b))
+* **ui:** edit every config setting in the Settings window ([5ebd49f](https://github.com/s3ntin3l8/branchdam-agent/commit/5ebd49f3a05da7b914970552d5f8fc5aafacc8e4))
+* **ui:** pick the server location for NAS mode path mappings ([ba47a71](https://github.com/s3ntin3l8/branchdam-agent/commit/ba47a714a41beb4fcbf408015dd663d54da1865e))
+* **ui:** set the DaVinci Resolve scripts folder in the Settings window ([0ae3cae](https://github.com/s3ntin3l8/branchdam-agent/commit/0ae3caeb3766c9168672cc66acba137ac3f35c98))
+
+
+### Bug Fixes
+
+* **ingest:** resume an interrupted tus upload from the drain instead of restarting it ([951c5a7](https://github.com/s3ntin3l8/branchdam-agent/commit/951c5a727061f7b742f9d3fec24a6926b1c9d6ae))
+* **tray:** apply archive-mode runner flags with the deferred engine swap ([1673e9f](https://github.com/s3ntin3l8/branchdam-agent/commit/1673e9f543ba0bccd6d105b4821f61e275b77aa8))
+* **ui:** let the Tier-0 picker select a read-only Tier-0 location ([648aaf7](https://github.com/s3ntin3l8/branchdam-agent/commit/648aaf7285c0fbc8910fae407f9eff830b24cd81))
+* **ui:** reach the tray at its bound status address after tray.statusAddr changes ([05a25c6](https://github.com/s3ntin3l8/branchdam-agent/commit/05a25c600867100d28929cd24ca708d9922bcd79))
+
 ## [1.20.0](https://github.com/s3ntin3l8/branchdam-agent/compare/v1.19.0...v1.20.0) (2026-12-04)
 
 
