@@ -3562,7 +3562,7 @@ function renderSettingsForm(sv) {
         get: (s) => s.ResolveScriptsDir,
         browseDir: true,
         placeholder: () => "(auto-detect)",
-        note: "Where the DaVinci Resolve render hook is installed (its Scripts/Utility folder). Empty auto-detects it; set this if Resolve is installed somewhere unusual. Must be an existing folder.",
+        note: "Where the DaVinci Resolve render hook is installed (its Scripts/Utility folder). Empty auto-detects it; set this if Resolve is installed somewhere unusual. Must be an existing folder the agent can write to.",
       },
       sv,
     ),

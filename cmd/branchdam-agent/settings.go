@@ -607,6 +607,15 @@ func (s *configSettings) validateStringChange(key, v string) error {
 			if !fi.IsDir() {
 				return fmt.Errorf("integrations.resolve.scriptsDir %q is not a directory", v)
 			}
+			// The installer writes into it: refuse a folder the agent cannot
+			// write (e.g. the macOS system-wide Resolve folder) now, not at
+			// the next "Install / update render hook".
+			probe, err := os.CreateTemp(v, ".branchdam-write-check-*")
+			if err != nil {
+				return fmt.Errorf("integrations.resolve.scriptsDir %q must be writable by the agent: %w", v, err)
+			}
+			_ = probe.Close()
+			_ = os.Remove(probe.Name())
 		}
 		cfg.Integrations.Resolve.ScriptsDir = v
 	case "selfUpdate.repo":

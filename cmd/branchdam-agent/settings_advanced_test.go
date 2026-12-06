@@ -385,6 +385,15 @@ func TestResolveScriptsDirSetString(t *testing.T) {
 			t.Errorf("SetString(%q) accepted, want an error", bad)
 		}
 	}
+	if os.Getuid() != 0 && runtime.GOOS != "windows" {
+		ro := filepath.Join(dir, "readonly")
+		if err := os.Mkdir(ro, 0o500); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.SetString("integrations.resolve.scriptsDir", ro); err == nil {
+			t.Errorf("SetString(%q) accepted an unwritable folder", ro)
+		}
+	}
 	after, _ := os.ReadFile(path)
 	if string(before) != string(after) {
 		t.Errorf("config.yaml changed by rejected values:\n%s", after)
