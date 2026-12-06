@@ -86,8 +86,9 @@ type SettingsView struct {
 	// (config.IngestConfig.EffectiveUploadStream: an explicit key wins;
 	// absent, an install with an archiveRoot keeps NAS mode and every
 	// other one uploads). It is editable through SetBool
-	// ("ingest.uploadStream"); a save made during an ingest applies once
-	// that ingest finishes (ApplyPending). OfflineQueueConfigured says
+	// ("ingest.uploadStream"); a save made during an ingest swaps the
+	// engine once that ingest finishes (ApplyPending), though the runner's
+	// mode flags apply at once (#416). OfflineQueueConfigured says
 	// whether an offline queue is configured (offline.queueDbPath,
 	// editable as QueueDBPath below). ArchiveRootRequired
 	// is the exact same boolean cmd/branchdam-agent/settings.go's

@@ -429,7 +429,10 @@ func (s *configSettings) validateBoolChange(key string, v bool) error {
 		// Not a restart key: reload() rebuilds the engine with the new
 		// mode, and Runner.Reconfigure defers that swap until an in-flight
 		// ingest has finished (SettingsView.ApplyPending), so a copy never
-		// changes mode mid-card.
+		// changes engine mid-card. The runner's mode flags (SetUploadMode
+		// and friends) still apply at once, so an ingest starting right
+		// around a save can pair them with the other engine -- as it could
+		// for a hand-edited reload (#416).
 		cfg.Ingest.UploadStream = new(v)
 	default:
 		// config.Patch does no schema validation of its own -- these three
