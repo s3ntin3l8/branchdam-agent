@@ -156,3 +156,30 @@ func TestGenerateRemovesStaleAddr(t *testing.T) {
 		t.Errorf("ReadAddr after Generate = %v, want not-exist", err)
 	}
 }
+
+func TestGenerateSurvivesAddrRemovalFailure(t *testing.T) {
+	withXDGStateHome(t)
+	p, err := addrPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A non-empty directory at the path makes os.Remove fail.
+	if err := os.MkdirAll(filepath.Join(p, "x"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	tok, err := Generate()
+	if err != nil || tok == "" {
+		t.Fatalf("Generate = %q, %v; want a token despite the removal failure", tok, err)
+	}
+}
+
+func TestIsLoopbackAddr(t *testing.T) {
+	for addr, want := range map[string]bool{
+		"127.0.0.1:38080": true, "[::1]:1": true, "localhost:5": true,
+		"0.0.0.0:38080": false, "192.0.2.1:1": false, "127.0.0.1": false, ":80": false, "": false,
+	} {
+		if got := IsLoopbackAddr(addr); got != want {
+			t.Errorf("IsLoopbackAddr(%q) = %v, want %v", addr, got, want)
+		}
+	}
+}

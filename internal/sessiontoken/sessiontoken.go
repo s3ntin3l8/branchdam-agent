@@ -10,6 +10,8 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"log/slog"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -41,9 +43,11 @@ func Generate() (string, error) {
 	}
 	// A bound-address file surviving a crashed predecessor must not steer
 	// clients (and this fresh token) to its old address; the tray rewrites
-	// it once it has bound.
+	// it once it has bound. Best-effort: a locked file (Windows sharing
+	// violation, AV) must not disable the API auth this token provides,
+	// and the post-Listen WriteAddr replaces stale content anyway.
 	if err := RemoveAddr(); err != nil {
-		return "", err
+		slog.Warn("could not remove a stale bound-status-address file", "err", err)
 	}
 	return token, nil
 }
@@ -200,4 +204,19 @@ func addrPath() (string, error) {
 		return "", fmt.Errorf("sessiontoken: locate directory: %w", err)
 	}
 	return filepath.Join(filepath.Dir(logPath), AddrFileName), nil
+}
+
+// IsLoopbackAddr reports whether addr is a host:port naming this machine
+// (localhost or a loopback IP). Clients check it before sending the session
+// token to a dial target read from status.addr.
+func IsLoopbackAddr(addr string) bool {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil || host == "" || port == "" {
+		return false
+	}
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }

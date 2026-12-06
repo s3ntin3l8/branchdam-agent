@@ -77,7 +77,10 @@ func runDeepLinkPair(configFlag, rawURL string, timeout time.Duration) int {
 		return fail("load config: " + err.Error())
 	}
 
-	switch err := deepLinkForward(cfg.Tray.StatusAddrOrDefault(), rawURL); {
+	// Prefer the address the running tray bound over config.yaml's, which
+	// a tray.statusAddr edit moves ahead of the restart that rebinds it.
+	trayAddr, _ := sessiontoken.ResolveAddr(func() (string, error) { return cfg.Tray.StatusAddrOrDefault(), nil })
+	switch err := deepLinkForward(trayAddr, rawURL); {
 	case err == nil:
 		return 0 // the tray confirms, pairs, and notifies.
 	case !errors.Is(err, errNoTray):

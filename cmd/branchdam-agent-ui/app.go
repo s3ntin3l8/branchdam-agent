@@ -783,7 +783,16 @@ var messageDialogFunc = runtime.MessageDialog
 // operator's own config already points at rather than assuming the
 // default loopback port.
 func statusServerAddr() (string, error) {
-	return sessiontoken.ResolveAddr(configStatusAddr)
+	addr, err := sessiontoken.ResolveAddr(configStatusAddr)
+	if err != nil {
+		return "", err
+	}
+	// The session token and /api/settings (which returns the API key) go
+	// to this address: refuse a non-loopback one, as the MCP client does.
+	if !sessiontoken.IsLoopbackAddr(addr) {
+		return config.DefaultStatusAddr, nil
+	}
+	return addr, nil
 }
 
 // configStatusAddr is the fallback when no tray has recorded its bound
