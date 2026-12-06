@@ -604,6 +604,11 @@ type IngestConfig struct {
 	// DefaultResumableUploadMinBytes (256 MiB); a negative value disables
 	// tus, so every file uses the single-request upload.
 	ResumableUploadMinBytes int64 `yaml:"resumableUploadMinBytes"`
+	// UploadTargetLocationID is the branchDAM Tier-3 storage location id
+	// upload mode stores files under (X-Storage-Location-Id on the
+	// single-request upload, storageLocationId in the tus Upload-Metadata).
+	// 0 (unset) lets the server pick its first writable Tier-3 location.
+	UploadTargetLocationID int64 `yaml:"uploadTargetLocationId"`
 }
 
 // EffectiveUploadStream resolves the archive method. An explicit

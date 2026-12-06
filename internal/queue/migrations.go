@@ -131,6 +131,17 @@ ALTER TABLE queue_nodes ADD COLUMN server_relative_path TEXT NOT NULL DEFAULT ''
 ALTER TABLE queue_nodes ADD COLUMN upload_resume_url TEXT NOT NULL DEFAULT '';
 `,
 	},
+	{
+		// storage_location_id: the Tier-3 location an OriginUpload row's
+		// upload targets, recorded at ingest so a deferred file goes where
+		// it was meant to even if the setting changed meanwhile. 0 means
+		// "server default" -- exact for every earlier row. An older binary
+		// ignores the column.
+		fromVersion: 5,
+		sql: `
+ALTER TABLE queue_nodes ADD COLUMN storage_location_id INTEGER NOT NULL DEFAULT 0;
+`,
+	},
 }
 
 // migrate reads PRAGMA user_version and applies every pending migration to

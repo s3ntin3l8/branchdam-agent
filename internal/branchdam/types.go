@@ -292,8 +292,7 @@ type UploadOptions struct {
 	// StorageLocationID names the Tier-3 location the server stores the
 	// file under, sent as X-Storage-Location-Id when > 0. 0 lets the
 	// server pick its first writable Tier-3 location.
-	// TODO(#406): set this from the picked upload target; until then
-	// nothing sets it and every upload goes to the server's default.
+	// The tus upload sends it as the storageLocationId metadata key.
 	StorageLocationID int64
 }
 

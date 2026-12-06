@@ -768,6 +768,9 @@ func (e *Engine) uploadLocalCopy(ctx context.Context, p string, w WriteResult, i
 		Blake3Hash:       w.FullHash,
 		SourcePathHash:   sourcePathHash(it.srcPath),
 		SizeBytes:        w.SizeBytes,
+		// The target chosen in settings; a deferred copy records it at
+		// queue time (queueDeferredUpload), so Drain never re-reads it.
+		StorageLocationID: e.Ingest.UploadTargetLocationID,
 	}
 	onBytes := applyWriteOptions(e.progressOpts(ctx, it.srcPath, ProgressPhaseUploading, w.SizeBytes)).onBytes
 	onVerify := applyWriteOptions(e.progressOpts(ctx, it.srcPath, ProgressPhaseVerifying, w.SizeBytes)).onBytes

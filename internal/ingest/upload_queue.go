@@ -115,25 +115,26 @@ func (e *Engine) queueDeferredUpload(ctx context.Context, fr FileResult, it uplo
 		kind = queue.KindSidecar
 	}
 	rec := queue.NewRecord{
-		NodeUUID:         nodeUUID,
-		Kind:             kind,
-		Origin:           queue.OriginUpload,
-		SourcePath:       it.srcPath,
-		LocalPath:        fr.LocalPath,
-		FileName:         filepath.Base(fr.LocalPath),
-		FileExt:          extNoDot(fr.LocalPath),
-		SizeBytes:        info.Size(),
-		MtimeUnix:        info.ModTime().Unix(),
-		FullHash:         fullHash,
-		FastHash:         fastHash,
-		UploadName:       it.uploadName,
-		CameraModel:      it.cameraModel,
-		CaptureTimestamp: it.captureTimestamp,
-		SourcePathHash:   sourcePathHash(it.srcPath),
-		MasterNodeUUID:   it.masterQueueID,
-		SidecarTail:      it.sidecarTail,
-		SidecarByName:    it.sidecarByName,
-		LocalEditRoot:    e.Ingest.LocalEditRoot,
+		NodeUUID:          nodeUUID,
+		Kind:              kind,
+		Origin:            queue.OriginUpload,
+		SourcePath:        it.srcPath,
+		LocalPath:         fr.LocalPath,
+		FileName:          filepath.Base(fr.LocalPath),
+		FileExt:           extNoDot(fr.LocalPath),
+		SizeBytes:         info.Size(),
+		MtimeUnix:         info.ModTime().Unix(),
+		FullHash:          fullHash,
+		FastHash:          fastHash,
+		UploadName:        it.uploadName,
+		CameraModel:       it.cameraModel,
+		CaptureTimestamp:  it.captureTimestamp,
+		SourcePathHash:    sourcePathHash(it.srcPath),
+		StorageLocationID: e.Ingest.UploadTargetLocationID,
+		MasterNodeUUID:    it.masterQueueID,
+		SidecarTail:       it.sidecarTail,
+		SidecarByName:     it.sidecarByName,
+		LocalEditRoot:     e.Ingest.LocalEditRoot,
 	}
 	if err := e.Queue.InsertPending(durable, rec); err != nil {
 		slog.Warn("upload: could not queue the deferred upload; leaving the file deferred", "path", fr.LocalPath, "err", err)
@@ -360,6 +361,8 @@ func drainUploadOne(uctx context.Context, up uploadDrainer, store *queue.Store, 
 		Blake3Hash:       r.FullHash,
 		SourcePathHash:   r.SourcePathHash,
 		SizeBytes:        r.SizeBytes,
+		// The target recorded at ingest, not the current setting.
+		StorageLocationID: r.StorageLocationID,
 	}
 	var onBytes, onVerify func(int64)
 	if o.progress != nil {

@@ -34,7 +34,7 @@ import (
 // currentSchemaVersion is the latest schema version Open/migrate must bring
 // a queue.db to. Bump this and add a migration entry to the migrations
 // slice whenever the schema changes in a backward-incompatible way.
-const currentSchemaVersion = 5
+const currentSchemaVersion = 6
 
 // Status values for the three independent per-step columns.
 const (
@@ -164,9 +164,12 @@ type Record struct {
 	CameraModel      string
 	CaptureTimestamp int64
 	SourcePathHash   string
-	MasterNodeUUID   string
-	SidecarTail      string
-	SidecarByName    bool
+	// StorageLocationID is the target Tier-3 location (X-Storage-Location-Id /
+	// tus storageLocationId); 0 is the server default.
+	StorageLocationID int64
+	MasterNodeUUID    string
+	SidecarTail       string
+	SidecarByName     bool
 	// LocalEditRoot is the root a drained upload moves the local copy under
 	// (LocalEditRoot/<server relativePath>), recorded at enqueue because
 	// Drain has no engine config.
@@ -365,10 +368,13 @@ type NewRecord struct {
 	CameraModel      string
 	CaptureTimestamp int64
 	SourcePathHash   string
-	MasterNodeUUID   string
-	SidecarTail      string
-	SidecarByName    bool
-	LocalEditRoot    string
+	// StorageLocationID is the target Tier-3 location (X-Storage-Location-Id /
+	// tus storageLocationId); 0 is the server default.
+	StorageLocationID int64
+	MasterNodeUUID    string
+	SidecarTail       string
+	SidecarByName     bool
+	LocalEditRoot     string
 }
 
 // InsertPending inserts rec as a fresh row with every step status at its
@@ -425,13 +431,13 @@ INSERT INTO queue_nodes (
 	tier0_container_path, file_name, file_ext, size_bytes, mtime_unix, full_hash, fast_hash,
 	node_created_payload_json, node_created_event_uuid, node_created_status, archive_copy_status, rebase_status, created_at_unix,
 	origin, upload_status, upload_name, camera_model, capture_timestamp, source_path_hash,
-	master_node_uuid, sidecar_tail, sidecar_by_name, local_edit_root
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	master_node_uuid, sidecar_tail, sidecar_by_name, local_edit_root, storage_location_id
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		rec.NodeUUID, rec.Kind, rec.SourcePath, rec.LocalPath, rec.ArchivePath, rec.ArchiveContainerPath,
 		rec.Tier0ContainerPath, rec.FileName, rec.FileExt, rec.SizeBytes, rec.MtimeUnix, rec.FullHash, rec.FastHash,
 		rec.NodeCreatedPayloadJSON, eventUUID, nodeCreatedStatus, archiveCopyStatus, rebaseStatus, time.Now().Unix(),
 		origin, uploadStatus, rec.UploadName, rec.CameraModel, rec.CaptureTimestamp, rec.SourcePathHash,
-		rec.MasterNodeUUID, rec.SidecarTail, rec.SidecarByName, rec.LocalEditRoot,
+		rec.MasterNodeUUID, rec.SidecarTail, rec.SidecarByName, rec.LocalEditRoot, rec.StorageLocationID,
 	)
 	if err != nil {
 		return fmt.Errorf("queue: insert pending row for %s: %w", rec.SourcePath, err)
@@ -1069,7 +1075,7 @@ const selectCols = `SELECT
 	upload_status, upload_attempts, upload_next_attempt_unix, upload_last_error,
 	upload_name, camera_model, capture_timestamp, source_path_hash,
 	master_node_uuid, sidecar_tail, sidecar_by_name, local_edit_root,
-	server_node_uuid, server_relative_path, upload_resume_url
+	server_node_uuid, server_relative_path, upload_resume_url, storage_location_id
 FROM queue_nodes`
 
 // rowScanner is the subset of *sql.Row / *sql.Rows this package needs, so
@@ -1099,7 +1105,7 @@ func scan(s rowScanner) (Record, error) {
 		&r.UploadStatus, &r.UploadAttempts, &r.UploadNextAttemptUnix, &r.UploadLastError,
 		&r.UploadName, &r.CameraModel, &r.CaptureTimestamp, &r.SourcePathHash,
 		&r.MasterNodeUUID, &r.SidecarTail, &r.SidecarByName, &r.LocalEditRoot,
-		&r.ServerNodeUUID, &r.ServerRelativePath, &r.UploadResumeURL,
+		&r.ServerNodeUUID, &r.ServerRelativePath, &r.UploadResumeURL, &r.StorageLocationID,
 	)
 	return r, err
 }

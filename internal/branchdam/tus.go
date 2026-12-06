@@ -459,6 +459,9 @@ func tusMetadata(opts UploadOptions) string {
 	if opts.CaptureTimestamp > 0 {
 		pairs = append(pairs, struct{ k, v string }{"capturedAt", strconv.FormatInt(opts.CaptureTimestamp, 10)})
 	}
+	if opts.StorageLocationID > 0 {
+		pairs = append(pairs, struct{ k, v string }{"storageLocationId", strconv.FormatInt(opts.StorageLocationID, 10)})
+	}
 	parts := make([]string, 0, len(pairs))
 	for _, p := range pairs {
 		if p.v != "" {
