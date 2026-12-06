@@ -415,6 +415,10 @@ func (s *configSettings) validateBoolChange(key string, v bool) error {
 		cfg.Ingest.AutoEject = v
 	case "strictConfigPermissions":
 		cfg.StrictConfigPermissions = v
+	case "offline.queueEnabled":
+		// Restart-only (RestartRequiredKeys). Written as an explicit
+		// true/false, which reads the same as unset when true.
+		cfg.Offline.QueueEnabled = &v
 	case "prune.enabled":
 		// No confirmation here, deliberately: like the tray's other
 		// destructive actions, the confirmation is the caller's (the

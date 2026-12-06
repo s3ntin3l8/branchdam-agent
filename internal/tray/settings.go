@@ -135,8 +135,8 @@ type SettingsView struct {
 	StrictConfigPermissions bool   // strictConfigPermissions
 	QueueDBPath             string // offline.queueDbPath (restart required)
 	// Tier0ContainerRootSet reports whether offline.tier0ContainerRoot is
-	// set -- the setter refuses a queueDbPath without it, and the window
-	// says so up front.
+	// set -- in NAS mode the setter refuses a queueDbPath without it, and
+	// the window says so up front.
 	Tier0ContainerRootSet bool
 	DrainIntervalSecs     int  // offline.drainIntervalSecs (restart required)
 	PruneEnabled          bool // prune.enabled (restart required when switched on)

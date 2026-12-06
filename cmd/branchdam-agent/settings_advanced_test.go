@@ -68,6 +68,11 @@ func yamlLeafKeys(t reflect.Type, prefix string) map[string]reflect.Type {
 // probe's zero value (agentId must not be empty) is still settable.
 func settableByValidators(s *configSettings, key string, typ reflect.Type) bool {
 	known := func(err error) bool { return !errors.Is(err, errNotSettableKey) }
+	// A pointer key (offline.queueEnabled's *bool: unset differs from
+	// false) is set through the setter for its element type.
+	if typ.Kind() == reflect.Pointer {
+		typ = typ.Elem()
+	}
 	switch typ.Kind() {
 	case reflect.Bool:
 		return known(s.validateBoolChange(key, false))
@@ -118,8 +123,8 @@ func TestEveryConfigKeyIsSettable(t *testing.T) {
 }
 
 // TestDriftGuardFlagsUnknownKeys proves the guard isn't vacuous: a struct
-// with the same shape as config.Config plus two new keys (one nested, one
-// top-level) reports exactly those two.
+// with the same shape as config.Config plus new keys (nested, top-level,
+// and a *bool like offline.queueEnabled) reports exactly those.
 func TestDriftGuardFlagsUnknownKeys(t *testing.T) {
 	path, cfg, runner := settingsTestFixture(t)
 	s := newConfigSettings(path, cfg, runner)
@@ -134,12 +139,13 @@ func TestDriftGuardFlagsUnknownKeys(t *testing.T) {
 		AgentID  string                      `yaml:"agentId"`
 		Ingest   fakeIngest                  `yaml:"ingest"`
 		BrandNew bool                        `yaml:"brandNew"`
+		NewFlag  *bool                       `yaml:"newFlag"`
 		Mappings []struct{}                  `yaml:"pathMappings"`
 		Rewrites []config.ResolvePathRewrite `yaml:"strayRewrites"`
 	}
 
 	got := uncoveredKeys(s, reflect.TypeFor[fakeConfig]())
-	want := []string{"brandNew", "ingest.newKnob", "strayRewrites"}
+	want := []string{"brandNew", "ingest.newKnob", "newFlag", "strayRewrites"}
 	if !slices.Equal(got, want) {
 		t.Errorf("uncoveredKeys = %v, want %v", got, want)
 	}
@@ -189,6 +195,7 @@ func TestAdvancedKeysPersist(t *testing.T) {
 			return s.SetStringSlice("ingest.autoImportPaths", []string{"/Volumes/CARD", "EOS_DIGITAL"})
 		}},
 		{"strictConfigPermissions", func() error { return s.SetBool("strictConfigPermissions", true) }},
+		{"offline.queueEnabled", func() error { return s.SetBool("offline.queueEnabled", false) }},
 		{"offline.queueDbPath", func() error { return s.SetString("offline.queueDbPath", queueDB) }},
 		{"offline.drainIntervalSecs", func() error { return s.SetInt("offline.drainIntervalSecs", 9) }},
 		{"prune.minAgeHours", func() error { return s.SetInt("prune.minAgeHours", 48) }},
@@ -213,6 +220,7 @@ func TestAdvancedKeysPersist(t *testing.T) {
 		onDisk.Ingest.ExiftoolPath != exiftool ||
 		!slices.Equal(onDisk.Ingest.AutoImportPaths, []string{"/Volumes/CARD", "EOS_DIGITAL"}) ||
 		!onDisk.StrictConfigPermissions ||
+		onDisk.Offline.QueueEnabled == nil || *onDisk.Offline.QueueEnabled ||
 		onDisk.Offline.QueueDBPath != queueDB ||
 		onDisk.Offline.DrainIntervalSecs != 9 ||
 		onDisk.Prune.MinAgeHours != 48 ||
@@ -226,7 +234,7 @@ func TestAdvancedKeysPersist(t *testing.T) {
 	sv := s.Snapshot()
 	if sv.PollIntervalSecs != 7 || sv.PreflightTimeoutSecs != -1 || sv.ResumableUploadMinBytes != 1048576 ||
 		sv.ExiftoolPath != exiftool || len(sv.AutoImportPaths) != 2 || !sv.StrictConfigPermissions ||
-		sv.QueueDBPath != queueDB || !sv.Tier0ContainerRootSet || sv.DrainIntervalSecs != 9 ||
+		sv.OfflineQueueEnabled || sv.QueueDBPath != queueDB || !sv.Tier0ContainerRootSet || sv.DrainIntervalSecs != 9 ||
 		!sv.PruneEnabled || sv.PruneMinAgeHours != 48 || sv.PruneMinAgeHoursEffective != 48 ||
 		sv.PruneIntervalMinutes != 15 || sv.SelfUpdateRepo != "example-org/branchdam-agent.fork" ||
 		sv.StatusAddr != statusAddr {
@@ -235,7 +243,7 @@ func TestAdvancedKeysPersist(t *testing.T) {
 
 	// Each restart-only key reports itself, so the window says
 	// "takes effect after the agent restarts".
-	for _, k := range []string{"tray.statusAddr", "offline.queueDbPath", "offline.drainIntervalSecs", "prune.enabled", "prune.intervalMinutes", "selfUpdate.repo"} {
+	for _, k := range []string{"tray.statusAddr", "offline.queueEnabled", "offline.drainIntervalSecs", "prune.enabled", "prune.intervalMinutes", "selfUpdate.repo"} {
 		if !slices.Contains(sv.RestartRequiredKeys, k) {
 			t.Errorf("RestartRequiredKeys = %v, missing %s", sv.RestartRequiredKeys, k)
 		}

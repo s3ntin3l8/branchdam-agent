@@ -2087,13 +2087,23 @@ const ADVANCED_GROUPS = [
     title: "Offline queue",
     fields: [
       {
+        key: "offline.queueEnabled",
+        label: "Keep an offline queue",
+        kind: "checkbox",
+        get: (sv) => sv.OfflineQueueEnabled,
+        note: "Keeps ingests and uploads the server hasn't accepted yet, so they are retried instead of lost. On by default. Takes effect after the agent restarts.",
+      },
+      {
         key: "offline.queueDbPath",
         label: "Queue database",
         get: (sv) => sv.QueueDBPath,
-        placeholder: () => "(not set — no offline queue)",
+        placeholder: () => "queue.db in the config folder (default)",
         confirmChange: confirmQueueDbPathChange,
-        note: "SQLite file that keeps ingests and uploads the server hasn't accepted yet, so they are retried instead of lost. Needs offline.tier0ContainerRoot to be set. Changing it on a running agent takes effect after a restart.",
-        noteFor: (sv) => (sv.Tier0ContainerRootSet ? null : "offline.tier0ContainerRoot isn't set yet, so a queue database can't be saved."),
+        note: "SQLite file the offline queue lives in. Empty = queue.db next to config.yaml. In NAS mode a custom path needs offline.tier0ContainerRoot to be set. Changing it on a running agent takes effect after a restart.",
+        noteFor: (sv) =>
+          sv.UploadStream || sv.Tier0ContainerRootSet
+            ? null
+            : "offline.tier0ContainerRoot isn't set yet, so a custom queue database can't be saved in NAS mode.",
       },
       {
         key: "offline.drainIntervalSecs",
@@ -2162,19 +2172,21 @@ const ADVANCED_GROUPS = [
   },
 ];
 
-// confirmQueueDbPathChange asks before offline.queueDbPath moves away from
-// a path that is already set: after the restart the agent opens the new
-// file, and whatever is still queued in the old one (uploads, archive
-// copies, registrations) is no longer retried or pruned. Setting a first
-// path asks nothing. Fails closed.
+// confirmQueueDbPathChange asks before offline.queueDbPath changes: after
+// the restart the agent opens the new file, and whatever is still queued
+// in the old one (uploads, archive copies, registrations) is no longer
+// retried or pruned. An empty value is the default queue.db next to
+// config.yaml (issue #404), which is a queue too, so moving off it asks
+// as well. Fails closed.
 async function confirmQueueDbPathChange(previous, next) {
-  if (!previous || previous === next) return true;
+  if ((previous || "") === (next || "")) return true;
   const app = getApp();
   if (!app) return false;
+  const name = (p) => p || "the default queue.db next to config.yaml";
   try {
     return await app.ConfirmAction(
       "Change the queue database?",
-      `After the agent restarts it uses ${next || "no queue database"} instead of ${previous}. Anything still queued in the old file is no longer retried or pruned until you switch back. Drain the queue first if it isn't empty.`,
+      `After the agent restarts it uses ${name(next)} instead of ${name(previous)}. Anything still queued in the old file is no longer retried or pruned until you switch back. Drain the queue first if it isn't empty.`,
       "Change",
     );
   } catch {
