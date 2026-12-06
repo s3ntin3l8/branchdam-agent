@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -1157,7 +1158,7 @@ func TestIngestTusInterruptRowFailureDeletes(t *testing.T) {
 // upload is DELETEd and the file fails.
 func TestIngestTusInterruptKeepCopyFailureDeletes(t *testing.T) {
 	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
-		t.Skip("directory permissions are not enforced for root")
+		t.Skip("directory permissions are not enforced for root or on Windows")
 	}
 	base := t.TempDir()
 	localRoot := filepath.Join(base, "local")
@@ -1176,7 +1177,7 @@ func TestIngestTusInterruptKeepCopyFailureDeletes(t *testing.T) {
 	store, _ := openUploadQueue(t)
 	f := newTusFake(t)
 	e := tusQueueEngine(f, localRoot, store)
-	upErr := &tusInterruptedError{err: branchdam.ErrTusUploadGone, url: f.srv.URL + "/api/v1/agent/uploads/tus/up1"}
+	upErr := &tusInterruptedError{err: fmt.Errorf("tus patch: %w", syscall.ECONNRESET), url: f.srv.URL + "/api/v1/agent/uploads/tus/up1"}
 	it := uploadItem{srcPath: filepath.Join(base, "card", "IMG_0001.JPG"), deferredLocalPath: filepath.Join(ro, "sub", "IMG_0001.JPG")}
 	fr := e.keepUnsentCopy(context.Background(), FileResult{}, it, tmp, upErr)
 	if fr.Err == nil || fr.Queued {
