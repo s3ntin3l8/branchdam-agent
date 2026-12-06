@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net"
 	"net/url"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
@@ -291,6 +292,7 @@ func (s *configSettings) Snapshot() tray.SettingsView {
 		ResumableUploadMinBytes:   cfg.Ingest.ResumableUploadMinBytes,
 		UploadTargetLocationID:    cfg.Ingest.UploadTargetLocationID,
 		ExiftoolPath:              cfg.Ingest.ExiftoolPath,
+		ResolveScriptsDir:         cfg.Integrations.Resolve.ScriptsDir,
 		AutoImportPaths:           cfg.Ingest.AutoImportPaths,
 		StrictConfigPermissions:   cfg.StrictConfigPermissions,
 		QueueDBPath:               cfg.Offline.QueueDBPath,
@@ -581,6 +583,41 @@ func (s *configSettings) validateStringChange(key, v string) error {
 		if err := tier0Problem(cfg); err != nil {
 			return err
 		}
+	case "integrations.resolve.scriptsDir":
+		// Empty means auto-detect (resolvehook.CandidateDirs). Otherwise
+		// it must be an existing directory: the installer writes into it
+		// and does not create it.
+		if v != "" {
+			// Only an absolute path with no ".." substring reaches the
+			// filesystem. Do not drop this as redundant with the stat
+			// below: it is the sanitizer that closed CodeQL go/path-injection
+			// alert #23 on that os.Stat. It is deliberately stricter than a
+			// segment check, so a real folder named "Resolve..backup" is
+			// refused too. The value is operator-typed (or picked in the
+			// Browse dialog) and is stat'ed, never joined onto another root,
+			// so a traversal segment has no legitimate use.
+			if !filepath.IsAbs(v) || strings.Contains(v, "..") {
+				return fmt.Errorf("integrations.resolve.scriptsDir %q must be an absolute path without \"..\"", v)
+			}
+			v = filepath.Clean(v)
+			fi, err := os.Stat(v)
+			if err != nil {
+				return fmt.Errorf("integrations.resolve.scriptsDir %q: %w", v, err)
+			}
+			if !fi.IsDir() {
+				return fmt.Errorf("integrations.resolve.scriptsDir %q is not a directory", v)
+			}
+			// The installer writes into it: refuse a folder the agent cannot
+			// write (e.g. the macOS system-wide Resolve folder) now, not at
+			// the next "Install / update render hook".
+			probe, err := os.CreateTemp(v, ".branchdam-write-check-*")
+			if err != nil {
+				return fmt.Errorf("integrations.resolve.scriptsDir %q must be writable by the agent: %w", v, err)
+			}
+			_ = probe.Close()
+			_ = os.Remove(probe.Name())
+		}
+		cfg.Integrations.Resolve.ScriptsDir = v
 	case "selfUpdate.repo":
 		if v != "" && !selfUpdateRepoRe.MatchString(v) {
 			return fmt.Errorf("selfUpdate.repo %q must be a GitHub \"owner/name\" slug", v)
@@ -1056,6 +1093,13 @@ func patchValueForStringKey(key, value string) (any, error) {
 		// the same trimmed form here so a validated value and a persisted
 		// value can never differ (Hermes review finding on this PR).
 		return strings.TrimSpace(value), nil
+	case "integrations.resolve.scriptsDir":
+		// validateStringChange stats the cleaned path; persist that same
+		// form so "/x/Utility/" never lands in config.yaml as typed.
+		if value == "" {
+			return value, nil
+		}
+		return filepath.Clean(value), nil
 	default:
 		return value, nil
 	}

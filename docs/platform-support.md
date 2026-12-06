@@ -619,7 +619,7 @@ built once, no rebuild path" constraint.
   "discard the shell-out error" pattern `cmd/branchdam-agent/settings.go`'s `openWithDefaultApp`
   callers use.
 - **No config-driven items** -- a hook has no `CatalogSyncConfig` and no menu-editable
-  `integrations.resolve.scriptsDir` override yet (still config-file-only), so `hookSubmenu` has no
+  `integrations.resolve.scriptsDir` override (it is set in the Settings window, `SettingsView.ResolveScriptsDir`), so `hookSubmenu` has no
   `dispatch()` goroutine and no shared-`menuActionCh` involvement at all, unlike
   `integrationSubmenu`.
 
