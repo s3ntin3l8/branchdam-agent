@@ -478,7 +478,7 @@ func (e *Engine) deferUpload(ctx context.Context, fr FileResult, it uploadItem, 
 	if fr.Err != nil || !fr.Deferred {
 		return fr
 	}
-	return e.queueDeferredUpload(ctx, fr, it)
+	return e.queueDeferredUpload(ctx, fr, it, "")
 }
 
 // deferUploadCopy is deferUpload's copy step: the verified local copy is in
@@ -562,10 +562,13 @@ func (e *Engine) keepUnsentCopy(ctx context.Context, fr FileResult, it uploadIte
 		localPath = filepath.Join(e.Ingest.LocalEditRoot, res.RelPath)
 	}
 	if err := e.keepDeferredCopy(ctx, &fr, it, tmpPath, localPath); err != nil {
+		// No row will take the interrupted upload's URL: DELETE it so the
+		// partial does not hold one of the server's slots.
+		tusAbandon(context.WithoutCancel(ctx), e.Uploader, tusInterruptedURL(upErr))
 		fr.Err = fmt.Errorf("upload %s: %w; keeping the verified local copy failed too: %w", it.srcPath, upErr, err)
 		return fr
 	}
-	return e.queueDeferredUpload(ctx, fr, it)
+	return e.queueDeferredUpload(ctx, fr, it, tusInterruptedURL(upErr))
 }
 
 // streamUpload stages the local copy, uploads it with its hash, and
@@ -781,8 +784,9 @@ func (e *Engine) uploadLocalCopy(ctx context.Context, p string, w WriteResult, i
 		done bool
 	)
 	if (it.pass == nil || !it.pass.tusOff) && tusThreshold(e.Ingest.ResumableUploadMinBytes, w.SizeBytes) {
-		// There is never a saved URL here (it lives for one call), so
-		// every tus upload is pre-screened.
+		// There is never a saved URL here (a URL left by an interrupted
+		// upload goes to a queue row, never back into this call), so every
+		// tus upload is pre-screened.
 		dedup := &dedupState{}
 		if it.pass != nil {
 			dedup = &it.pass.dedup
@@ -836,11 +840,13 @@ func (e *Engine) singleUploadLocalCopy(ctx context.Context, p string, opts branc
 	return e.Uploader.Upload(ctx, &progressReader{r: localCopyReader{f}, onBytes: onBytes}, opts)
 }
 
-// tusUploadLocalCopy sends the local copy at p over tus. There is no queue
-// row, so the URL lives for this call only: after a transient error it
-// resumes once from the server's offset, and an upload it gives up on is
+// tusUploadLocalCopy sends the local copy at p over tus. After a transient
+// error it resumes once from the server's offset. An upload it gives up on is
 // DELETEd (best effort) so the partial does not hold one of the server's
-// slots. An upload whose bytes are all committed is not deleted.
+// slots, except a transport-class failure: that upload is left on the server
+// and its URL is returned in a tusInterruptedError for the caller to hand to
+// a queue row (or DELETE if none takes it). An upload whose bytes are all
+// committed is not deleted.
 func (e *Engine) tusUploadLocalCopy(ctx context.Context, p string, w WriteResult, opts branchdam.UploadOptions, onBytes, onVerify func(int64)) (*branchdam.UploadResponse, error) {
 	t := &tusRun{
 		up:              e.Uploader,
@@ -855,9 +861,36 @@ func (e *Engine) tusUploadLocalCopy(ctx context.Context, p string, w WriteResult
 	}
 	resp, err := t.run(ctx)
 	if err != nil && t.url != "" && !errors.Is(err, errTusUnresolved) && !errors.Is(err, branchdam.ErrUploadHashMismatch) {
+		if heldAfterUploadError(err) {
+			// The server is unreachable, not the upload dead: its partial
+			// stays, and its URL goes to the queue row keepUnsentCopy
+			// writes, so the drain resumes from the server's offset. The
+			// receiver abandons it if no row takes it.
+			return resp, &tusInterruptedError{err: err, url: t.url}
+		}
 		t.abandon(ctx, t.url)
 	}
 	return resp, err
+}
+
+// tusInterruptedError is a transport-class tus failure whose upload was
+// left on the server; url is the one thing the caller must hand to a queue
+// row or DELETE.
+type tusInterruptedError struct {
+	err error
+	url string
+}
+
+func (e *tusInterruptedError) Error() string { return e.err.Error() }
+func (e *tusInterruptedError) Unwrap() error { return e.err }
+
+// tusInterruptedURL is the URL of the tus upload err left on the server, or "".
+func tusInterruptedURL(err error) string {
+	var ti *tusInterruptedError
+	if errors.As(err, &ti) {
+		return ti.url
+	}
+	return ""
 }
 
 // contentChecker is the client that answers check-content: the uploader

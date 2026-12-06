@@ -552,14 +552,19 @@ the upload's `blake3` metadata.
   without counting an attempt. A later pass -- in the same process or after a restart -- asks the
   server for its offset (`HEAD`) and sends only the rest. A transient error (network, stall,
   401/429/5xx) backs off like the single-request upload and keeps the URL.
-- **Online uploads (`IngestCard` in upload mode) resume within the pass only:** there is no row to
-  hold the URL. After a transient error the agent re-reads the offset once and sends the rest once;
-  if that fails too the partial is DELETEd and the file reports an error, as before.
+- **Online uploads (`IngestCard` in upload mode) hand an interrupted upload to the queue.** After a
+  transient error the agent re-reads the offset once and sends the rest once. If that fails too with
+  a transport-class error (`branchdam.IsTransportError`: the file is held, the verified copy kept
+  and queued), the partial is *not* DELETEd: its URL goes onto the new `UPLOAD` row, in the same
+  insert (`queue.NewRecord.UploadResumeURL`), so the drain `HEAD`s it and sends only the rest. If no
+  row takes the URL (no queue, the insert fails, another row already owns the copy) the upload is
+  DELETEd instead, so a URL is never left on the server with nothing pointing at it. Any other
+  error (a rejection, a hash mismatch) still DELETEs the upload and fails the file.
 - **Expiry.** The server forgets a partial upload after 24 h idle; its URL then answers `404`. The
   agent clears the URL and creates a fresh upload, once per attempt.
 - **Cap.** A device may hold at most 8 partial uploads (`429` beyond that, handled as a transient
   error). The agent therefore DELETEs every upload it gives up on: one the server rejects for good
-  (`400`/`403`/`413`, which also fails the row), an online one whose in-pass resume failed, and a
+  (`400`/`403`/`413`, which also fails the row), an online one no queue row could take, and a
   queued one whose local copy changed or vanished (the row fails, as for a single-request upload).
 - **Lost completions.** The final `PATCH` makes the server ingest the file before it answers. If
   that answer is lost, a retried `PATCH` (or a `HEAD` showing every byte held) completes without the

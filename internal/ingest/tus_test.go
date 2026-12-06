@@ -11,9 +11,11 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -1041,4 +1043,169 @@ func TestDrainTusTerminalOutcomesDelete(t *testing.T) {
 			t.Fatalf("row = %+v, want PENDING with its URL", r)
 		}
 	})
+}
+
+// tusQueueEngine is tusEngine with a queue attached.
+func tusQueueEngine(f *tusFake, localRoot string, store *queue.Store) *Engine {
+	e := tusEngine(f, localRoot, 1)
+	e.Queue = store
+	return e
+}
+
+// TestIngestTusInterruptHandsURLToQueueRow: an online tus upload that dies
+// on a dropped connection keeps its server-side partial, queues the verified
+// copy with the upload's URL, and the drain resumes from the server's offset
+// (and starts afresh when the server expired it).
+func TestIngestTusInterruptHandsURLToQueueRow(t *testing.T) {
+	interrupted := func(t *testing.T) (*tusFake, *queue.Store, string, string) {
+		localRoot := filepath.Join(t.TempDir(), "local")
+		store, _ := openUploadQueue(t)
+		f := newTusFake(t)
+		f.set(func(f *tusFake) { f.cuts = []int64{tusCut, tusCut} })
+		fr := ingestTusCard(t, tusQueueEngine(f, localRoot, store), "IMG_0001.JPG")[0]
+		if fr.Err != nil || !fr.Queued || fr.UploadQueueID == "" {
+			t.Fatalf("Err = %v Queued = %v, want a queued file", fr.Err, fr.Queued)
+		}
+		r := rowByNode(t, store, fr.UploadQueueID)
+		if r.UploadStatus != queue.StatusPending || r.UploadResumeURL == "" {
+			t.Fatalf("row = %+v, want PENDING with a resume URL", r)
+		}
+		if f.count("DELETE") != 0 {
+			t.Fatalf("requests = %v, want no DELETE", f.log)
+		}
+		if _, err := os.Stat(fr.LocalPath); err != nil {
+			t.Fatalf("verified local copy not kept: %v", err)
+		}
+		return f, store, fr.UploadQueueID, localRoot
+	}
+
+	t.Run("drain resumes", func(t *testing.T) {
+		f, store, node, localRoot := interrupted(t)
+		var online int64
+		f.set(func(f *tusFake) {
+			for _, n := range f.patchBytes {
+				online += n
+			}
+		})
+		f.resetLog()
+		stats := drainTus(t, f, store, time.Now(), 1)
+		if stats.UploadsDone != 1 {
+			t.Fatalf("stats = %+v", stats)
+		}
+		if f.count("CREATE") != 0 || f.count("HEAD up1") != 1 || f.count("PATCH") != 1 {
+			t.Fatalf("drain requests = %v, want one HEAD and one PATCH on the saved upload", f.log)
+		}
+		f.set(func(f *tusFake) {
+			// The online PATCHes were cut; the drain sends only the rest,
+			// so the total is the file's size, not partial plus full.
+			total := online
+			for _, n := range f.patchBytes {
+				total += n
+			}
+			if want := int64(len(tusPayload + "IMG_0001.JPG")); total != want {
+				t.Errorf("server saw %d bytes in total, want %d", total, want)
+			}
+			if string(f.uploads["up1"].data) != tusPayload+"IMG_0001.JPG" {
+				t.Error("the server's bytes differ from the file")
+			}
+		})
+		r := rowByNode(t, store, node)
+		want := filepath.Join(localRoot, "2026", "2026-08-29", "IMG_0001.JPG")
+		if r.UploadStatus != queue.StatusDone || r.UploadResumeURL != "" || r.LocalPath != want {
+			t.Fatalf("row = %+v", r)
+		}
+		vr, err := Verify(want, "")
+		if err != nil || vr.Hash != blake3Bytes([]byte(tusPayload+"IMG_0001.JPG")) {
+			t.Errorf("stored file hash: %v %+v", err, vr)
+		}
+	})
+
+	t.Run("server expired the upload", func(t *testing.T) {
+		f, store, node, _ := interrupted(t)
+		f.expireAll()
+		f.resetLog()
+		drainTus(t, f, store, time.Now(), 1)
+		if f.count("HEAD") != 1 || f.count("CREATE") != 1 {
+			t.Fatalf("drain requests = %v, want a HEAD then a fresh create", f.log)
+		}
+		if r := rowByNode(t, store, node); r.UploadStatus != queue.StatusDone || r.UploadResumeURL != "" {
+			t.Fatalf("row = %+v", r)
+		}
+	})
+}
+
+// TestIngestTusInterruptRowFailureDeletes: when no row takes the URL (the
+// store is unusable), the upload is DELETEd and the file stays Deferred.
+func TestIngestTusInterruptRowFailureDeletes(t *testing.T) {
+	localRoot := filepath.Join(t.TempDir(), "local")
+	store, _ := openUploadQueue(t)
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	f := newTusFake(t)
+	f.set(func(f *tusFake) { f.cuts = []int64{tusCut, tusCut} })
+	fr := ingestTusCard(t, tusQueueEngine(f, localRoot, store), "IMG_0001.JPG")[0]
+	if fr.Err != nil || fr.Queued || !fr.Deferred {
+		t.Fatalf("Err = %v Queued = %v Deferred = %v, want a deferred copy", fr.Err, fr.Queued, fr.Deferred)
+	}
+	if f.count("DELETE up1") != 1 {
+		t.Fatalf("requests = %v, want the upload DELETEd", f.log)
+	}
+}
+
+// TestIngestTusInterruptKeepCopyFailureDeletes: when the verified copy cannot
+// be placed (the edit root is read-only), no row can take the URL, so the
+// upload is DELETEd and the file fails.
+func TestIngestTusInterruptKeepCopyFailureDeletes(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("directory permissions are not enforced for root or on Windows")
+	}
+	base := t.TempDir()
+	localRoot := filepath.Join(base, "local")
+	ro := filepath.Join(base, "readonly")
+	if err := os.MkdirAll(ro, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(ro, 0o700) })
+	tmp := filepath.Join(localRoot, ".IMG_0001.JPG.branchdam-agent-tmp")
+	if err := os.MkdirAll(localRoot, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(tmp, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store, _ := openUploadQueue(t)
+	f := newTusFake(t)
+	e := tusQueueEngine(f, localRoot, store)
+	upErr := &tusInterruptedError{err: fmt.Errorf("tus patch: %w", syscall.ECONNRESET), url: f.srv.URL + "/api/v1/agent/uploads/tus/up1"}
+	it := uploadItem{srcPath: filepath.Join(base, "card", "IMG_0001.JPG"), deferredLocalPath: filepath.Join(ro, "sub", "IMG_0001.JPG")}
+	fr := e.keepUnsentCopy(context.Background(), FileResult{}, it, tmp, upErr)
+	if fr.Err == nil || fr.Queued {
+		t.Fatalf("Err = %v Queued = %v, want a failed file", fr.Err, fr.Queued)
+	}
+	if f.count("DELETE up1") != 1 {
+		t.Fatalf("requests = %v, want the upload DELETEd", f.log)
+	}
+	if rows := allRows(t, store); len(rows) != 0 {
+		t.Fatalf("rows = %+v, want none", rows)
+	}
+}
+
+// TestIngestTusFatalRejectionQueuesNothing: a fatal rejection mid-upload
+// still DELETEs the upload, fails the file and writes no row.
+func TestIngestTusFatalRejectionQueuesNothing(t *testing.T) {
+	localRoot := filepath.Join(t.TempDir(), "local")
+	store, _ := openUploadQueue(t)
+	f := newTusFake(t)
+	f.set(func(f *tusFake) { f.patchStatus = func(*tusFakeUpload) int { return http.StatusRequestEntityTooLarge } })
+	fr := ingestTusCard(t, tusQueueEngine(f, localRoot, store), "IMG_0001.JPG")[0]
+	if fr.Err == nil || fr.Queued {
+		t.Fatalf("Err = %v Queued = %v, want a failed file", fr.Err, fr.Queued)
+	}
+	if f.count("DELETE up1") != 1 {
+		t.Fatalf("requests = %v, want the upload DELETEd", f.log)
+	}
+	if rows := allRows(t, store); len(rows) != 0 {
+		t.Fatalf("rows = %+v, want none", rows)
+	}
 }
