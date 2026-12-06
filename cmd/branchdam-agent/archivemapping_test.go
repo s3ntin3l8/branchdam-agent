@@ -18,13 +18,14 @@ import (
 )
 
 // testServerLocations is the handshake's storage-location list these
-// tests use: one writable Tier-3, one read-only Tier-3, one writable and
-// one read-only Tier-0.
+// tests use: one writable Tier-3, one read-only Tier-3, and two Tier-0
+// locations, both read-only as the real server sends them (it flags every
+// virtual location read-only).
 func testServerLocations() []branchdam.StorageLocation {
 	return []branchdam.StorageLocation{
 		{ID: 3, Name: "Master Archive", Tier: branchdam.TierMasterArchive, RootPath: "/storage/archive"},
 		{ID: 4, Name: "Old Archive", Tier: branchdam.TierMasterArchive, RootPath: "/storage/old", ReadOnly: true},
-		{ID: 5, Name: "Staging", Tier: branchdam.TierLocalStaging, RootPath: "/storage/staging"},
+		{ID: 5, Name: "Staging", Tier: branchdam.TierLocalStaging, RootPath: "/storage/staging", ReadOnly: true},
 		{ID: 6, Name: "Old Staging", Tier: branchdam.TierLocalStaging, RootPath: "/storage/old-staging", ReadOnly: true},
 	}
 }
@@ -161,9 +162,6 @@ func TestConfigSettingsSetTier0Location(t *testing.T) {
 	}
 	if err := s.SetTier0Location(9); err == nil {
 		t.Error("SetTier0Location(9) (unknown) succeeded, want an error")
-	}
-	if err := s.SetTier0Location(6); err == nil {
-		t.Error("SetTier0Location(6) (read-only Tier-0) succeeded, want an error")
 	}
 	if err := s.SetTier0Location(5); err != nil {
 		t.Fatalf("SetTier0Location(5): %v", err)
