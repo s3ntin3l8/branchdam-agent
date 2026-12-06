@@ -1722,3 +1722,52 @@ func TestTextListTrimsBeforeSeen(t *testing.T) {
 		t.Error("a row's change handler must store the trimmed input value")
 	}
 }
+
+// TestStorageArchiveMethodRadio pins issue #405's Storage panel by string
+// scan (no JS runtime in this test suite): the Archive method radio writes
+// ingest.uploadStream with both labels, exactly the archive folder and
+// path mappings are NAS-only and skipped in upload mode, and the old
+// archive-folder note that read like a server setting is gone.
+func TestStorageArchiveMethodRadio(t *testing.T) {
+	src, err := os.ReadFile("frontend/dist/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := string(src)
+
+	for _, want := range []string{
+		`"Upload to server (recommended)"`,
+		`"Copy to a mounted NAS folder"`,
+		`saveSetting("ingest.uploadStream", value, status,`,
+		`if (f.nasOnly && sv.UploadStream) continue;`,
+		`"Mounted NAS folder that receives the archive copy. Only used in NAS mode."`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("app.js missing %s", want)
+		}
+	}
+	if strings.Contains(body, "config.yaml's ingest.uploadStream") {
+		t.Error("app.js still carries the old archive-folder note pointing at config.yaml's ingest.uploadStream")
+	}
+
+	start := strings.Index(body, "const STORAGE_NAMING_FIELDS = [")
+	end := strings.Index(body[start:], "\n];")
+	if start < 0 || end < 0 {
+		t.Fatal("STORAGE_NAMING_FIELDS not found")
+	}
+	var nasOnly []string
+	for _, entry := range strings.Split(body[start:start+end], "\n  {")[1:] {
+		if !strings.Contains(entry, "nasOnly: true") {
+			continue
+		}
+		k := strings.Index(entry, `key: "`)
+		if k < 0 {
+			t.Fatalf("nasOnly entry without a key: %s", entry)
+		}
+		rest := entry[k+len(`key: "`):]
+		nasOnly = append(nasOnly, rest[:strings.Index(rest, `"`)])
+	}
+	if want := []string{"ingest.archiveRoot", "pathMappings"}; strings.Join(nasOnly, ",") != strings.Join(want, ",") {
+		t.Errorf("nasOnly fields = %v, want %v", nasOnly, want)
+	}
+}

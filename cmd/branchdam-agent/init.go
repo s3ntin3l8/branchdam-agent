@@ -59,7 +59,8 @@ func runInitCmd(args []string) int {
 	fmt.Println("  1. Set server.baseUrl and agentId, plus one of:")
 	fmt.Println("       a. server.apiKey (>= 32 chars), for the shared-secret path; or")
 	fmt.Println("       b. branchdam-agent pair <branchdam-url>, for Companion Pairing (recommended for new deployments).")
-	fmt.Println("  2. Set ingest.archiveRoot and ingest.localEditRoot to real paths, and add a")
+	fmt.Println("  2. Set ingest.localEditRoot to a real path. Cards upload to the server by default;")
+	fmt.Println("     for NAS mode set ingest.uploadStream: false and ingest.archiveRoot, and add a")
 	fmt.Println("     pathMappings entry covering ingest.archiveRoot.")
 	fmt.Printf("  3. Run: branchdam-agent preflight -config %s\n", path)
 	return 0
