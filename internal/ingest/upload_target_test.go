@@ -136,3 +136,33 @@ func TestDrainTusSendsTheQueuedTarget(t *testing.T) {
 		t.Errorf("create targets = %q, want [7]", f.createLocs)
 	}
 }
+
+// TestDrainTusRefusedTargetNamesTheLocation: a queued tus upload whose create
+// the server refuses fails the row with the server's reason (naming the
+// location), once, with no retry against the default.
+func TestDrainTusRefusedTargetNamesTheLocation(t *testing.T) {
+	dir := t.TempDir()
+	f := newTusFake(t)
+	card, localRoot := filepath.Join(dir, "card"), filepath.Join(dir, "local")
+	writeUploadCardFile(t, card, "IMG_0001.JPG", tusPayload, time.Time{})
+	store, _ := openUploadQueue(t)
+	e := tusEngine(f, localRoot, 1)
+	e.IsMetered = func() (bool, error) { return true, nil }
+	e.Ingest.PauseUploadOnMetered = true
+	e.Ingest.UploadTargetLocationID = 7
+	e.Queue = store
+	node := ingestOne(t, e, card)[0].UploadQueueID
+	f.set(func(f *tusFake) { f.createRefuse = "storage location 7 is read-only" })
+	if _, err := Drain(context.Background(), f.client(), store, "agent-1", nil, WithResumableUploadMinBytes(1)); err != nil {
+		t.Fatalf("Drain: %v", err)
+	}
+	row := rowByNode(t, store, node)
+	if !row.Failed() || !strings.Contains(row.UploadLastError, "storage location 7 is read-only") {
+		t.Errorf("row failed=%v upload_last_error = %q, want the server's reason naming location 7", row.Failed(), row.UploadLastError)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.createLocs) != 1 || len(f.uploadLocs) != 0 {
+		t.Errorf("creates = %q, single uploads = %q, want one create and no fallback", f.createLocs, f.uploadLocs)
+	}
+}

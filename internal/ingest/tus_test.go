@@ -92,6 +92,9 @@ type tusFake struct {
 	// maybeRel answers check-content found:false, possibleMatch:true with a
 	// node and this safe relativePath: never a hit.
 	maybeRel string
+	// createRefuse, when set, answers a create 400 with this problem+json
+	// detail.
+	createRefuse string
 }
 
 func newTusFake(t *testing.T) *tusFake {
@@ -149,6 +152,12 @@ func (f *tusFake) serve(w http.ResponseWriter, r *http.Request) {
 		f.createLocs = append(f.createLocs, tusMetaValue(r.Header.Get("Upload-Metadata"), "storageLocationId"))
 		if f.noTus {
 			http.NotFound(w, r)
+			return
+		}
+		if f.createRefuse != "" {
+			w.Header().Set("Content-Type", "application/problem+json")
+			w.WriteHeader(http.StatusBadRequest)
+			_ = json.NewEncoder(w).Encode(map[string]any{"title": "Bad Request", "status": 400, "detail": f.createRefuse})
 			return
 		}
 		length, err := strconv.ParseInt(r.Header.Get("Upload-Length"), 10, 64)
