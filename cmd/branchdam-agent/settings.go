@@ -588,6 +588,14 @@ func (s *configSettings) validateStringChange(key, v string) error {
 		// it must be an existing directory: the installer writes into it
 		// and does not create it.
 		if v != "" {
+			// Only an absolute path with no ".." segment reaches the
+			// filesystem: the value is operator-typed (or picked in the
+			// Browse dialog) and is stat'ed, never joined onto another
+			// root, so a traversal segment has no legitimate use.
+			if !filepath.IsAbs(v) || strings.Contains(v, "..") {
+				return fmt.Errorf("integrations.resolve.scriptsDir %q must be an absolute path without \"..\"", v)
+			}
+			v = filepath.Clean(v)
 			fi, err := os.Stat(v)
 			if err != nil {
 				return fmt.Errorf("integrations.resolve.scriptsDir %q: %w", v, err)
