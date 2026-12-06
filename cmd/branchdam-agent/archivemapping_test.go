@@ -407,3 +407,49 @@ func TestConfigSettingsReloadDropsLocationsOfAnotherServer(t *testing.T) {
 		t.Error("SetArchiveMapping accepted the previous server's location id")
 	}
 }
+
+// TestConfigSettingsSetIntUploadTarget: ingest.uploadTargetLocationId
+// persists a writable Tier-3 id from the last handshake and the view
+// reports it; an unknown, read-only or Tier-0 id is refused and leaves the
+// file alone; 0 (server default) is always accepted.
+func TestConfigSettingsSetIntUploadTarget(t *testing.T) {
+	s, path := archiveMappingFixture(t)
+	if err := s.SetInt("ingest.uploadTargetLocationId", 3); err != nil {
+		t.Fatalf("SetInt known id: %v", err)
+	}
+	reloaded, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reloaded.Ingest.UploadTargetLocationID != 3 {
+		t.Errorf("persisted target = %d, want 3", reloaded.Ingest.UploadTargetLocationID)
+	}
+	if got := s.Snapshot().UploadTargetLocationID; got != 3 {
+		t.Errorf("view target = %d, want 3", got)
+	}
+	for _, id := range []int{99, 4, 5, -1} {
+		if err := s.SetInt("ingest.uploadTargetLocationId", id); err == nil {
+			t.Errorf("SetInt(%d) succeeded, want it refused", id)
+		}
+	}
+	if got := s.Snapshot().UploadTargetLocationID; got != 3 {
+		t.Errorf("target after refused saves = %d, want it kept at 3", got)
+	}
+	if err := s.SetInt("ingest.uploadTargetLocationId", 0); err != nil {
+		t.Errorf("SetInt(0): %v", err)
+	}
+}
+
+// TestConfigSettingsUploadTargetUnknownListAcceptsAnyId: with no Tier-3 list
+// known (an older server, or no handshake yet) there is nothing to check
+// against, so an id is accepted.
+func TestConfigSettingsUploadTargetUnknownListAcceptsAnyId(t *testing.T) {
+	path, cfg, runner := settingsTestFixture(t)
+	s := newConfigSettings(path, cfg, runner)
+	if err := s.SetInt("ingest.uploadTargetLocationId", 12); err != nil {
+		t.Fatalf("SetInt with no known locations: %v", err)
+	}
+	if got := s.Snapshot().UploadTargetLocationID; got != 12 {
+		t.Errorf("target = %d, want 12", got)
+	}
+}

@@ -1726,6 +1726,13 @@ const STORAGE_NAMING_FIELDS = [
       "Rewrites, which resolve references inside project files. Set locally only -- the server never supplies these on handshake.",
   },
   {
+    key: "ingest.uploadTargetLocationId",
+    label: "Target archive",
+    kind: "uploadTarget",
+    uploadOnly: true,
+    note: "Which of the server's archive locations uploads are stored in. “Server default” lets the server choose. Files waiting in the offline queue keep the target they were queued with.",
+  },
+  {
     key: "offline.tier0ContainerRoot",
     label: "Offline staging location",
     kind: "tier0Location",
@@ -1982,6 +1989,50 @@ function renderTier0LocationField(f, sv) {
       setFieldStatus(status, String(err), "error");
       select.value = lastGood;
     }
+  });
+  return withNote(row, f.note);
+}
+
+// renderUploadTargetField picks ingest.uploadTargetLocationId (issue #406):
+// "Server default" (0) or one of the handshake's Tier-3 locations, the
+// read-only ones disabled. Hidden when the server listed none (an older
+// server, or no handshake yet).
+function renderUploadTargetField(f, sv) {
+  const locs = serverLocationsOfTier(sv, TIER3);
+  if (!sv.UploadStream || !locs.length) return null;
+
+  const row = document.createElement("div");
+  row.className = "field-row";
+  row.dataset.key = f.key;
+  const label = document.createElement("label");
+  label.textContent = f.label;
+  row.appendChild(label);
+  const select = document.createElement("select");
+  const def = document.createElement("option");
+  def.value = "0";
+  def.textContent = "Server default";
+  select.appendChild(def);
+  const current = Number(sv.UploadTargetLocationID ?? 0);
+  if (current !== 0 && !locs.some((l) => l.ID === current)) {
+    // A hand-set id the server does not list: show it rather than "Server default".
+    const opt = document.createElement("option");
+    opt.value = String(current);
+    opt.textContent = `Unknown location ${current}`;
+    opt.disabled = true;
+    select.appendChild(opt);
+  }
+  for (const loc of locs) select.appendChild(locationOption(loc));
+  select.value = String(current);
+  row.appendChild(select);
+  const status = document.createElement("span");
+  status.className = "field-status";
+  row.appendChild(status);
+
+  let lastGood = select.value;
+  select.addEventListener("change", async () => {
+    const ok = await saveSetting(f.key, Number(select.value), status);
+    if (ok) lastGood = select.value;
+    else select.value = lastGood;
   });
   return withNote(row, f.note);
 }
@@ -2884,6 +2935,7 @@ function renderStorageFields(container, sv) {
   refreshArchivePicker = null;
   for (const f of STORAGE_NAMING_FIELDS) {
     if (f.nasOnly && sv.UploadStream) continue;
+    if (f.uploadOnly && !sv.UploadStream) continue;
     const el = renderStorageField(f, sv);
     if (el) container.appendChild(el);
   }
@@ -2900,6 +2952,8 @@ function renderStorageField(f, sv) {
   switch (f.kind) {
     case "tier0Location":
       return renderTier0LocationField(f, sv);
+    case "uploadTarget":
+      return renderUploadTargetField(f, sv);
     case "folderList":
       return renderFolderListField(f, sv);
     case "chipList":

@@ -768,6 +768,9 @@ func (e *Engine) uploadLocalCopy(ctx context.Context, p string, w WriteResult, i
 		Blake3Hash:       w.FullHash,
 		SourcePathHash:   sourcePathHash(it.srcPath),
 		SizeBytes:        w.SizeBytes,
+		// The target chosen in settings; a deferred copy records it at
+		// queue time (queueDeferredUpload), so Drain never re-reads it.
+		StorageLocationID: e.Ingest.UploadTargetLocationID,
 	}
 	onBytes := applyWriteOptions(e.progressOpts(ctx, it.srcPath, ProgressPhaseUploading, w.SizeBytes)).onBytes
 	onVerify := applyWriteOptions(e.progressOpts(ctx, it.srcPath, ProgressPhaseVerifying, w.SizeBytes)).onBytes
@@ -801,13 +804,26 @@ func (e *Engine) uploadLocalCopy(ctx context.Context, p string, w WriteResult, i
 		resp, err = e.singleUploadLocalCopy(ctx, p, opts, onBytes)
 	}
 	if err != nil {
-		return nil, err
+		return nil, withServerReason(err)
 	}
 	if resp.Blake3Hash != "" && !strings.EqualFold(resp.Blake3Hash, w.FullHash) {
 		return nil, fmt.Errorf("server stored BLAKE3 %s for node %s at %s, local copy is %s -- safe-eject withheld; the server copy differs and should be removed",
 			resp.Blake3Hash, resp.NodeUUID, resp.RelativePath, w.FullHash)
 	}
 	return resp, nil
+}
+
+// withServerReason appends the server's own explanation (a refused upload
+// target names the location) to a rejected request's status-only message.
+// The wrapped error is still reachable with errors.As.
+func withServerReason(err error) error {
+	var he *branchdam.HTTPError
+	if errors.As(err, &he) {
+		if r := he.Reason(); r != "" {
+			return fmt.Errorf("%w: %s", err, r)
+		}
+	}
+	return err
 }
 
 // singleUploadLocalCopy sends the local copy at p as one Upload.

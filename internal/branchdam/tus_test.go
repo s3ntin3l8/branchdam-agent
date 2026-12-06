@@ -719,3 +719,16 @@ func TestTusPatchRefusalRevertsKey(t *testing.T) {
 		t.Fatal("old key not written back after the server accepted it")
 	}
 }
+
+// TestTusMetadataStorageLocation: storageLocationId is sent only for a
+// positive target.
+func TestTusMetadataStorageLocation(t *testing.T) {
+	with := tusMetadata(UploadOptions{Filename: "a.jpg", StorageLocationID: 7})
+	want := "storageLocationId " + base64.StdEncoding.EncodeToString([]byte("7"))
+	if !strings.Contains(with, want) {
+		t.Errorf("metadata %q lacks %q", with, want)
+	}
+	if without := tusMetadata(UploadOptions{Filename: "a.jpg"}); strings.Contains(without, "storageLocationId") {
+		t.Errorf("metadata %q names a target when none is set", without)
+	}
+}

@@ -45,8 +45,8 @@ func TestMigrateV4ToV5AddsUploadResumeURL(t *testing.T) {
 	}
 	defer func() { _ = s.Close() }()
 	var version int
-	if err := s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 5 {
-		t.Fatalf("user_version = %d, err = %v, want 5", version, err)
+	if err := s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != currentSchemaVersion {
+		t.Fatalf("user_version = %d, err = %v, want %d", version, err, currentSchemaVersion)
 	}
 	r, ok, err := s.ByNodeUUID(context.Background(), "v4-up")
 	if err != nil || !ok {
@@ -66,11 +66,11 @@ func TestMigrateV4ToV5AddsUploadResumeURL(t *testing.T) {
 	}
 }
 
-// TestOlderBinaryOpensV5Database simulates a self-update rollback: the
+// TestOlderBinaryOpensNewerDatabase simulates a self-update rollback: the
 // migrate logic of a v4 binary (migrations up to v4, currentSchemaVersion 4)
-// opens a v5 queue.db without error, leaves it at v5, and its
+// opens a newer queue.db without error, leaves it at currentSchemaVersion, and its
 // MarkUploadDone (which does not know the new column) still applies.
-func TestOlderBinaryOpensV5Database(t *testing.T) {
+func TestOlderBinaryOpensNewerDatabase(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "queue.db")
 	s, err := Open(path)
 	if err != nil {
@@ -84,11 +84,11 @@ func TestOlderBinaryOpensV5Database(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := s.migrateTo(migrations[:4], 4); err != nil {
-		t.Fatalf("v4 migrate logic on a v5 database: %v", err)
+		t.Fatalf("v4 migrate logic on a newer database: %v", err)
 	}
 	var version int
-	if err := s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 5 {
-		t.Fatalf("user_version = %d, err = %v, want it left at 5", version, err)
+	if err := s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != currentSchemaVersion {
+		t.Fatalf("user_version = %d, err = %v, want it left at %d", version, err, currentSchemaVersion)
 	}
 	// The older binary's MarkUploadDone (no upload_resume_url in its SET)
 	// still applies; the URL stays on the DONE row, which nothing reads.
@@ -96,7 +96,7 @@ func TestOlderBinaryOpensV5Database(t *testing.T) {
 		`UPDATE queue_nodes SET upload_status = ?, server_node_uuid = ?, server_relative_path = ?, local_path = ?, upload_last_error = ''
 WHERE node_uuid = ? AND upload_status IN (?, ?)`,
 		StatusDone, "srv", "2026/a.jpg", "/local/2026/a.jpg", "up-1", StatusPending, StatusFailed); err != nil {
-		t.Fatalf("v4 MarkUploadDone on a v5 database: %v", err)
+		t.Fatalf("v4 MarkUploadDone on a newer database: %v", err)
 	}
 	var status string
 	if err := s.db.QueryRow(`SELECT upload_status FROM queue_nodes WHERE node_uuid = 'up-1'`).Scan(&status); err != nil || status != StatusDone {
@@ -268,5 +268,56 @@ func TestResetFailedClearsUploadResumeURL(t *testing.T) {
 		if r.UploadResumeURL != "" {
 			t.Errorf("%s: UploadResumeURL = %q, want empty", id, r.UploadResumeURL)
 		}
+	}
+}
+
+// TestMigrateV5ToV6AddsStorageLocationID: a v5 queue.db gains
+// storage_location_id; its existing UPLOAD rows read 0 (server default),
+// and a new row stores and returns its target.
+func TestMigrateV5ToV6AddsStorageLocationID(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "v5_queue.db")
+	db, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range migrations[:5] {
+		if _, err := db.Exec(m.sql); err != nil {
+			t.Fatalf("apply v%d migration: %v", m.fromVersion, err)
+		}
+	}
+	if _, err := db.Exec(`PRAGMA user_version = 5`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO queue_nodes (
+		node_uuid, kind, source_path, local_path, archive_path, archive_container_path,
+		file_name, file_ext, size_bytes, mtime_unix, full_hash, fast_hash, created_at_unix, origin,
+		node_created_status, archive_copy_status, rebase_status, upload_status, upload_name
+	) VALUES ('v5-up', 'MEDIA', 'card/a.jpg', '/tmp/a.jpg', '', '', 'a.jpg', 'jpg', 42, 100, 'fh', 'fast', 100, 'UPLOAD',
+		'SKIPPED', 'SKIPPED', 'SKIPPED', 'PENDING', 'a.jpg')`); err != nil {
+		t.Fatal(err)
+	}
+	_ = db.Close()
+
+	s, err := Open(path)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer func() { _ = s.Close() }()
+	var version int
+	if err := s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 6 {
+		t.Fatalf("user_version = %d, err = %v, want 6", version, err)
+	}
+	ctx := context.Background()
+	r, ok, err := s.ByNodeUUID(ctx, "v5-up")
+	if err != nil || !ok || r.StorageLocationID != 0 || r.UploadStatus != StatusPending {
+		t.Fatalf("migrated row: ok=%v err=%v %+v", ok, err, r)
+	}
+	rec := uploadRecord("up-7", "b.jpg")
+	rec.StorageLocationID = 7
+	if err := s.InsertPending(ctx, rec); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok, err := s.ByNodeUUID(ctx, "up-7"); err != nil || !ok || got.StorageLocationID != 7 {
+		t.Fatalf("stored target: ok=%v err=%v %+v", ok, err, got)
 	}
 }

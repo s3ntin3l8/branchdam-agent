@@ -115,25 +115,26 @@ func (e *Engine) queueDeferredUpload(ctx context.Context, fr FileResult, it uplo
 		kind = queue.KindSidecar
 	}
 	rec := queue.NewRecord{
-		NodeUUID:         nodeUUID,
-		Kind:             kind,
-		Origin:           queue.OriginUpload,
-		SourcePath:       it.srcPath,
-		LocalPath:        fr.LocalPath,
-		FileName:         filepath.Base(fr.LocalPath),
-		FileExt:          extNoDot(fr.LocalPath),
-		SizeBytes:        info.Size(),
-		MtimeUnix:        info.ModTime().Unix(),
-		FullHash:         fullHash,
-		FastHash:         fastHash,
-		UploadName:       it.uploadName,
-		CameraModel:      it.cameraModel,
-		CaptureTimestamp: it.captureTimestamp,
-		SourcePathHash:   sourcePathHash(it.srcPath),
-		MasterNodeUUID:   it.masterQueueID,
-		SidecarTail:      it.sidecarTail,
-		SidecarByName:    it.sidecarByName,
-		LocalEditRoot:    e.Ingest.LocalEditRoot,
+		NodeUUID:          nodeUUID,
+		Kind:              kind,
+		Origin:            queue.OriginUpload,
+		SourcePath:        it.srcPath,
+		LocalPath:         fr.LocalPath,
+		FileName:          filepath.Base(fr.LocalPath),
+		FileExt:           extNoDot(fr.LocalPath),
+		SizeBytes:         info.Size(),
+		MtimeUnix:         info.ModTime().Unix(),
+		FullHash:          fullHash,
+		FastHash:          fastHash,
+		UploadName:        it.uploadName,
+		CameraModel:       it.cameraModel,
+		CaptureTimestamp:  it.captureTimestamp,
+		SourcePathHash:    sourcePathHash(it.srcPath),
+		StorageLocationID: e.Ingest.UploadTargetLocationID,
+		MasterNodeUUID:    it.masterQueueID,
+		SidecarTail:       it.sidecarTail,
+		SidecarByName:     it.sidecarByName,
+		LocalEditRoot:     e.Ingest.LocalEditRoot,
 	}
 	if err := e.Queue.InsertPending(durable, rec); err != nil {
 		slog.Warn("upload: could not queue the deferred upload; leaving the file deferred", "path", fr.LocalPath, "err", err)
@@ -360,6 +361,8 @@ func drainUploadOne(uctx context.Context, up uploadDrainer, store *queue.Store, 
 		Blake3Hash:       r.FullHash,
 		SourcePathHash:   r.SourcePathHash,
 		SizeBytes:        r.SizeBytes,
+		// The target recorded at ingest, not the current setting.
+		StorageLocationID: r.StorageLocationID,
 	}
 	var onBytes, onVerify func(int64)
 	if o.progress != nil {
@@ -415,7 +418,7 @@ func drainUploadOne(uctx context.Context, up uploadDrainer, store *queue.Store, 
 			slog.Warn("drain: could not record the tus upload URL; the upload was abandoned before any byte was sent", "node", r.NodeUUID, "err", err)
 			return
 		case errors.Is(err, branchdam.ErrTusUploadRejected), errors.Is(err, errTusBadOffset):
-			fail(err.Error()) // already DELETEd and forgotten
+			fail(withServerReason(err).Error()) // already DELETEd and forgotten
 			return
 		case errors.Is(err, errTusLocalChanged):
 			// Resolved by hash with no byte sent, but the copy no longer
@@ -524,7 +527,7 @@ func rehashQueuedCopy(ctx context.Context, r queue.Record, onVerify func(int64))
 func handleDrainUploadErr(err error, fail, attempt func(string)) (unreachable bool) {
 	var httpErr *branchdam.HTTPError
 	if errors.Is(err, branchdam.ErrUploadHashMismatch) || (errors.As(err, &httpErr) && httpErr.Classification() == branchdam.ClassificationFatal) {
-		fail(err.Error())
+		fail(withServerReason(err).Error())
 		return false
 	}
 	attempt(err.Error())

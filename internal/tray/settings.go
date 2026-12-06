@@ -129,10 +129,14 @@ type SettingsView struct {
 	// config key verbatim -- 0 means "unset, use the default" exactly as it
 	// does in config.yaml -- and is written through SetBool/SetInt/
 	// SetString/SetStringSlice under the dotted key named on each line.
-	PollIntervalSecs        int    // ingest.pollIntervalSecs
-	PreflightTimeoutSecs    int    // ingest.preflightTimeoutSecs (-1 disables)
-	ResumableUploadMinBytes int64  // ingest.resumableUploadMinBytes (-1 disables)
-	ExiftoolPath            string // ingest.exiftoolPath
+	PollIntervalSecs        int   // ingest.pollIntervalSecs
+	PreflightTimeoutSecs    int   // ingest.preflightTimeoutSecs (-1 disables)
+	ResumableUploadMinBytes int64 // ingest.resumableUploadMinBytes (-1 disables)
+	// UploadTargetLocationID is ingest.uploadTargetLocationId: the Tier-3
+	// location upload mode stores files under (issue #406). 0 = the
+	// server's default.
+	UploadTargetLocationID int64
+	ExiftoolPath           string // ingest.exiftoolPath
 	// AutoImportPaths is ingest.autoImportPaths: volume paths or labels
 	// that skip the card-detection prompt. Also appended to by the
 	// IngestGate's "Always auto-import" answer.

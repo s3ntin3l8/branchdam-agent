@@ -472,6 +472,11 @@ one step, `upload_status` (`PENDING` → `DONE` \| `FAILED`); `node_created`, `a
   binary on a v5 database ignores the column, so a row it finishes with its own `MarkUploadDone`
   keeps its URL on a `DONE` row. That is harmless: nothing reads the URL of a non-`PENDING` row,
   and the server reclaims the partial upload after 24 h.
+- **Target archive (schema v6).** `storage_location_id` records the Tier-3 target chosen at ingest
+  (`ingest.uploadTargetLocationId`); `Drain` sends that instead of the current setting, and `0`
+  (every row written before v6) means the server default. A duplicate is still resolved by BLAKE3
+  alone, so a file the server already holds is reported at its existing node, whichever archive
+  that node lives in.
 - **Drain's upload phase** runs last in a pass, for `MEDIA` and `SIDECAR` rows alike. A row is held
   back while a sidecar's master is still `PENDING` (including while it backs off) and fails with it
   if the master `FAILED`. Before streaming it re-stats the local copy: a size or mtime that differs

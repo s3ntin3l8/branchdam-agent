@@ -85,9 +85,16 @@ type tusFake struct {
 	checkStatus int
 	// checkDrop drops every check-content connection (a transport error).
 	checkDrop bool
+	// locations records the target each request named: for "UPLOAD" the
+	// X-Storage-Location-Id header, for "CREATE" the storageLocationId
+	// metadata key ("" when absent), in request order.
+	uploadLocs, createLocs []string
 	// maybeRel answers check-content found:false, possibleMatch:true with a
 	// node and this safe relativePath: never a hit.
 	maybeRel string
+	// createRefuse, when set, answers a create 400 with this problem+json
+	// detail.
+	createRefuse string
 }
 
 func newTusFake(t *testing.T) *tusFake {
@@ -142,8 +149,15 @@ func (f *tusFake) serve(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.URL.Path == tusFakeMount && r.Method == http.MethodPost:
 		f.record("CREATE")
+		f.createLocs = append(f.createLocs, tusMetaValue(r.Header.Get("Upload-Metadata"), "storageLocationId"))
 		if f.noTus {
 			http.NotFound(w, r)
+			return
+		}
+		if f.createRefuse != "" {
+			w.Header().Set("Content-Type", "application/problem+json")
+			w.WriteHeader(http.StatusBadRequest)
+			_ = json.NewEncoder(w).Encode(map[string]any{"title": "Bad Request", "status": 400, "detail": f.createRefuse})
 			return
 		}
 		length, err := strconv.ParseInt(r.Header.Get("Upload-Length"), 10, 64)
@@ -160,6 +174,7 @@ func (f *tusFake) serve(w http.ResponseWriter, r *http.Request) {
 		f.serveUpload(w, r, strings.TrimPrefix(r.URL.Path, tusFakeMount+"/"))
 	case r.URL.Path == "/api/v1/agent/upload":
 		f.record("UPLOAD")
+		f.uploadLocs = append(f.uploadLocs, r.Header.Get("X-Storage-Location-Id"))
 		body, _ := io.ReadAll(r.Body)
 		resp := map[string]any{
 			"nodeUuid": "srv-single", "status": "UPLOADED", "bytesWritten": len(body),

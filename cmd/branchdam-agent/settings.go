@@ -289,6 +289,7 @@ func (s *configSettings) Snapshot() tray.SettingsView {
 		PollIntervalSecs:          cfg.Ingest.PollIntervalSecs,
 		PreflightTimeoutSecs:      cfg.Ingest.PreflightTimeoutSecs,
 		ResumableUploadMinBytes:   cfg.Ingest.ResumableUploadMinBytes,
+		UploadTargetLocationID:    cfg.Ingest.UploadTargetLocationID,
 		ExiftoolPath:              cfg.Ingest.ExiftoolPath,
 		AutoImportPaths:           cfg.Ingest.AutoImportPaths,
 		StrictConfigPermissions:   cfg.StrictConfigPermissions,
@@ -458,8 +459,23 @@ func (s *configSettings) validateBoolChange(key string, v bool) error {
 func (s *configSettings) validateIntChange(key string, v int) error {
 	s.mu.Lock()
 	cfg := s.cfg
+	locs := s.serverLocations
 	s.mu.Unlock()
 	switch key {
+	case "ingest.uploadTargetLocationId":
+		// 0 is the server default. Any other id must be a writable Tier-3
+		// location of the last handshake -- unless that handshake listed
+		// none (an older server, or no handshake yet), when there is
+		// nothing to check it against and a hand-edited id stays possible.
+		if v < 0 {
+			return fmt.Errorf("ingest.uploadTargetLocationId must be 0 (server default) or a storage location id")
+		}
+		if v != 0 {
+			if err := checkUploadTarget(int64(v), locs); err != nil {
+				return err
+			}
+		}
+		cfg.Ingest.UploadTargetLocationID = int64(v)
 	case "selfUpdate.checkIntervalHours":
 		cfg.SelfUpdate.CheckIntervalHours = v
 	case "ingest.pollIntervalSecs":
@@ -491,6 +507,30 @@ func (s *configSettings) validateIntChange(key string, v int) error {
 		}
 	}
 	return firstValidateProblem(cfg)
+}
+
+// checkUploadTarget refuses an upload target that the last handshake's
+// Tier-3 locations do not offer, or that is read-only. With no Tier-3
+// location known it accepts any id.
+func checkUploadTarget(id int64, locs []branchdam.StorageLocation) error {
+	known := false
+	for _, l := range locs {
+		if l.Tier != branchdam.TierMasterArchive {
+			continue
+		}
+		known = true
+		if l.ID != id {
+			continue
+		}
+		if l.ReadOnly {
+			return fmt.Errorf("ingest.uploadTargetLocationId: storage location %d (%s) is read-only", id, l.Name)
+		}
+		return nil
+	}
+	if !known {
+		return nil
+	}
+	return fmt.Errorf("ingest.uploadTargetLocationId: %d is not a Tier-3 storage location the server listed", id)
 }
 
 func (s *configSettings) validateStringChange(key, v string) error {
