@@ -112,3 +112,74 @@ func TestReadFailsWhenNoTokenHasBeenGenerated(t *testing.T) {
 		t.Error("Read succeeded with no token file present, want an error")
 	}
 }
+
+func TestAddrRoundTripRemoveAndResolve(t *testing.T) {
+	dir := withXDGStateHome(t)
+	fallback := func() (string, error) { return "127.0.0.1:1111", nil }
+
+	if got, err := ResolveAddr(fallback); err != nil || got != "127.0.0.1:1111" {
+		t.Fatalf("no file: ResolveAddr = %q, %v; want fallback", got, err)
+	}
+	if err := WriteAddr("127.0.0.1:2222"); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(filepath.Join(dir, "branchdam-agent", AddrFileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if perm := info.Mode().Perm(); perm != 0o600 {
+		t.Errorf("addr file mode = %o, want 0600", perm)
+	}
+	if got, err := ResolveAddr(fallback); err != nil || got != "127.0.0.1:2222" {
+		t.Fatalf("ResolveAddr = %q, %v; want the bound address", got, err)
+	}
+	if err := RemoveAddr(); err != nil {
+		t.Fatal(err)
+	}
+	if err := RemoveAddr(); err != nil {
+		t.Fatalf("second RemoveAddr: %v", err)
+	}
+	if got, _ := ResolveAddr(fallback); got != "127.0.0.1:1111" {
+		t.Errorf("after remove ResolveAddr = %q, want fallback", got)
+	}
+}
+
+func TestGenerateRemovesStaleAddr(t *testing.T) {
+	withXDGStateHome(t)
+	if err := WriteAddr("127.0.0.1:2222"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Generate(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadAddr(); !os.IsNotExist(err) {
+		t.Errorf("ReadAddr after Generate = %v, want not-exist", err)
+	}
+}
+
+func TestGenerateSurvivesAddrRemovalFailure(t *testing.T) {
+	withXDGStateHome(t)
+	p, err := addrPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A non-empty directory at the path makes os.Remove fail.
+	if err := os.MkdirAll(filepath.Join(p, "x"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	tok, err := Generate()
+	if err != nil || tok == "" {
+		t.Fatalf("Generate = %q, %v; want a token despite the removal failure", tok, err)
+	}
+}
+
+func TestIsLoopbackAddr(t *testing.T) {
+	for addr, want := range map[string]bool{
+		"127.0.0.1:38080": true, "[::1]:1": true, "localhost:5": true,
+		"0.0.0.0:38080": false, "192.0.2.1:1": false, "127.0.0.1": false, ":80": false, "": false,
+	} {
+		if got := IsLoopbackAddr(addr); got != want {
+			t.Errorf("IsLoopbackAddr(%q) = %v, want %v", addr, got, want)
+		}
+	}
+}

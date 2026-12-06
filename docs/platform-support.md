@@ -551,8 +551,8 @@ there's no way to see the runtime failure from a `go build`/`go test` pass, only
 launching the binary (see the "Wails smoke test" step in the v1.9.0 fix's own verification
 procedure).
 
-**Token handling is per-request, not cached.** `App.StatusJSON` re-reads both `config.yaml` (for the
-status server's address) and the session token on every call rather than once at startup -- the tray
+**Token handling is per-request, not cached.** `App.StatusJSON` re-reads both the status server's address
+(the tray's `status.addr` file first, `config.yaml` only when none exists) and the session token on every call rather than once at startup -- the tray
 this window talks to may not be running yet, may start after the window opens, or may have restarted
 (rotating its token) since the last call, and there is no notification path for any of that. A 401 is
 surfaced to the operator as "the agent likely restarted, try again" rather than a bare HTTP error; a

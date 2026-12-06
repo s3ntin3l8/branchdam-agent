@@ -487,3 +487,36 @@ func ignoreProbe(w http.ResponseWriter, r *http.Request) bool {
 	http.NotFound(w, r)
 	return true
 }
+
+// The MCP client dials the address the tray recorded in status.addr, not the
+// config's (a tray.statusAddr edit only applies after a restart).
+func TestResolveStatusAddrPrefersBoundAddress(t *testing.T) {
+	withTempTokenDir(t)
+	writeToken(t, "token-one")
+	var hosts []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if ignoreProbe(w, r) {
+			return
+		}
+		hosts = append(hosts, r.Host)
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer srv.Close()
+	if err := sessiontoken.WriteAddr("127.0.0.1:38099"); err != nil {
+		t.Fatal(err)
+	}
+	opts := Options{
+		StatusAddr:  "127.0.0.1:38080",
+		trayBaseURL: srv.URL,
+		GOOS:        "darwin",
+		ResolveStatusAddr: func() (string, error) {
+			return sessiontoken.ResolveAddr(func() (string, error) { return "127.0.0.1:38555", nil })
+		},
+	}
+	if res := callTool(t, opts, "tray_status", nil); res.IsError {
+		t.Fatal(toolText(res))
+	}
+	if len(hosts) != 1 || hosts[0] != "127.0.0.1:38099" {
+		t.Fatalf("hosts = %#v, want the bound address", hosts)
+	}
+}

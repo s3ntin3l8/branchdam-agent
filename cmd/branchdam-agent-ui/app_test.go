@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/s3ntin3l8/branchdam-agent/internal/config"
 	"github.com/s3ntin3l8/branchdam-agent/internal/sessiontoken"
 	wailsruntime "github.com/wailsapp/wails/v2/pkg/runtime"
 )
@@ -1771,5 +1772,49 @@ func TestStorageArchiveMethodRadio(t *testing.T) {
 	}
 	if want := []string{"ingest.archiveRoot", "pathMappings"}; strings.Join(nasOnly, ",") != strings.Join(want, ",") {
 		t.Errorf("nasOnly fields = %v, want %v", nasOnly, want)
+	}
+}
+
+// After tray.statusAddr is edited (restart required) the window must keep
+// reaching the tray on the address it recorded, not the config's new one.
+func TestStatusServerAddrPrefersBoundAddress(t *testing.T) {
+	withTempAgentDir(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	t.Cleanup(srv.Close)
+
+	if _, err := sessiontoken.Generate(); err != nil {
+		t.Fatal(err)
+	}
+	if err := sessiontoken.WriteAddr(srv.Listener.Addr().String()); err != nil {
+		t.Fatal(err)
+	}
+	got, err := statusServerAddr()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != srv.Listener.Addr().String() {
+		t.Fatalf("statusServerAddr = %q, want bound %q", got, srv.Listener.Addr())
+	}
+	a := newTestApp(t)
+	if _, err := a.agentRequest(http.MethodGet, "/api/status", nil); err != nil {
+		t.Fatalf("agentRequest at bound address: %v", err)
+	}
+}
+
+// A non-loopback bound address (a widened tray.statusAddr) must never
+// receive the session token: fail closed to the default.
+func TestStatusServerAddrRejectsNonLoopback(t *testing.T) {
+	withTempAgentDir(t)
+	if err := sessiontoken.WriteAddr("192.0.2.1:38080"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := statusServerAddr()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != config.DefaultStatusAddr {
+		t.Fatalf("statusServerAddr = %q, want default %q", got, config.DefaultStatusAddr)
 	}
 }

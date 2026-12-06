@@ -2352,7 +2352,7 @@ async function saveSettingNow(key, value, statusEl, onSnapshot) {
       refreshEnabledByID(sv);
       saved = savedStatusText(key, sv);
       if (key === "tray.statusAddr" && saved !== "Saved") {
-        saved += " -- this window reconnects once it has restarted";
+        saved += " -- this window keeps using the running agent until it restarts";
       }
       if (onSnapshot) onSnapshot(sv);
     } catch {
