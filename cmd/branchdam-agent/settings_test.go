@@ -155,7 +155,7 @@ func TestConfigSettingsSnapshot(t *testing.T) {
 
 // TestConfigSettingsSnapshotExposesArchiveRootRequired guards issue #273:
 // UploadStream/OfflineQueueConfigured/ArchiveRootRequired must reach the
-// settings window read-only, and ArchiveRootRequired specifically must be
+// settings window, and ArchiveRootRequired specifically must be
 // the exact same boolean missingRequiredFields uses -- never a second,
 // independently-derived copy of that condition that could silently drift.
 func TestConfigSettingsSnapshotExposesArchiveRootRequired(t *testing.T) {
@@ -163,7 +163,7 @@ func TestConfigSettingsSnapshotExposesArchiveRootRequired(t *testing.T) {
 
 	sv := newConfigSettings(path, cfg, runner).Snapshot()
 	if sv.UploadStream {
-		t.Error("expected UploadStream=false (fixture doesn't set ingest.uploadStream)")
+		t.Error("expected UploadStream=false (fixture sets ingest.archiveRoot without ingest.uploadStream: NAS mode is kept)")
 	}
 	if !sv.OfflineQueueConfigured || !sv.OfflineQueueEnabled {
 		t.Error("expected OfflineQueueConfigured/Enabled=true (no offline.queueDbPath: the default queue)")
@@ -181,7 +181,7 @@ func TestConfigSettingsSnapshotExposesArchiveRootRequired(t *testing.T) {
 	}
 
 	direct := cfg
-	direct.Ingest.UploadStream = true
+	direct.Ingest.UploadStream = new(true)
 	sv = newConfigSettings(path, direct, runner).Snapshot()
 	if !sv.UploadStream {
 		t.Error("expected UploadStream=true")
@@ -247,6 +247,151 @@ func TestConfigSettingsSetBoolPauseUploadOnMeteredPersistsAndReloads(t *testing.
 	}
 	if !reloaded.Ingest.PauseUploadOnMetered {
 		t.Error("expected PauseUploadOnMetered=true to be persisted to disk")
+	}
+}
+
+// TestConfigSettingsSetBoolUploadStreamPersistsAndReloads: the archive
+// method is editable from the Settings window (issue #405). SetBool writes
+// ingest.uploadStream through config.Patch, the next snapshot reports the
+// new mode, and an unrelated key is still rejected.
+func TestConfigSettingsSetBoolUploadStreamPersistsAndReloads(t *testing.T) {
+	path, cfg, runner := settingsTestFixture(t)
+	s := newConfigSettings(path, cfg, runner)
+
+	if err := s.SetBool("ingest.uploadStream", true); err != nil {
+		t.Fatalf("SetBool(true): %v", err)
+	}
+	if sv := s.Snapshot(); !sv.UploadStream || sv.ArchiveRootRequired {
+		t.Errorf("after SetBool(true): UploadStream=%v ArchiveRootRequired=%v, want true/false", sv.UploadStream, sv.ArchiveRootRequired)
+	}
+	if sv := s.Snapshot(); sv.RestartRequired {
+		t.Errorf("ingest.uploadStream must not be a restart key, got RestartRequiredKeys=%v", sv.RestartRequiredKeys)
+	}
+
+	if err := s.SetBool("ingest.uploadStream", false); err != nil {
+		t.Fatalf("SetBool(false): %v", err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), "uploadStream: false") {
+		t.Errorf("config.yaml lacks uploadStream: false:\n%s", raw)
+	}
+	reloaded, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reloaded.Ingest.UploadStream == nil || *reloaded.Ingest.UploadStream {
+		t.Errorf("reloaded ingest.uploadStream = %v, want explicit false", reloaded.Ingest.UploadStream)
+	}
+	if sv := s.Snapshot(); sv.UploadStream || !sv.ArchiveRootRequired {
+		t.Errorf("after SetBool(false): UploadStream=%v ArchiveRootRequired=%v, want NAS mode (false/true)", sv.UploadStream, sv.ArchiveRootRequired)
+	}
+
+	if err := s.SetBool("ingest.uploadStreamMode", true); err == nil {
+		t.Error("expected an unrelated bool key to be rejected")
+	}
+}
+
+// TestConfigSettingsSetBoolUploadStreamFreshInstallToNAS: a fresh install
+// (no ingest.uploadStream, no archiveRoot) runs in upload mode, where the
+// Settings window hides the archive folder -- so switching it to NAS mode
+// must be accepted with archiveRoot still empty, and then report the
+// archive folder and path mappings as missing.
+func TestConfigSettingsSetBoolUploadStreamFreshInstallToNAS(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.yaml")
+	content := "" +
+		"server:\n" +
+		"  baseUrl: \"http://localhost:8080\"\n" +
+		"  apiKey: \"0123456789abcdef0123456789abcdef\"\n" +
+		"agentId: \"test-agent\"\n" +
+		"ingest:\n" +
+		"  localEditRoot: " + yamlQuote(filepath.Join(dir, "local")) + "\n"
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner := tray.NewRunner(noopIngester{}, nil, cfg.Ingest.LocalEditRoot)
+	s := newConfigSettings(path, cfg, runner)
+	if sv := s.Snapshot(); !sv.UploadStream || sv.ArchiveRootRequired {
+		t.Fatalf("fresh install: UploadStream=%v ArchiveRootRequired=%v, want upload mode", sv.UploadStream, sv.ArchiveRootRequired)
+	}
+
+	if err := s.SetBool("ingest.uploadStream", false); err != nil {
+		t.Fatalf("SetBool(false) on a fresh install: %v", err)
+	}
+	if sv := s.Snapshot(); sv.UploadStream || !sv.ArchiveRootRequired {
+		t.Errorf("after SetBool(false): UploadStream=%v ArchiveRootRequired=%v, want NAS mode", sv.UploadStream, sv.ArchiveRootRequired)
+	}
+	reloaded, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := missingRequiredFields(reloaded), []string{"ingest.archiveRoot", "pathMappings"}; !slices.Equal(got, want) {
+		t.Errorf("missingRequiredFields() = %v, want %v", got, want)
+	}
+}
+
+// TestConfigSettingsSetBoolUploadStreamRefusedLeavesFileUntouched: with a
+// hand-set offline.queueDbPath and no offline.tier0ContainerRoot, NAS mode
+// fails tier0Problem, which reload() and the next tray start both refuse.
+// SetBool must refuse it before config.Patch, so config.yaml keeps the
+// upload mode the running tray still reports; once a Tier-0 root is set
+// the same switch goes through.
+func TestConfigSettingsSetBoolUploadStreamRefusedLeavesFileUntouched(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.yaml")
+	content := "" +
+		"server:\n" +
+		"  baseUrl: \"http://localhost:8080\"\n" +
+		"  apiKey: \"0123456789abcdef0123456789abcdef\"\n" +
+		"agentId: \"test-agent\"\n" +
+		"ingest:\n" +
+		"  localEditRoot: " + yamlQuote(filepath.Join(dir, "local")) + "\n" +
+		"offline:\n" +
+		"  queueDbPath: " + yamlQuote(filepath.Join(dir, "queue.db")) + "\n"
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner := tray.NewRunner(noopIngester{}, nil, cfg.Ingest.LocalEditRoot)
+	s := newConfigSettings(path, cfg, runner)
+	if sv := s.Snapshot(); !sv.UploadStream || !sv.OfflineQueuePathExplicit {
+		t.Fatalf("fixture: UploadStream=%v OfflineQueuePathExplicit=%v, want both true", sv.UploadStream, sv.OfflineQueuePathExplicit)
+	}
+
+	err = s.SetBool("ingest.uploadStream", false)
+	if err == nil || !strings.Contains(err.Error(), "offline.tier0ContainerRoot") {
+		t.Fatalf("SetBool(false) without a Tier-0 root = %v, want the tier0ContainerRoot refusal", err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(raw) != content {
+		t.Errorf("a refused save changed config.yaml:\n%s", raw)
+	}
+	if !s.Snapshot().UploadStream {
+		t.Error("a refused save must leave the snapshot in upload mode")
+	}
+
+	editConfigFile(t, path, "offline:\n", "offline:\n  tier0ContainerRoot: \"/data/staging\"\n")
+	if err := s.Reload(); err != nil {
+		t.Fatalf("Reload after setting tier0ContainerRoot: %v", err)
+	}
+	if err := s.SetBool("ingest.uploadStream", false); err != nil {
+		t.Fatalf("SetBool(false) with a Tier-0 root: %v", err)
+	}
+	if s.Snapshot().UploadStream {
+		t.Error("after SetBool(false) with a Tier-0 root: want NAS mode")
 	}
 }
 
@@ -1315,19 +1460,42 @@ func TestMissingRequiredFieldsByIngestMode(t *testing.T) {
 	}
 
 	t.Run("dual write requires archive and mapping", func(t *testing.T) {
-		got := missingRequiredFields(base)
+		cfg := base
+		cfg.Ingest.UploadStream = new(false)
+		got := missingRequiredFields(cfg)
 		want := []string{"ingest.archiveRoot", "pathMappings"}
 		if !slices.Equal(got, want) {
 			t.Fatalf("missingRequiredFields() = %v, want %v", got, want)
 		}
-		if !archiveRootRequired(base) {
+		if !archiveRootRequired(cfg) {
 			t.Error("archiveRootRequired() = false, want true (must agree with missingRequiredFields above)")
+		}
+	})
+
+	t.Run("absent uploadStream without archiveRoot defaults to upload", func(t *testing.T) {
+		if got := missingRequiredFields(base); len(got) != 0 {
+			t.Fatalf("missingRequiredFields() = %v, want none", got)
+		}
+		if archiveRootRequired(base) {
+			t.Error("archiveRootRequired() = true, want false (upload mode is the default)")
+		}
+	})
+
+	t.Run("absent uploadStream with archiveRoot keeps NAS mode", func(t *testing.T) {
+		cfg := base
+		cfg.Ingest.ArchiveRoot = "/nas/archive"
+		got := missingRequiredFields(cfg)
+		if want := []string{"pathMappings"}; !slices.Equal(got, want) {
+			t.Fatalf("missingRequiredFields() = %v, want %v", got, want)
+		}
+		if !archiveRootRequired(cfg) {
+			t.Error("archiveRootRequired() = false, want true (an existing NAS install keeps NAS mode)")
 		}
 	})
 
 	t.Run("direct upload does not require archive or mapping", func(t *testing.T) {
 		cfg := base
-		cfg.Ingest.UploadStream = true
+		cfg.Ingest.UploadStream = new(true)
 		if got := missingRequiredFields(cfg); len(got) != 0 {
 			t.Fatalf("missingRequiredFields() = %v, want none", got)
 		}
@@ -1338,7 +1506,7 @@ func TestMissingRequiredFieldsByIngestMode(t *testing.T) {
 
 	t.Run("direct upload with offline queue does not require archive or mapping", func(t *testing.T) {
 		cfg := base
-		cfg.Ingest.UploadStream = true
+		cfg.Ingest.UploadStream = new(true)
 		cfg.Offline.QueueDBPath = "/state/queue.db"
 		if got := missingRequiredFields(cfg); len(got) != 0 {
 			t.Fatalf("missingRequiredFields() = %v, want none", got)
@@ -1350,7 +1518,7 @@ func TestMissingRequiredFieldsByIngestMode(t *testing.T) {
 
 	t.Run("agent id is required and whitespace is empty", func(t *testing.T) {
 		cfg := base
-		cfg.Ingest.UploadStream = true
+		cfg.Ingest.UploadStream = new(true)
 		cfg.AgentID = "  "
 		if got := missingRequiredFields(cfg); !slices.Contains(got, "agentId") {
 			t.Fatalf("missingRequiredFields() = %v, want agentId", got)
@@ -1387,7 +1555,7 @@ func TestDirectUploadQueueOutageIngestsWithUploadHold(t *testing.T) {
 	cfg := config.Config{
 		Server:  config.ServerConfig{BaseURL: "https://branchdam.example", APIKey: "0123456789abcdef0123456789abcdef"},
 		AgentID: "workstation-01",
-		Ingest:  config.IngestConfig{LocalEditRoot: "/edit", UploadStream: true},
+		Ingest:  config.IngestConfig{LocalEditRoot: "/edit", UploadStream: new(true)},
 		Offline: config.OfflineConfig{QueueDBPath: "/state/queue.db"},
 	}
 	missing := missingRequiredFields(cfg)
@@ -1404,7 +1572,7 @@ func TestDirectUploadQueueOutageIngestsWithUploadHold(t *testing.T) {
 	runner := tray.NewRunner(ing, nil, cfg.Ingest.LocalEditRoot)
 	runner.SetConfigIncomplete(false, nil)
 	runner.SetArchiveProber(func(context.Context, string) bool { return false })
-	runner.SetUploadMode(cfg.Ingest.UploadStream)
+	runner.SetUploadMode(cfg.Ingest.EffectiveUploadStream())
 	runner.SetOfflineFallback(offlineFallback(cfg))
 
 	summary := runner.TriggerIngest(context.Background(), "/media/card")
@@ -1436,7 +1604,7 @@ func TestTier0RequiredOnlyForExplicitNASQueue(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := config.Config{
-				Ingest:  config.IngestConfig{UploadStream: tc.upload},
+				Ingest:  config.IngestConfig{UploadStream: new(tc.upload)},
 				Offline: config.OfflineConfig{QueueDBPath: tc.path, QueueEnabled: tc.enabled},
 			}
 			if err := tier0Problem(cfg); (err != nil) != tc.wantErr {
@@ -1463,7 +1631,7 @@ func TestResolveServerConfigDoesNotHandshakeWithoutAgentID(t *testing.T) {
 			BaseURL: srv.URL,
 			APIKey:  "0123456789abcdef0123456789abcdef",
 		},
-		Ingest: config.IngestConfig{LocalEditRoot: "/edit", UploadStream: true},
+		Ingest: config.IngestConfig{LocalEditRoot: "/edit", UploadStream: new(true)},
 	}
 	_, missing, _ := resolveServerConfig(context.Background(), &cfg, filepath.Join(t.TempDir(), "config.yaml"), time.Second, "")
 	if calls.Load() != 0 {

@@ -319,6 +319,22 @@ ul { margin: 4px 0; padding-left: 18px; }
   font-family: inherit;
 }
 .field-row > input[type="checkbox"] { margin: 0; }
+/* The Storage panel's Archive method radio (renderArchiveMethodField):
+   the options stack in the input column, each with its own label. */
+.field-row > .radio-group {
+  grid-column: input;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.radio-group > .radio-option {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--fg);
+  cursor: pointer;
+}
+.radio-group > .radio-option > input[type="radio"] { margin: 0; }
 /* Base button look, shared by a .field-row's own direct-child Browse
    button (renderTextField / renderIntegrationBlock's path rows) and every
    button nested one level down inside .action-row's .row-actions wrapper

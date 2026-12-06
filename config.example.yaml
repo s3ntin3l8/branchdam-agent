@@ -28,7 +28,8 @@ agentId: "workstation-01"
 # event payloads require server-container, absolute, symlink-free paths --
 # unlike .dam.json's raw_path (workstation-native, translated by the
 # server's own pathRewrites), there is no rewrite pass on agent payloads, so
-# the agent must translate before it ever builds a request body.
+# the agent must translate before it ever builds a request body. NAS mode
+# (ingest.uploadStream: false) only; upload mode does not use them.
 pathMappings:
   - workstationPath: "D:\\Photos\\Archive"
     containerPath: "/storage/archive"
@@ -40,12 +41,21 @@ pathMappings:
 # pathMappings above so the agent can translate a written file's path into
 # the container form NodeCreatedPayload.FilePath requires.
 ingest:
-  # false: stream once to both local and mounted archive storage. true:
-  # stream to local storage and branchDAM's HTTP upload endpoint; archiveRoot
-  # and pathMappings are then not required. While the server is unreachable
-  # an upload-mode file's verified local copy is kept and its upload queued
-  # (offline.queueEnabled), so the card can still be ejected.
-  uploadStream: false
+  # The archive method (Settings window: Storage -> Archive method).
+  # true (upload mode, recommended): the card is read once into a verified
+  # local copy under localEditRoot, which is uploaded to branchDAM over HTTP
+  # (tus for large files); the server places it under its naming template
+  # and verifies the BLAKE3 on arrival. archiveRoot and pathMappings are
+  # then not used. While the server is unreachable the verified local copy
+  # is kept and its upload queued (offline.queueEnabled), so the card can
+  # still be ejected.
+  # false (NAS mode): the card is streamed once to both localEditRoot and a
+  # mounted NAS folder (archiveRoot), whose path is reported to the server
+  # through pathMappings; both are required.
+  # Left out, the agent uses NAS mode when archiveRoot is set (so an
+  # existing NAS install keeps working unchanged) and upload mode otherwise.
+  uploadStream: true
+  # NAS mode only: the mounted NAS folder that receives the archive copy.
   archiveRoot: "D:\\Photos\\Archive"
   localEditRoot: "D:\\Photos\\Edit"
   # {yyyy}/{mm}/{dd}/{camera_model}/{original_name} placeholders. Both

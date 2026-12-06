@@ -21,7 +21,7 @@ import (
 
 func TestRunIngestOfflineRequiresArchiveContractInUploadMode(t *testing.T) {
 	cfg := config.Config{
-		Ingest:  config.IngestConfig{UploadStream: true, LocalEditRoot: "/edit"},
+		Ingest:  config.IngestConfig{UploadStream: new(true), LocalEditRoot: "/edit"},
 		Offline: config.OfflineConfig{QueueDBPath: "/state/queue.db", Tier0ContainerRoot: "/staging"},
 	}
 	if got := runIngestOffline(context.Background(), nil, cfg, "/media/card"); got != 1 {

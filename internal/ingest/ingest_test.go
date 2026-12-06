@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -398,7 +399,7 @@ func TestIngestCardUploadStream(t *testing.T) {
 	localRoot := filepath.Join(dir, "local")
 	e := NewEngine(uploader, "test-agent", config.IngestConfig{
 		LocalEditRoot: localRoot,
-		UploadStream:  true,
+		UploadStream:  new(true),
 	}, nil)
 
 	res, err := e.IngestCard(context.Background(), cardRoot)
@@ -464,7 +465,7 @@ func TestIngestCardUploadStream_VerifyFailure(t *testing.T) {
 	localRoot := filepath.Join(dir, "local")
 	e := NewEngine(uploader, "test-agent", config.IngestConfig{
 		LocalEditRoot: localRoot,
-		UploadStream:  true,
+		UploadStream:  new(true),
 	}, nil)
 
 	res, err := e.IngestCard(context.Background(), cardRoot)
@@ -889,7 +890,7 @@ func TestIngestCardUploadStreamChtimesFailureIsLogged(t *testing.T) {
 	localRoot := filepath.Join(dir, "local")
 	e := NewEngine(uploader, "test-agent", config.IngestConfig{
 		LocalEditRoot: localRoot,
-		UploadStream:  true,
+		UploadStream:  new(true),
 	}, nil)
 
 	res, err := e.IngestCard(context.Background(), cardRoot)
@@ -1461,7 +1462,7 @@ func TestIngestFileDedupPreFlight(t *testing.T) {
 		uploader := &fakeUploaderClient{}
 		e := NewEngine(uploader, "test-agent", config.IngestConfig{
 			LocalEditRoot:        filepath.Join(dir, "local"),
-			UploadStream:         true,
+			UploadStream:         new(true),
 			PreflightTimeoutSecs: 5,
 		}, nil)
 
@@ -1561,7 +1562,7 @@ func TestIngestCardUploadStreamPauseOnMetered(t *testing.T) {
 	uploader := &fakeUploaderClient{}
 	e := NewEngine(uploader, "test-agent", config.IngestConfig{
 		LocalEditRoot:        localRoot,
-		UploadStream:         true,
+		UploadStream:         new(true),
 		PauseUploadOnMetered: true,
 	}, nil)
 	e.IsMetered = func() (bool, error) { return true, nil }
@@ -1604,7 +1605,7 @@ func TestIngestCardUploadStreamPauseOnMetered(t *testing.T) {
 	uploader2 := &fakeUploaderClient{}
 	e2 := NewEngine(uploader2, "test-agent", config.IngestConfig{
 		LocalEditRoot:        filepath.Join(dir, "local2"),
-		UploadStream:         true,
+		UploadStream:         new(true),
 		PauseUploadOnMetered: true,
 	}, nil)
 	e2.IsMetered = func() (bool, error) { return false, nil }
@@ -1628,7 +1629,7 @@ func TestIngestCardUploadStreamPauseOnMetered(t *testing.T) {
 	uploader3 := &fakeUploaderClient{}
 	e3 := NewEngine(uploader3, "test-agent", config.IngestConfig{
 		LocalEditRoot:        filepath.Join(dir, "local3"),
-		UploadStream:         true,
+		UploadStream:         new(true),
 		PauseUploadOnMetered: false,
 	}, nil)
 	e3.IsMetered = func() (bool, error) { return true, nil }
@@ -1700,5 +1701,82 @@ func TestCheckContentDedupWarnsOnTheLatchingFailure(t *testing.T) {
 	}
 	if skip, _, _ := e.checkContentDedup(context.Background(), "/card/B.JPG", wr, "", 5, dedup); skip || len(client.checkCalls) != 1 {
 		t.Errorf("after the latch: skip=%v, calls=%d, want no further request", skip, len(client.checkCalls))
+	}
+}
+
+// TestIngestCardModeFromLoadedConfig pins issue #405's default through
+// config.Load + NewEngine: a config with neither ingest.uploadStream nor
+// ingest.archiveRoot ingests through upload mode, and one with an
+// archiveRoot but no uploadStream key keeps dual-writing to it (the NAS
+// install it was before upload mode became the default).
+func TestIngestCardModeFromLoadedConfig(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		withArchive bool
+		wantUpload  bool
+	}{
+		{name: "no key, no archiveRoot uploads", withArchive: false, wantUpload: true},
+		{name: "no key, archiveRoot set dual-writes", withArchive: true, wantUpload: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			cardRoot := filepath.Join(dir, "card")
+			if err := os.MkdirAll(cardRoot, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(cardRoot, "IMG_0405.jpg"), []byte("mode-default-bytes"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			archiveRoot := filepath.Join(dir, "archive")
+			yml := "agentId: test-agent\ningest:\n" +
+				"  localEditRoot: " + strconv.Quote(filepath.Join(dir, "local")) + "\n" +
+				"  pathTemplate: \"{original_name}\"\n"
+			if tc.withArchive {
+				yml += "  archiveRoot: " + strconv.Quote(archiveRoot) + "\n" +
+					"pathMappings:\n" +
+					"  - workstationPath: " + strconv.Quote(archiveRoot) + "\n" +
+					"    containerPath: /storage/archive\n"
+			}
+			cfgPath := filepath.Join(dir, "config.yaml")
+			if err := os.WriteFile(cfgPath, []byte(yml), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := config.Load(cfgPath)
+			if err != nil {
+				t.Fatalf("config.Load: %v", err)
+			}
+			if cfg.Ingest.UploadStream != nil {
+				t.Fatalf("fixture must leave ingest.uploadStream absent, got %v", *cfg.Ingest.UploadStream)
+			}
+
+			client := &fakeUploaderClient{}
+			e := NewEngine(client, cfg.AgentID, cfg.Ingest, cfg.PathMappings)
+			e.Exiftool = &Exiftool{}
+			e.IsMetered = func() (bool, error) { return false, nil }
+
+			res, err := e.IngestCard(context.Background(), cardRoot)
+			if err != nil {
+				t.Fatalf("IngestCard: %v", err)
+			}
+			if len(res.Files) != 1 || res.Files[0].Err != nil {
+				t.Fatalf("IngestCard files = %+v, want one clean file", res.Files)
+			}
+			_, archErr := os.Stat(filepath.Join(archiveRoot, "IMG_0405.jpg"))
+			if tc.wantUpload {
+				if len(client.uploadCalls) != 1 {
+					t.Errorf("upload calls = %d, want 1 (upload mode)", len(client.uploadCalls))
+				}
+				if archErr == nil {
+					t.Error("upload mode wrote an archive copy")
+				}
+			} else {
+				if len(client.uploadCalls) != 0 {
+					t.Errorf("upload calls = %d, want 0 (NAS mode)", len(client.uploadCalls))
+				}
+				if archErr != nil {
+					t.Errorf("NAS mode archive copy missing: %v", archErr)
+				}
+			}
+		})
 	}
 }

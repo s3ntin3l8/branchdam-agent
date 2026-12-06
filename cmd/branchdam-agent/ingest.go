@@ -52,7 +52,7 @@ func runIngestCmd(args []string) int {
 		return 1
 	}
 	if *upload {
-		cfg.Ingest.UploadStream = true
+		cfg.Ingest.UploadStream = new(true)
 	}
 	if *allowedExts != "" {
 		// Override config's allowlist for this invocation only. Normalized
@@ -83,8 +83,8 @@ func runIngestCmd(args []string) int {
 		fmt.Fprintln(os.Stderr, "branchdam-agent ingest: ingest.localEditRoot must be set in config")
 		return 1
 	}
-	if !cfg.Ingest.UploadStream && cfg.Ingest.ArchiveRoot == "" {
-		fmt.Fprintln(os.Stderr, "branchdam-agent ingest: ingest.archiveRoot must be set in config when not using -upload")
+	if !cfg.Ingest.EffectiveUploadStream() && cfg.Ingest.ArchiveRoot == "" {
+		fmt.Fprintln(os.Stderr, "branchdam-agent ingest: ingest.archiveRoot must be set in config in NAS mode (ingest.uploadStream: false) unless -upload is given")
 		return 1
 	}
 

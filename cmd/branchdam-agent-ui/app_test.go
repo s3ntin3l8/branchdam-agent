@@ -458,8 +458,9 @@ func jsFunctionBody(t *testing.T, body, name string) string {
 
 // TestStoragePanelShowsOnlyFreeTextMappingsWithoutServerLocations guards
 // issue #407's fallback: with no ServerLocations (an older server, no
-// handshake yet) or in upload mode, the Storage panel renders the plain
-// archive folder field and the free-text mapping editor, uncollapsed --
+// handshake yet), the Storage panel renders the plain archive folder field
+// and the free-text mapping editor, uncollapsed (in upload mode it renders
+// neither -- both are nasOnly since #405) --
 // the location picker and the "Custom mappings" wrapper only appear
 // behind useLocationPicker(sv), which needs NAS mode and at least one
 // Tier-3 location. There is no JS test harness in this repo (see
@@ -494,10 +495,11 @@ func TestStoragePanelShowsOnlyFreeTextMappingsWithoutServerLocations(t *testing.
 	if strings.Count(body, "renderArchiveLocationPicker(") != 2 || strings.Count(body, "renderCustomMappings(") != 2 {
 		t.Error("the location picker and the Custom mappings wrapper must only be reached through renderStorageField's useLocationPicker gate")
 	}
-	// The Tier-0 dropdown hides itself the same way.
+	// The Tier-0 dropdown hides itself the same way, except in upload mode
+	// with a hand-set queue path, where a switch to NAS mode needs it (#405).
 	tier0 := jsFunctionBody(t, body, "renderTier0LocationField")
-	if !strings.Contains(tier0, "if (sv.UploadStream || !locs.length) return null;") {
-		t.Error("renderTier0LocationField must render nothing outside NAS mode or without a Tier-0 location")
+	if !strings.Contains(tier0, "if ((sv.UploadStream && !sv.OfflineQueuePathExplicit) || !locs.length) return null;") {
+		t.Error("renderTier0LocationField must render nothing without a Tier-0 location, or in upload mode unless offline.queueDbPath is set by hand")
 	}
 }
 
@@ -1720,5 +1722,54 @@ func TestTextListTrimsBeforeSeen(t *testing.T) {
 
 	if !strings.Contains(fn, "values[i] = input.value.trim();") {
 		t.Error("a row's change handler must store the trimmed input value")
+	}
+}
+
+// TestStorageArchiveMethodRadio pins issue #405's Storage panel by string
+// scan (no JS runtime in this test suite): the Archive method radio writes
+// ingest.uploadStream with both labels, exactly the archive folder and
+// path mappings are NAS-only and skipped in upload mode, and the old
+// archive-folder note that read like a server setting is gone.
+func TestStorageArchiveMethodRadio(t *testing.T) {
+	src, err := os.ReadFile("frontend/dist/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := string(src)
+
+	for _, want := range []string{
+		`"Upload to server (recommended)"`,
+		`"Copy to a mounted NAS folder"`,
+		`saveSetting("ingest.uploadStream", value, status,`,
+		`if (f.nasOnly && sv.UploadStream) continue;`,
+		`"Mounted NAS folder that receives the archive copy. Only used in NAS mode."`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("app.js missing %s", want)
+		}
+	}
+	if strings.Contains(body, "config.yaml's ingest.uploadStream") {
+		t.Error("app.js still carries the old archive-folder note pointing at config.yaml's ingest.uploadStream")
+	}
+
+	start := strings.Index(body, "const STORAGE_NAMING_FIELDS = [")
+	end := strings.Index(body[start:], "\n];")
+	if start < 0 || end < 0 {
+		t.Fatal("STORAGE_NAMING_FIELDS not found")
+	}
+	var nasOnly []string
+	for _, entry := range strings.Split(body[start:start+end], "\n  {")[1:] {
+		if !strings.Contains(entry, "nasOnly: true") {
+			continue
+		}
+		k := strings.Index(entry, `key: "`)
+		if k < 0 {
+			t.Fatalf("nasOnly entry without a key: %s", entry)
+		}
+		rest := entry[k+len(`key: "`):]
+		nasOnly = append(nasOnly, rest[:strings.Index(rest, `"`)])
+	}
+	if want := []string{"ingest.archiveRoot", "pathMappings"}; strings.Join(nasOnly, ",") != strings.Join(want, ",") {
+		t.Errorf("nasOnly fields = %v, want %v", nasOnly, want)
 	}
 }

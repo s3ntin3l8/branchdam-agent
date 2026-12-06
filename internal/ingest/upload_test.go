@@ -73,7 +73,7 @@ func blake3Bytes(b []byte) string {
 func newUploadEngine(u uploader, localRoot string) *Engine {
 	e := NewEngine(nil, "test-agent", config.IngestConfig{
 		LocalEditRoot: localRoot,
-		UploadStream:  true,
+		UploadStream:  new(true),
 		PathTemplate:  "2026/{original_name}",
 	}, nil)
 	e.Uploader = u
