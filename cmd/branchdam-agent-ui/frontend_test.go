@@ -34,7 +34,9 @@ func TestTier0PickerSelectsReadOnlyLocation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	src := string(raw)
+	// A Windows checkout may convert app.js to CRLF; the extraction regexp
+	// anchors on "}\n".
+	src := strings.ReplaceAll(string(raw), "\r\n", "\n")
 	var b strings.Builder
 	b.WriteString(`
 const document = { createElement(tag) {
