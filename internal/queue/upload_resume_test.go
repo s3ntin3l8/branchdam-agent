@@ -68,7 +68,7 @@ func TestMigrateV4ToV5AddsUploadResumeURL(t *testing.T) {
 
 // TestOlderBinaryOpensNewerDatabase simulates a self-update rollback: the
 // migrate logic of a v4 binary (migrations up to v4, currentSchemaVersion 4)
-// opens a v5 queue.db without error, leaves it at v5, and its
+// opens a newer queue.db without error, leaves it at currentSchemaVersion, and its
 // MarkUploadDone (which does not know the new column) still applies.
 func TestOlderBinaryOpensNewerDatabase(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "queue.db")
@@ -84,7 +84,7 @@ func TestOlderBinaryOpensNewerDatabase(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := s.migrateTo(migrations[:4], 4); err != nil {
-		t.Fatalf("v4 migrate logic on a v5 database: %v", err)
+		t.Fatalf("v4 migrate logic on a newer database: %v", err)
 	}
 	var version int
 	if err := s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != currentSchemaVersion {
@@ -96,7 +96,7 @@ func TestOlderBinaryOpensNewerDatabase(t *testing.T) {
 		`UPDATE queue_nodes SET upload_status = ?, server_node_uuid = ?, server_relative_path = ?, local_path = ?, upload_last_error = ''
 WHERE node_uuid = ? AND upload_status IN (?, ?)`,
 		StatusDone, "srv", "2026/a.jpg", "/local/2026/a.jpg", "up-1", StatusPending, StatusFailed); err != nil {
-		t.Fatalf("v4 MarkUploadDone on a v5 database: %v", err)
+		t.Fatalf("v4 MarkUploadDone on a newer database: %v", err)
 	}
 	var status string
 	if err := s.db.QueryRow(`SELECT upload_status FROM queue_nodes WHERE node_uuid = 'up-1'`).Scan(&status); err != nil || status != StatusDone {

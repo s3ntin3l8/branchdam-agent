@@ -527,7 +527,7 @@ func rehashQueuedCopy(ctx context.Context, r queue.Record, onVerify func(int64))
 func handleDrainUploadErr(err error, fail, attempt func(string)) (unreachable bool) {
 	var httpErr *branchdam.HTTPError
 	if errors.Is(err, branchdam.ErrUploadHashMismatch) || (errors.As(err, &httpErr) && httpErr.Classification() == branchdam.ClassificationFatal) {
-		fail(err.Error())
+		fail(withServerReason(err).Error())
 		return false
 	}
 	attempt(err.Error())

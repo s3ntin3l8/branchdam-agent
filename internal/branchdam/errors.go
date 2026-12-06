@@ -193,6 +193,17 @@ func (e *HTTPError) Code() string {
 	return p.Code
 }
 
+// Reason returns the server's own explanation from a problem+json body (its
+// detail, else its title), or "" for a plain-text body. It never returns the
+// raw Body, so the S-7 sanitisation of Error() is kept for everything else.
+func (e *HTTPError) Reason() string {
+	p, _ := e.problem()
+	if p.Detail != "" {
+		return p.Detail
+	}
+	return p.Title
+}
+
 // Retryable reports whether resending the request later can succeed --
 // i.e. Classification() is not ClassificationFatal.
 func (e *HTTPError) Retryable() bool {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -66,6 +67,9 @@ func TestUploadTargetRefusedFailsTheFileWithoutRetryingTheDefault(t *testing.T) 
 	var he *branchdam.HTTPError
 	if !errors.As(files[0].Err, &he) || he.StatusCode != 400 {
 		t.Errorf("err = %v, want the server's 400", files[0].Err)
+	}
+	if !strings.Contains(files[0].Err.Error(), "storage location 7 is read-only") {
+		t.Errorf("err = %q, want the server's reason naming location 7", files[0].Err)
 	}
 	if len(u.calls) != 1 || u.calls[0].StorageLocationID != 7 {
 		t.Errorf("uploads = %+v, want exactly one, against target 7", u.calls)
