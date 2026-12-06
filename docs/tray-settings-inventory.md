@@ -108,7 +108,7 @@ The issue body lists the graduation candidates in its acceptance-criteria checkl
 
 ## Fields deliberately hand-edit only: none, beyond the allowlist below (issue #408)
 
-Every `config.yaml` key except the three on the allowlist below (each owned by a tracked issue) can be edited in the Settings window. `config.yaml` stays the source of truth and stays hand-editable (the Reload / Open config file actions are unchanged), so automation can still configure the agent.
+Every `config.yaml` key except the two on the allowlist below (each owned by a tracked issue) can be edited in the Settings window. `config.yaml` stays the source of truth and stays hand-editable (the Reload / Open config file actions are unchanged), so automation can still configure the agent.
 
 Issue #408 moved the last hand-edit-only keys into the window's **Advanced** panel (`ADVANCED_GROUPS` in `cmd/branchdam-agent-ui/frontend/dist/app.js`). Each key is exposed on `SettingsView` and saved through the existing setters. The validation runs in `cmd/branchdam-agent/settings.go`'s `validate*Change`, before `config.Patch`, so a rejected value never reaches the file:
 
