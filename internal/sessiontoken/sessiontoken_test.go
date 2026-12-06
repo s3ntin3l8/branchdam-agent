@@ -112,3 +112,47 @@ func TestReadFailsWhenNoTokenHasBeenGenerated(t *testing.T) {
 		t.Error("Read succeeded with no token file present, want an error")
 	}
 }
+
+func TestAddrRoundTripRemoveAndResolve(t *testing.T) {
+	dir := withXDGStateHome(t)
+	fallback := func() (string, error) { return "127.0.0.1:1111", nil }
+
+	if got, err := ResolveAddr(fallback); err != nil || got != "127.0.0.1:1111" {
+		t.Fatalf("no file: ResolveAddr = %q, %v; want fallback", got, err)
+	}
+	if err := WriteAddr("127.0.0.1:2222"); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(filepath.Join(dir, "branchdam-agent", AddrFileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if perm := info.Mode().Perm(); perm != 0o600 {
+		t.Errorf("addr file mode = %o, want 0600", perm)
+	}
+	if got, err := ResolveAddr(fallback); err != nil || got != "127.0.0.1:2222" {
+		t.Fatalf("ResolveAddr = %q, %v; want the bound address", got, err)
+	}
+	if err := RemoveAddr(); err != nil {
+		t.Fatal(err)
+	}
+	if err := RemoveAddr(); err != nil {
+		t.Fatalf("second RemoveAddr: %v", err)
+	}
+	if got, _ := ResolveAddr(fallback); got != "127.0.0.1:1111" {
+		t.Errorf("after remove ResolveAddr = %q, want fallback", got)
+	}
+}
+
+func TestGenerateRemovesStaleAddr(t *testing.T) {
+	withXDGStateHome(t)
+	if err := WriteAddr("127.0.0.1:2222"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Generate(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadAddr(); !os.IsNotExist(err) {
+		t.Errorf("ReadAddr after Generate = %v, want not-exist", err)
+	}
+}
