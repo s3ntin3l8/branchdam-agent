@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -1155,7 +1156,7 @@ func TestIngestTusInterruptRowFailureDeletes(t *testing.T) {
 // be placed (the edit root is read-only), no row can take the URL, so the
 // upload is DELETEd and the file fails.
 func TestIngestTusInterruptKeepCopyFailureDeletes(t *testing.T) {
-	if os.Geteuid() == 0 {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
 		t.Skip("directory permissions are not enforced for root")
 	}
 	base := t.TempDir()
