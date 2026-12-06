@@ -279,6 +279,7 @@ func (s *configSettings) Snapshot() tray.SettingsView {
 		NodeIndexPathSet:           cfg.Integrations.NodeIndexPath != "",
 		UploadStream:               cfg.Ingest.EffectiveUploadStream(),
 		OfflineQueueConfigured:     cfg.QueueDBPath() != "",
+		OfflineQueuePathExplicit:   cfg.QueueDBPathExplicit(),
 		OfflineQueueEnabled:        cfg.Offline.QueueOn(),
 		ArchiveRootRequired:        archiveRootRequired(cfg),
 		ServerLocations:            toServerLocations(s.serverLocations),
@@ -862,7 +863,14 @@ func firstValidateProblem(cfg config.Config) error {
 	if problem := firstBlockingProblem(cfg); problem != nil {
 		return fmt.Errorf("config problem: %s", problem)
 	}
-	return nil
+	// reload() also refuses a config tier0Problem rejects (a cross-field
+	// rule Validate() does not carry), and every setter patches the file
+	// before reloading. Checking it here too keeps a change reload would
+	// refuse -- e.g. switching ingest.uploadStream to NAS mode with an
+	// explicit offline.queueDbPath and no offline.tier0ContainerRoot --
+	// out of config.yaml, instead of leaving a file the running tray
+	// rejected and the next start refuses (#405 review).
+	return tier0Problem(cfg)
 }
 
 // firstBlockingProblem returns the first Validate() Problem that should

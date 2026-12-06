@@ -458,8 +458,9 @@ func jsFunctionBody(t *testing.T, body, name string) string {
 
 // TestStoragePanelShowsOnlyFreeTextMappingsWithoutServerLocations guards
 // issue #407's fallback: with no ServerLocations (an older server, no
-// handshake yet) or in upload mode, the Storage panel renders the plain
-// archive folder field and the free-text mapping editor, uncollapsed --
+// handshake yet), the Storage panel renders the plain archive folder field
+// and the free-text mapping editor, uncollapsed (in upload mode it renders
+// neither -- both are nasOnly since #405) --
 // the location picker and the "Custom mappings" wrapper only appear
 // behind useLocationPicker(sv), which needs NAS mode and at least one
 // Tier-3 location. There is no JS test harness in this repo (see
@@ -494,10 +495,11 @@ func TestStoragePanelShowsOnlyFreeTextMappingsWithoutServerLocations(t *testing.
 	if strings.Count(body, "renderArchiveLocationPicker(") != 2 || strings.Count(body, "renderCustomMappings(") != 2 {
 		t.Error("the location picker and the Custom mappings wrapper must only be reached through renderStorageField's useLocationPicker gate")
 	}
-	// The Tier-0 dropdown hides itself the same way.
+	// The Tier-0 dropdown hides itself the same way, except in upload mode
+	// with a hand-set queue path, where a switch to NAS mode needs it (#405).
 	tier0 := jsFunctionBody(t, body, "renderTier0LocationField")
-	if !strings.Contains(tier0, "if (sv.UploadStream || !locs.length) return null;") {
-		t.Error("renderTier0LocationField must render nothing outside NAS mode or without a Tier-0 location")
+	if !strings.Contains(tier0, "if ((sv.UploadStream && !sv.OfflineQueuePathExplicit) || !locs.length) return null;") {
+		t.Error("renderTier0LocationField must render nothing without a Tier-0 location, or in upload mode unless offline.queueDbPath is set by hand")
 	}
 }
 

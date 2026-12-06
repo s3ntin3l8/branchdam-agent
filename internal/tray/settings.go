@@ -102,6 +102,12 @@ type SettingsView struct {
 	UploadStream           bool
 	OfflineQueueConfigured bool
 	ArchiveRootRequired    bool
+	// OfflineQueuePathExplicit is config.Config.QueueDBPathExplicit: a
+	// hand-set offline.queueDbPath. NAS mode then needs
+	// offline.tier0ContainerRoot (cmd/branchdam-agent's tier0Problem), so
+	// the Storage panel offers that dropdown in upload mode too, where a
+	// switch to NAS mode would otherwise be refused with no way to set it.
+	OfflineQueuePathExplicit bool
 	// OfflineQueueEnabled is offline.queueEnabled (unset reads as true).
 	// The Queue panel says "off" only when this is false; a queue that is
 	// on but did not open is reported as such, not as switched off.

@@ -1673,7 +1673,7 @@ const STORAGE_NAMING_FIELDS = [
     get: (sv) => sv.LocalEditRoot,
     browseDir: true,
     required: true,
-    note: "Fast local drive that gets the editable copy of every card. Never uploaded anywhere.",
+    note: "Fast local drive that holds the editable copy of every card. In NAS mode it stays local; in upload mode this is the copy the agent sends to the server.",
   },
   {
     key: "ingest.archiveRoot",
@@ -1729,7 +1729,7 @@ const STORAGE_NAMING_FIELDS = [
     key: "offline.tier0ContainerRoot",
     label: "Offline staging location",
     kind: "tier0Location",
-    note: "Where the server finds files this agent queued while offline (NAS mode). Picked from the server's Tier-0 locations.",
+    note: "Where the server finds files this agent queued while offline (NAS mode). Picked from the server's Tier-0 locations. With a hand-set offline queue path, NAS mode cannot be chosen until this is set.",
   },
 ];
 
@@ -1934,10 +1934,13 @@ function renderCustomMappings(f, sv) {
 // server's Tier-0 locations (App.SetTier0Location). Rendered in NAS mode
 // when the server listed a Tier-0 location -- also before an offline queue
 // is configured, since the agent refuses offline.queueDbPath until this is
-// set, so it has to be choosable first.
+// set, so it has to be choosable first. In upload mode it is rendered only
+// when offline.queueDbPath is set by hand (sv.OfflineQueuePathExplicit):
+// the agent then refuses a switch to NAS mode until this is set, so it has
+// to be choosable before the Archive method radio can move.
 function renderTier0LocationField(f, sv) {
   const locs = serverLocationsOfTier(sv, TIER0);
-  if (sv.UploadStream || !locs.length) return null;
+  if ((sv.UploadStream && !sv.OfflineQueuePathExplicit) || !locs.length) return null;
 
   const row = document.createElement("div");
   row.className = "field-row";
