@@ -1723,7 +1723,263 @@ const STORAGE_NAMING_FIELDS = [
       "the archive folder above must fall under one mapping. Separate from the server's own Operator Path " +
       "Rewrites, which resolve references inside project files. Set locally only -- the server never supplies these on handshake.",
   },
+  {
+    key: "offline.tier0ContainerRoot",
+    label: "Offline staging location",
+    kind: "tier0Location",
+    note: "Where the server finds files this agent queued while offline (NAS mode). Picked from the server's Tier-0 locations.",
+  },
 ];
+
+// Storage location tiers in SettingsView.ServerLocations (tray.ServerLocation,
+// from the server's handshake -- issue #407).
+const TIER3 = "TIER3_MASTER_ARCHIVE";
+const TIER0 = "TIER0_LOCAL_STAGING";
+
+function serverLocationsOfTier(sv, tier) {
+  return (sv.ServerLocations ?? []).filter((l) => l.Tier === tier);
+}
+
+// useLocationPicker: NAS mode (no direct upload) with a server that listed
+// its Tier-3 locations. Otherwise -- upload mode, an older server, or no
+// handshake yet -- the Storage panel keeps the free-text mapping editor as
+// its only mapping editor.
+function useLocationPicker(sv) {
+  return !sv.UploadStream && serverLocationsOfTier(sv, TIER3).length > 0;
+}
+
+// normPath normalises a path for comparison the way the agent does
+// (cmd/branchdam-agent's sameWorkstationPath, ingest.ToContainerPath):
+// slash separators, no trailing slash.
+function normPath(p) {
+  return String(p ?? "").trim().replace(/\\/g, "/").replace(/\/+$/, "");
+}
+
+// archiveLocationIDFor pre-selects the picker: the Tier-3 location whose
+// rootPath equals the containerPath of the mapping for the current
+// archiveRoot, or null ("Custom") when there is no such mapping or it
+// points somewhere no listed location covers.
+function archiveLocationIDFor(sv) {
+  const root = normPath(sv.ArchiveRoot);
+  if (!root) return null;
+  const mapping = (sv.PathMappingEntries ?? []).find((e) => normPath(e.workstationPath) === root);
+  if (!mapping) return null;
+  const loc = serverLocationsOfTier(sv, TIER3).find((l) => normPath(l.RootPath) === normPath(mapping.containerPath));
+  return loc ? loc.ID : null;
+}
+
+// The picker and the "Custom mappings" editor both edit pathMappings, and
+// the editor saves its whole list -- so after either one saves, the other
+// is refreshed from the returned SettingsView. Without that, the editor's
+// next save would post its stale list and drop the picker's mapping.
+// renderStorageForm resets both before it builds the fields.
+let refreshCustomMappings = null;
+let refreshArchivePicker = null;
+
+function locationOption(loc) {
+  const opt = document.createElement("option");
+  opt.value = String(loc.ID);
+  opt.textContent = `${loc.Name} — ${loc.RootPath}` + (loc.ReadOnly ? " (read-only)" : "");
+  opt.disabled = !!loc.ReadOnly;
+  return opt;
+}
+
+function requiredMarker(note) {
+  const marker = document.createElement("span");
+  marker.className = "req";
+  marker.textContent = "*";
+  marker.title = note ?? "required";
+  return marker;
+}
+
+// renderArchiveLocationPicker is NAS mode's archive folder + "Is the
+// server's…" pair (issue #407). With a location selected, a change to
+// either control saves both through App.SetArchiveMapping, which writes
+// ingest.archiveRoot and the generated pathMappings entry in one config
+// save. "Custom" leaves the mapping to the "Custom mappings" editor below
+// and saves only the folder, the way the plain field always did.
+function renderArchiveLocationPicker(f, sv) {
+  const wrap = document.createElement("div");
+  const requiredNote = resolveRequiredNote(f, sv);
+
+  const folderRow = document.createElement("div");
+  folderRow.className = "field-row";
+  folderRow.dataset.key = "ingest.archiveRoot";
+  const folderLabel = document.createElement("label");
+  folderLabel.textContent = "Archive folder on this PC";
+  folderRow.appendChild(folderLabel);
+  if (requiredNote) folderRow.appendChild(requiredMarker(requiredNote));
+  const input = document.createElement("input");
+  input.type = "text";
+  input.value = sv.ArchiveRoot ?? "";
+  folderRow.appendChild(input);
+  const browse = document.createElement("button");
+  browse.type = "button";
+  browse.textContent = "Browse…";
+  folderRow.appendChild(browse);
+  const folderStatus = document.createElement("span");
+  folderStatus.className = "field-status";
+  folderRow.appendChild(folderStatus);
+  wrap.appendChild(folderRow);
+
+  const locRow = document.createElement("div");
+  locRow.className = "field-row";
+  locRow.dataset.key = "pathMappings";
+  const locLabel = document.createElement("label");
+  locLabel.textContent = "Is the server's…";
+  locRow.appendChild(locLabel);
+  if (requiredNote) locRow.appendChild(requiredMarker(requiredNote));
+  const select = document.createElement("select");
+  const custom = document.createElement("option");
+  custom.value = "custom";
+  custom.textContent = "Custom";
+  select.appendChild(custom);
+  for (const loc of serverLocationsOfTier(sv, TIER3)) select.appendChild(locationOption(loc));
+  locRow.appendChild(select);
+  const locStatus = document.createElement("span");
+  locStatus.className = "field-status";
+  locRow.appendChild(locStatus);
+  wrap.appendChild(locRow);
+  wrap.appendChild(
+    fieldNote(
+      "Pick the mounted NAS folder that gets the verified archive copy, then the server storage location it is. " +
+        "The path mapping is generated from that location. Choose Custom to edit mappings by hand below.",
+    ),
+  );
+
+  let savedFolder = input.value;
+  let savedLocation = String(archiveLocationIDFor(sv) ?? "custom");
+  select.value = savedLocation;
+
+  async function save(statusEl) {
+    const app = getApp();
+    if (!app) return;
+    if (select.value === "custom") {
+      if (input.value === savedFolder) {
+        savedLocation = "custom";
+        return;
+      }
+      const ok = await saveSetting("ingest.archiveRoot", input.value, statusEl);
+      if (ok) {
+        savedFolder = input.value;
+        savedLocation = "custom";
+      } else {
+        input.value = savedFolder;
+      }
+      return;
+    }
+    if (!input.value.trim()) {
+      setFieldStatus(statusEl, "Choose the archive folder on this PC first.", "error");
+      select.value = savedLocation;
+      return;
+    }
+    setFieldStatus(statusEl, "Saving…");
+    try {
+      const sv2 = JSON.parse(await app.SetArchiveMapping(input.value, Number(select.value)));
+      refreshEnabledByID(sv2);
+      // Show the folder as the agent stored it (cleaned).
+      input.value = sv2.ArchiveRoot ?? input.value;
+      savedFolder = input.value;
+      savedLocation = select.value;
+      const saved = savedStatusText("pathMappings", sv2);
+      setFieldStatus(statusEl, saved, saved === "Saved" ? "saved" : "pending");
+      if (refreshCustomMappings) refreshCustomMappings(sv2);
+    } catch (err) {
+      setFieldStatus(statusEl, String(err), "error");
+      input.value = savedFolder;
+      select.value = savedLocation;
+    }
+  }
+
+  input.addEventListener("change", () => save(folderStatus));
+  select.addEventListener("change", () => save(locStatus));
+  browse.addEventListener("click", async () => {
+    const app = getApp();
+    if (!app) return;
+    try {
+      const picked = await app.PickDirectory("Archive folder on this PC");
+      if (picked) {
+        input.value = picked;
+        save(folderStatus);
+      }
+    } catch (err) {
+      setFieldStatus(folderStatus, String(err), "error");
+    }
+  });
+
+  // A save in "Custom mappings" can add or remove the mapping this picker
+  // reads its selection from.
+  refreshArchivePicker = (sv2) => {
+    savedLocation = String(archiveLocationIDFor(sv2) ?? "custom");
+    select.value = savedLocation;
+  };
+  return wrap;
+}
+
+// renderCustomMappings wraps the free-text mapping editor in a collapsed
+// "Custom mappings" section, shown under the location picker.
+function renderCustomMappings(f, sv) {
+  const details = document.createElement("details");
+  details.className = "custom-mappings";
+  const summary = document.createElement("summary");
+  summary.textContent = "Custom mappings";
+  details.appendChild(summary);
+  details.appendChild(renderPathMappingField({ ...f, label: "Path mappings", requiredNote: undefined }, sv));
+  return details;
+}
+
+// renderTier0LocationField picks offline.tier0ContainerRoot from the
+// server's Tier-0 locations (App.SetTier0Location). Rendered in NAS mode
+// when the server listed a Tier-0 location -- also before an offline queue
+// is configured, since the agent refuses offline.queueDbPath until this is
+// set, so it has to be choosable first.
+function renderTier0LocationField(f, sv) {
+  const locs = serverLocationsOfTier(sv, TIER0);
+  if (sv.UploadStream || !locs.length) return null;
+
+  const row = document.createElement("div");
+  row.className = "field-row";
+  row.dataset.key = f.key;
+  const label = document.createElement("label");
+  label.textContent = f.label;
+  row.appendChild(label);
+  const select = document.createElement("select");
+  const current = normPath(sv.Tier0ContainerRoot);
+  const match = locs.find((l) => normPath(l.RootPath) === current);
+  if (!match) {
+    // Keep a hand-configured (or empty) value visible instead of showing
+    // the first location as if it were the saved one.
+    const opt = document.createElement("option");
+    opt.value = "";
+    opt.textContent = current ? `Custom: ${sv.Tier0ContainerRoot}` : "Not set";
+    opt.disabled = true;
+    select.appendChild(opt);
+  }
+  for (const loc of locs) select.appendChild(locationOption(loc));
+  select.value = match ? String(match.ID) : "";
+  row.appendChild(select);
+  const status = document.createElement("span");
+  status.className = "field-status";
+  row.appendChild(status);
+
+  let lastGood = select.value;
+  select.addEventListener("change", async () => {
+    const app = getApp();
+    if (!app) return;
+    setFieldStatus(status, "Saving…");
+    try {
+      const sv2 = JSON.parse(await app.SetTier0Location(Number(select.value)));
+      refreshEnabledByID(sv2);
+      lastGood = select.value;
+      const saved = savedStatusText(f.key, sv2);
+      setFieldStatus(status, saved, saved === "Saved" ? "saved" : "pending");
+    } catch (err) {
+      setFieldStatus(status, String(err), "error");
+      select.value = lastGood;
+    }
+  });
+  return withNote(row, f.note);
+}
 
 // BEHAVIOR_FIELDS: toggles that change how the agent acts, not what it
 // connects to or where it writes. Grouped into three short lists inside one
@@ -2218,6 +2474,7 @@ function renderPathMappingField(f, sv) {
       // wipe that row out from under the operator on every keystroke's
       // blur; and a no-op save (nothing to reconcile) must leave the DOM
       // alone so a mid-edit neighboring row never loses focus.
+      if (refreshArchivePicker) refreshArchivePicker(sv2);
       const returned = (sv2.PathMappingEntries ?? []).map((e) => ({ workstationPath: e.workstationPath, containerPath: e.containerPath }));
       if (JSON.stringify(returned) !== JSON.stringify(payload)) {
         entries = returned.map((e) => ({ ws: e.workstationPath, cp: e.containerPath }));
@@ -2309,6 +2566,12 @@ function renderPathMappingField(f, sv) {
   }
 
   render();
+  // The location picker's save rewrites pathMappings; take its result so
+  // this editor's next save doesn't post a stale list.
+  refreshCustomMappings = (sv2) => {
+    entries = (sv2.PathMappingEntries ?? []).map((e) => ({ ws: e.workstationPath, cp: e.containerPath }));
+    render();
+  };
   if (f.note) wrap.appendChild(fieldNote(f.note));
   return wrap;
 }
@@ -2317,7 +2580,13 @@ function renderPathMappingField(f, sv) {
 // most fields have no kind and fall through to the plain renderTextField,
 // same as before this function existed.
 function renderStorageField(f, sv) {
+  // NAS mode with server locations: archive folder + location picker, and
+  // the free-text editor collapsed under "Custom mappings" (issue #407).
+  if (f.key === "ingest.archiveRoot" && useLocationPicker(sv)) return renderArchiveLocationPicker(f, sv);
+  if (f.key === "pathMappings" && useLocationPicker(sv)) return renderCustomMappings(f, sv);
   switch (f.kind) {
+    case "tier0Location":
+      return renderTier0LocationField(f, sv);
     case "folderList":
       return renderFolderListField(f, sv);
     case "chipList":
@@ -2639,7 +2908,12 @@ function renderSettingsForm(sv) {
 
   const storageContainer = byId("settings-storage-config");
   storageContainer.innerHTML = "";
-  for (const f of STORAGE_NAMING_FIELDS) storageContainer.appendChild(renderStorageField(f, sv));
+  refreshCustomMappings = null;
+  refreshArchivePicker = null;
+  for (const f of STORAGE_NAMING_FIELDS) {
+    const el = renderStorageField(f, sv);
+    if (el) storageContainer.appendChild(el);
+  }
 
   const behaviorContainer = byId("settings-behavior-config");
   behaviorContainer.innerHTML = "";

@@ -191,6 +191,9 @@ func (c *Client) Upload(ctx context.Context, body io.Reader, opts UploadOptions)
 	if opts.SourcePathHash != "" {
 		req.Header.Set("X-Source-Path-Hash", opts.SourcePathHash)
 	}
+	if opts.StorageLocationID > 0 {
+		req.Header.Set("X-Storage-Location-Id", strconv.FormatInt(opts.StorageLocationID, 10))
+	}
 	if signBody != nil {
 		timestamp, nonce, rerr := newReplayProtectionFields()
 		if rerr != nil {

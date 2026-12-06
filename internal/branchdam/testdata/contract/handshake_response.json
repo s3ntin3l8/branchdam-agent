@@ -11,5 +11,21 @@
     "apiKey": "",
     "sealedApiKey": "v1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
     "previousKeyExpiresAtUnix": 1760086400
-  }
+  },
+  "storageLocations": [
+    {
+      "id": 3,
+      "name": "Master Archive",
+      "tier": "TIER3_MASTER_ARCHIVE",
+      "rootPath": "/data/archive",
+      "readOnly": false
+    },
+    {
+      "id": 4,
+      "name": "Old Archive",
+      "tier": "TIER3_MASTER_ARCHIVE",
+      "rootPath": "/data/old-archive",
+      "readOnly": true
+    }
+  ]
 }

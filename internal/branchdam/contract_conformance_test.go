@@ -286,13 +286,18 @@ func TestContractUploadHeaders(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	locID, err := strconv.ParseInt(fx["X-Storage-Location-Id"], 10, 64)
+	if err != nil {
+		t.Fatal(err)
+	}
 	opts := UploadOptions{
-		Filename:         fx["X-Filename"],
-		CameraModel:      fx["X-Camera-Model"],
-		CaptureTimestamp: ts,
-		Blake3Hash:       fx["X-Blake3-Hash"],
-		SourcePathHash:   fx["X-Source-Path-Hash"],
-		SizeBytes:        4,
+		Filename:          fx["X-Filename"],
+		CameraModel:       fx["X-Camera-Model"],
+		CaptureTimestamp:  ts,
+		Blake3Hash:        fx["X-Blake3-Hash"],
+		SourcePathHash:    fx["X-Source-Path-Hash"],
+		SizeBytes:         4,
+		StorageLocationID: locID,
 	}
 	if _, err := New(srv.URL, "test-key").Upload(context.Background(), strings.NewReader("data"), opts); err != nil {
 		t.Fatal(err)

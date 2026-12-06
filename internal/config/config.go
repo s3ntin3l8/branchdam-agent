@@ -720,6 +720,23 @@ func Load(path string) (Config, error) {
 	return cfg, nil
 }
 
+// LoadUnexpanded parses path like Load but leaves every ${VAR}
+// placeholder as written, and skips the permission gate. For a settings
+// write that rewrites a list (pathMappings) and must put back the
+// entries it does not change exactly as the file has them -- Patch keeps
+// placeholders only in the values it is not given.
+func LoadUnexpanded(path string) (Config, error) {
+	cfg := defaultConfig()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return cfg, fmt.Errorf("read config: %w", err)
+	}
+	if err := yaml.Unmarshal(data, &cfg); err != nil {
+		return cfg, fmt.Errorf("parse config: %w", err)
+	}
+	return cfg, nil
+}
+
 // checkFilePermissions is the post-Load security gate on config.yaml's
 // filesystem mode (issue #97 / audit S-5). It runs only when the parsed
 // config carries a real server.apiKey -- the only secret the file holds

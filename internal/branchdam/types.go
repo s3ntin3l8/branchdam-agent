@@ -21,7 +21,7 @@ import "encoding/json"
 // the fixtures call for; TestContractSourceMatchesContractVersion fails if
 // the two disagree, and conformance_test.go asserts it matches the committed
 // golden fixture.
-const ContractVersion = "branchdam@c89f87cb7dfa50919c30373983994312cdd15da6"
+const ContractVersion = "branchdam@9126f2fab4e309dee2c3d2b5ceda41025bffd995"
 
 // Event type constants, matching the event_queue.event_type CHECK
 // constraint (internal/agent/types.go in branchdam).
@@ -233,6 +233,28 @@ type HandshakeResponse struct {
 	// the one this request used. Client.Handshake acts on it (see
 	// keyrotation.go).
 	PendingRotation *PendingRotationHint `json:"pendingRotation,omitempty"`
+	// StorageLocations lists the server's active Tier-3
+	// (TIER3_MASTER_ARCHIVE) and Tier-0 (TIER0_LOCAL_STAGING) locations,
+	// ordered by id. Read-only Tier-3 locations are included with
+	// ReadOnly set. Absent (nil) from a server older than branchdam#848.
+	StorageLocations []StorageLocation `json:"storageLocations,omitempty"`
+}
+
+// Storage location tiers the handshake's StorageLocations carries.
+const (
+	TierMasterArchive = "TIER3_MASTER_ARCHIVE"
+	TierLocalStaging  = "TIER0_LOCAL_STAGING"
+)
+
+// StorageLocation is one entry of HandshakeResponse.StorageLocations.
+// RootPath is the server-container absolute path of the location's root
+// -- the containerPath side of a pathMappings entry.
+type StorageLocation struct {
+	ID       int64  `json:"id"`
+	Name     string `json:"name"`
+	Tier     string `json:"tier"`
+	RootPath string `json:"rootPath"`
+	ReadOnly bool   `json:"readOnly"`
 }
 
 // PendingRotationHint mirrors branchdam's own (unexported)
@@ -267,6 +289,12 @@ type UploadOptions struct {
 	SourcePathHash string // SHA-256 hex (64 chars) of original workstation file path
 	// SizeBytes is the body length, sent as Content-Length when > 0.
 	SizeBytes int64
+	// StorageLocationID names the Tier-3 location the server stores the
+	// file under, sent as X-Storage-Location-Id when > 0. 0 lets the
+	// server pick its first writable Tier-3 location.
+	// TODO(#406): set this from the picked upload target; until then
+	// nothing sets it and every upload goes to the server's default.
+	StorageLocationID int64
 }
 
 // UploadResponse is the response body for POST /api/v1/agent/upload

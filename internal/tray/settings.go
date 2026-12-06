@@ -114,6 +114,18 @@ type SettingsView struct {
 	// on but did not open is reported as such, not as switched off.
 	OfflineQueueEnabled bool
 
+	// ServerLocations are the storage locations the last successful
+	// handshake listed (active Tier-3 and Tier-0, ordered by id; issue
+	// #407). Empty for a server that predates the field, before any
+	// handshake succeeded, or with no server configured -- the Settings
+	// window then shows only the free-text path-mapping editor. A failed
+	// handshake on reload keeps the previous list.
+	ServerLocations []ServerLocation
+	// Tier0ContainerRoot is offline.tier0ContainerRoot verbatim, so the
+	// window can pre-select the matching Tier-0 location
+	// (SetTier0Location).
+	Tier0ContainerRoot string
+
 	// Integrations is CONFIG state only, ordered to match the compile-time
 	// Integrations() registry -- paired with Runner's own
 	// Status.Integrations (RUNTIME state: last sync, registered) by the
@@ -174,6 +186,25 @@ type PathMappingEntry struct {
 	ContainerPath   string `json:"containerPath"`
 }
 
+// ServerLocation is one storage location from the server's handshake
+// (branchdam.StorageLocation's tray-local counterpart, declared here for
+// the same no-dependency reason as PathMappingEntry). Untagged like the
+// rest of SettingsView: the JSON keys are the Go field names. Tier is the
+// server's tier name: TierMasterArchive or TierLocalStaging.
+type ServerLocation struct {
+	ID       int64
+	Name     string
+	Tier     string
+	RootPath string
+	ReadOnly bool
+}
+
+// Tier names ServerLocation.Tier carries.
+const (
+	TierMasterArchive = "TIER3_MASTER_ARCHIVE"
+	TierLocalStaging  = "TIER0_LOCAL_STAGING"
+)
+
 // Integration looks up v's entry for id by ID, never by slice position --
 // a future integration (lrcat #47, applephotos #46) could register in any
 // order relative to another. ok is false if the implementation didn't
@@ -230,6 +261,20 @@ type Settings interface {
 	// containing a comma. An empty (or nil) mappings clears the list.
 	SetPathMappings(mappings []PathMappingEntry) error
 
+	// SetArchiveMapping is NAS mode's location picker (issue #407): it
+	// writes ingest.archiveRoot = localPath and a pathMappings entry
+	// localPath -> the root path of locationID, in one config.Patch.
+	// locationID must be a writable Tier-3 location from
+	// SettingsView.ServerLocations. The entry replaces any mapping whose
+	// workstationPath is the previous archiveRoot (or localPath itself);
+	// every other mapping is left alone.
+	SetArchiveMapping(localPath string, locationID int64) error
+
+	// SetTier0Location writes offline.tier0ContainerRoot = the root path
+	// of locationID, which must be a writable Tier-0 location from
+	// SettingsView.ServerLocations (issue #407).
+	SetTier0Location(locationID int64) error
+
 	// Pair atomically saves server.baseUrl, server.apiKey, and agentId into
 	// the config and reconfigures the running agent/tray.
 	Pair(server, key, agent string) error
@@ -259,10 +304,14 @@ type Settings interface {
 	//   * prune.* (enabled, minAgeHours, intervalMinutes): destructive
 	//     subcommand gating; the hand-edit gate is the audit trail.
 	//     Toggles here would let a stray click disable a safety check.
-	//   * offline.* (queueEnabled, queueDbPath, tier0ContainerRoot,
-	//     drainIntervalSecs): same shape -- changing the SQLite path or the staging
-	//     container root mid-run breaks in-flight drain state, and
-	//     drainIntervalSecs is a tuning knob operators rarely touch.
+	//   * offline.* (queueEnabled, queueDbPath, drainIntervalSecs): same
+	//     shape -- changing the SQLite path mid-run breaks in-flight drain
+	//     state, and drainIntervalSecs is a tuning knob operators rarely
+	//     touch. offline.tier0ContainerRoot graduated (issue #407): it is
+	//     picked from the server's Tier-0 locations via SetTier0Location.
+	//     It is read per offline ingest and recorded on each queue row, so
+	//     a reload applies it to the next ingest without breaking rows
+	//     already queued.
 	//     Issue #273 (read-only, not editable): queueDbPath's SET-ness
 	//     graduated as SettingsView.OfflineQueueConfigured -- the path
 	//     value itself still never reaches SettingsView. queueEnabled

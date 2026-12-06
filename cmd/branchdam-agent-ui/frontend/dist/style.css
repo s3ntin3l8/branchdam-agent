@@ -439,6 +439,22 @@ ul { margin: 4px 0; padding-left: 18px; }
 .field-note.checkbox-note {
   margin-left: calc(var(--field-control-offset) + 24px);
 }
+/* "Custom mappings" (app.js renderCustomMappings): the free-text mapping
+   editor, collapsed under the NAS mode location picker. The summary sits
+   in the control column like the picker's own inputs. */
+details.custom-mappings {
+  margin: 4px 0 10px;
+}
+details.custom-mappings > summary {
+  margin-left: var(--field-control-offset);
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--muted);
+}
+details.custom-mappings[open] > summary {
+  margin-bottom: 8px;
+}
+
 /* Behavior panel: group title in the label column, its toggles stacked in
    the control column -- the same two-column system as every other form. */
 .settings-group {

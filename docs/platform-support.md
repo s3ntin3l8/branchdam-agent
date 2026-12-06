@@ -147,10 +147,11 @@ for `RequireDCIM`/`PauseUploadOnMetered`/`AutoEject`, closing a gap this PR woul
 made permanent by removing the only path that worked around it.
 
 `ingest.autoImportPaths` remains a headless-only setting (`SetStringSlice`, no menu or window
-field) -- see `docs/tray-settings-inventory.md`. `pathMappings` and the fields listed in
+field) -- see `docs/tray-settings-inventory.md`. The fields listed in
 `settings.go`'s own audit comment block (`ingest.pollIntervalSecs`, `prune.*`, `offline.*`,
-`selfUpdate.repo`, `tray.statusAddr`, `ingest.exiftoolPath`) remain hand-edit only, unchanged by
-this PR.
+`selfUpdate.repo`, `tray.statusAddr`, `ingest.exiftoolPath`) remained hand-edit only, unchanged by
+this PR. (`pathMappings` and `offline.tier0ContainerRoot` have since graduated to the Settings
+window in #407 -- see `docs/tray-settings-inventory.md`.)
 
 The embedded status page used to also render an "Integrations" section (per-integration
 enabled/dry-run config state joined by ID against the last sync summary) and a "DaVinci Resolve
@@ -267,7 +268,8 @@ additive and display-only (the tooltip reads it); the drain gate never does.
 **A separate, authenticated `/api/*` surface exists alongside the plain JSON routes above**
 (`internal/tray/statusapi.go`), built for the native app UI (Track 3 of the distribution/UX plan):
 `GET /api/status`, `GET`/`POST /api/settings`, `POST /api/settings/integration-path`,
-`POST /api/settings/integration-rewrites`, `POST /api/settings/path-mappings`, and
+`POST /api/settings/integration-rewrites`, `POST /api/settings/path-mappings`,
+`POST /api/settings/archive-mapping`, `POST /api/settings/tier0-location`, and
 `POST /api/actions/{ingest,drain,prune,sync,hook-install,hook-reveal,pause,test-connection,check-update,apply-update}`,
 plus the window-action routes `POST /api/actions/{ingest-start,cancel-ingest,queue-retry,rollback-update}`
 and `GET /api/queue/failed` (see the window actions note below).
@@ -275,7 +277,7 @@ and `GET /api/queue/failed` (see the window actions note below).
 selects the setter by JSON type -- boolean, number, string, or array of strings -- so a free-text
 field (server URL, agent ID, the two ingest roots, ...) is reachable non-interactively via
 `Settings.SetString`. Per-integration catalog paths, Resolve's path rewrites, and `pathMappings`
-need the three dedicated routes above instead: a raw dotted key alone can't disambiguate
+need their dedicated routes above instead: a raw dotted key alone can't disambiguate
 `catalogPath` from `databaseUrl`, and both rewrites and path mappings parse into a structured
 value the generic string path never handles -- `pathMappings` had a comma/colon string form once,
 but it was retired (issue #236) for being lossy on any path containing a comma; the dedicated

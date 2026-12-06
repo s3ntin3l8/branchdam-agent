@@ -426,8 +426,9 @@ what's verified and what isn't yet.
 start-at-login, update checking (and its interval), and require-unbuffered-verify; text fields for
 the server URL, API key, the two ingest roots, and the naming template. Most changes apply
 immediately; a change to `tray.statusAddr` or `ingest.cardRoots` needs a restart, since neither can
-be hot-reloaded (see [`docs/platform-support.md`](docs/platform-support.md)). Multi-value fields
-(`pathMappings`, multiple `ingest.cardRoots`) stay hand-edit only -- the tray's own "Advanced"
+be hot-reloaded (see [`docs/platform-support.md`](docs/platform-support.md)). In NAS mode, the Storage panel
+sets `pathMappings` by picking which server location the archive folder is (with a "Custom mappings"
+editor for the rest). Multi-value `ingest.cardRoots` stays hand-edit only -- the tray's own "Advanced"
 submenu's "Open config.yaml" and "Reveal config folder" are there for exactly that. See
 [`docs/platform-support.md`](docs/platform-support.md#advanced-menu-formerly-settings) for what's
 verified.

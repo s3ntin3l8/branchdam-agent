@@ -263,6 +263,8 @@ func (s *StatusServer) registerAPIRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/settings/integration-path", s.withAPIAuth(s.handleAPISettingsIntegrationPath))
 	mux.HandleFunc("POST /api/settings/integration-rewrites", s.withAPIAuth(s.handleAPISettingsIntegrationRewrites))
 	mux.HandleFunc("POST /api/settings/path-mappings", s.withAPIAuth(s.handleAPISettingsPathMappings))
+	mux.HandleFunc("POST /api/settings/archive-mapping", s.withAPIAuth(s.handleAPISettingsArchiveMapping))
+	mux.HandleFunc("POST /api/settings/tier0-location", s.withAPIAuth(s.handleAPISettingsTier0Location))
 	mux.HandleFunc("POST /api/actions/ingest", s.withAPIAuth(s.handleActionIngest))
 	mux.HandleFunc("POST /api/actions/drain", s.withAPIAuth(s.handleActionDrain))
 	mux.HandleFunc("POST /api/actions/prune", s.withAPIAuth(s.handleActionPrune))
@@ -460,6 +462,59 @@ func (s *StatusServer) handleAPISettingsPathMappings(w http.ResponseWriter, r *h
 		mappings = []PathMappingEntry{}
 	}
 	if err := s.Settings.SetPathMappings(mappings); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	s.writeJSON(w, http.StatusOK, s.Settings.Snapshot())
+}
+
+// archiveMappingSettingsRequest is POST /api/settings/archive-mapping's
+// body: NAS mode's archive folder plus the server location it is (issue
+// #407). Only the location's id crosses the wire -- its root path comes
+// from the handshake, never from the caller.
+type archiveMappingSettingsRequest struct {
+	LocalPath  string `json:"localPath"`
+	LocationID int64  `json:"locationId"`
+}
+
+// handleAPISettingsArchiveMapping saves ingest.archiveRoot and its
+// generated pathMappings entry together (Settings.SetArchiveMapping).
+func (s *StatusServer) handleAPISettingsArchiveMapping(w http.ResponseWriter, r *http.Request) {
+	if s.Settings == nil {
+		http.Error(w, "settings not configured", http.StatusServiceUnavailable)
+		return
+	}
+	var req archiveMappingSettingsRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "invalid request body: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	if err := s.Settings.SetArchiveMapping(req.LocalPath, req.LocationID); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	s.writeJSON(w, http.StatusOK, s.Settings.Snapshot())
+}
+
+// tier0LocationSettingsRequest is POST /api/settings/tier0-location's
+// body: the id of a Tier-0 server location (issue #407).
+type tier0LocationSettingsRequest struct {
+	LocationID int64 `json:"locationId"`
+}
+
+// handleAPISettingsTier0Location saves offline.tier0ContainerRoot from a
+// Tier-0 server location (Settings.SetTier0Location).
+func (s *StatusServer) handleAPISettingsTier0Location(w http.ResponseWriter, r *http.Request) {
+	if s.Settings == nil {
+		http.Error(w, "settings not configured", http.StatusServiceUnavailable)
+		return
+	}
+	var req tier0LocationSettingsRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "invalid request body: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	if err := s.Settings.SetTier0Location(req.LocationID); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
