@@ -271,7 +271,7 @@ type Settings interface {
 	SetArchiveMapping(localPath string, locationID int64) error
 
 	// SetTier0Location writes offline.tier0ContainerRoot = the root path
-	// of locationID, which must be a Tier-0 location from
+	// of locationID, which must be a writable Tier-0 location from
 	// SettingsView.ServerLocations (issue #407).
 	SetTier0Location(locationID int64) error
 

@@ -18,12 +18,14 @@ import (
 )
 
 // testServerLocations is the handshake's storage-location list these
-// tests use: one writable Tier-3, one read-only Tier-3, one Tier-0.
+// tests use: one writable Tier-3, one read-only Tier-3, one writable and
+// one read-only Tier-0.
 func testServerLocations() []branchdam.StorageLocation {
 	return []branchdam.StorageLocation{
 		{ID: 3, Name: "Master Archive", Tier: branchdam.TierMasterArchive, RootPath: "/storage/archive"},
 		{ID: 4, Name: "Old Archive", Tier: branchdam.TierMasterArchive, RootPath: "/storage/old", ReadOnly: true},
 		{ID: 5, Name: "Staging", Tier: branchdam.TierLocalStaging, RootPath: "/storage/staging"},
+		{ID: 6, Name: "Old Staging", Tier: branchdam.TierLocalStaging, RootPath: "/storage/old-staging", ReadOnly: true},
 	}
 }
 
@@ -160,6 +162,9 @@ func TestConfigSettingsSetTier0Location(t *testing.T) {
 	if err := s.SetTier0Location(9); err == nil {
 		t.Error("SetTier0Location(9) (unknown) succeeded, want an error")
 	}
+	if err := s.SetTier0Location(6); err == nil {
+		t.Error("SetTier0Location(6) (read-only Tier-0) succeeded, want an error")
+	}
 	if err := s.SetTier0Location(5); err != nil {
 		t.Fatalf("SetTier0Location(5): %v", err)
 	}
@@ -184,8 +189,8 @@ func TestConfigSettingsReloadKeepsLocationsWhenHandshakeFails(t *testing.T) {
 		t.Fatalf("Reload: %v", err)
 	}
 	got := s.Snapshot().ServerLocations
-	if len(got) != 3 || got[0].ID != 3 || got[0].RootPath != "/storage/archive" || got[0].Tier != tray.TierMasterArchive {
-		t.Errorf("ServerLocations = %+v, want the seeded three", got)
+	if len(got) != len(testServerLocations()) || got[0].ID != 3 || got[0].RootPath != "/storage/archive" || got[0].Tier != tray.TierMasterArchive {
+		t.Errorf("ServerLocations = %+v, want the seeded list", got)
 	}
 }
 
@@ -260,8 +265,8 @@ func TestArchiveMappingOnlineNASIngestRegistersAtServerLocation(t *testing.T) {
 	if err := s.Reload(); err != nil {
 		t.Fatalf("Reload: %v", err)
 	}
-	if got := s.Snapshot().ServerLocations; len(got) != 3 {
-		t.Fatalf("ServerLocations after reload = %+v, want the handshake's three", got)
+	if got := s.Snapshot().ServerLocations; len(got) != len(testServerLocations()) {
+		t.Fatalf("ServerLocations after reload = %+v, want the handshake's list", got)
 	}
 
 	archive := filepath.Join(dir, "nas", "archive")
