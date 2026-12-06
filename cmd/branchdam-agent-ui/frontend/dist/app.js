@@ -3554,6 +3554,19 @@ function renderSettingsForm(sv) {
       sv,
     ),
   );
+  integrationsContainer.appendChild(
+    renderTextField(
+      {
+        key: "integrations.resolve.scriptsDir",
+        label: "Resolve scripts folder",
+        get: (s) => s.ResolveScriptsDir,
+        browseDir: true,
+        placeholder: () => "(auto-detect)",
+        note: "Where the DaVinci Resolve render hook is installed (its Scripts/Utility folder). Empty auto-detects it; set this if Resolve is installed somewhere unusual. Must be an existing folder.",
+      },
+      sv,
+    ),
+  );
   const integrations = sv.Integrations ?? [];
   if (!integrations.length) {
     const empty = document.createElement("p");

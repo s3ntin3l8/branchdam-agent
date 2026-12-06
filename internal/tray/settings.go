@@ -137,6 +137,7 @@ type SettingsView struct {
 	// server's default.
 	UploadTargetLocationID int64
 	ExiftoolPath           string // ingest.exiftoolPath
+	ResolveScriptsDir      string // integrations.resolve.scriptsDir ("" = auto-detect)
 	// AutoImportPaths is ingest.autoImportPaths: volume paths or labels
 	// that skip the card-detection prompt. Also appended to by the
 	// IngestGate's "Always auto-import" answer.
@@ -333,10 +334,8 @@ type Settings interface {
 	// config.yaml stays the source of truth and stays hand-editable.
 	// cmd/branchdam-agent's TestEveryConfigKeyIsSettable walks every yaml
 	// key of config.Config and fails on one with no setter, except a short
-	// allowlist whose setters belong to other tracked issues:
-	//
-	//   * integrations.resolve.scriptsDir: the Resolve hook folder
-	//     override (#410).
+	// allowlist whose setters belong to other tracked issues (currently
+	// empty; #410 added integrations.resolve.scriptsDir).
 	//
 	// See docs/tray-settings-inventory.md. Remove an entry from both
 	// places in the PR that adds its setter.

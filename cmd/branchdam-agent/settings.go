@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net"
 	"net/url"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
@@ -291,6 +292,7 @@ func (s *configSettings) Snapshot() tray.SettingsView {
 		ResumableUploadMinBytes:   cfg.Ingest.ResumableUploadMinBytes,
 		UploadTargetLocationID:    cfg.Ingest.UploadTargetLocationID,
 		ExiftoolPath:              cfg.Ingest.ExiftoolPath,
+		ResolveScriptsDir:         cfg.Integrations.Resolve.ScriptsDir,
 		AutoImportPaths:           cfg.Ingest.AutoImportPaths,
 		StrictConfigPermissions:   cfg.StrictConfigPermissions,
 		QueueDBPath:               cfg.Offline.QueueDBPath,
@@ -581,6 +583,20 @@ func (s *configSettings) validateStringChange(key, v string) error {
 		if err := tier0Problem(cfg); err != nil {
 			return err
 		}
+	case "integrations.resolve.scriptsDir":
+		// Empty means auto-detect (resolvehook.CandidateDirs). Otherwise
+		// it must be an existing directory: the installer writes into it
+		// and does not create it.
+		if v != "" {
+			fi, err := os.Stat(v)
+			if err != nil {
+				return fmt.Errorf("integrations.resolve.scriptsDir %q: %w", v, err)
+			}
+			if !fi.IsDir() {
+				return fmt.Errorf("integrations.resolve.scriptsDir %q is not a directory", v)
+			}
+		}
+		cfg.Integrations.Resolve.ScriptsDir = v
 	case "selfUpdate.repo":
 		if v != "" && !selfUpdateRepoRe.MatchString(v) {
 			return fmt.Errorf("selfUpdate.repo %q must be a GitHub \"owner/name\" slug", v)
