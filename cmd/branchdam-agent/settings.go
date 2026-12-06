@@ -879,9 +879,9 @@ func (s *configSettings) SetTier0Location(locationID int64) error {
 	if loc.Tier != branchdam.TierLocalStaging {
 		return fmt.Errorf("storage location %d (%s) is not a Tier-0 staging location", locationID, loc.Name)
 	}
-	if loc.ReadOnly {
-		return fmt.Errorf("storage location %d (%s) is read-only", locationID, loc.Name)
-	}
+	// loc.ReadOnly is deliberately not checked: Tier-0 is a registration
+	// namespace that receives no bytes, and the server flags every virtual
+	// location (Tier-0 included) read-only.
 	if strings.TrimSpace(loc.RootPath) == "" {
 		return fmt.Errorf("storage location %d (%s) has no root path", locationID, loc.Name)
 	}

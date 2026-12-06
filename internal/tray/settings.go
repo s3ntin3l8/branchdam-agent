@@ -303,8 +303,10 @@ type Settings interface {
 	SetArchiveMapping(localPath string, locationID int64) error
 
 	// SetTier0Location writes offline.tier0ContainerRoot = the root path
-	// of locationID, which must be a writable Tier-0 location from
-	// SettingsView.ServerLocations (issue #407).
+	// of locationID, which must be a Tier-0 location from
+	// SettingsView.ServerLocations (issue #407). Its readOnly flag is
+	// ignored: the server reports every virtual Tier-0 location as
+	// read-only, and Tier-0 receives no bytes.
 	SetTier0Location(locationID int64) error
 
 	// Pair atomically saves server.baseUrl, server.apiKey, and agentId into

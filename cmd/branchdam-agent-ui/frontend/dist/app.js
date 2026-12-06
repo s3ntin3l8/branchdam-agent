@@ -1785,11 +1785,15 @@ function archiveLocationIDFor(sv) {
 let refreshCustomMappings = null;
 let refreshArchivePicker = null;
 
-function locationOption(loc) {
+// ignoreReadOnly is for Tier-0 pickers: the server flags every virtual
+// location read-only, and Tier-0 receives no bytes, so the flag means
+// nothing there. Tier-3 pickers keep the default.
+function locationOption(loc, ignoreReadOnly = false) {
+  const readOnly = !ignoreReadOnly && !!loc.ReadOnly;
   const opt = document.createElement("option");
   opt.value = String(loc.ID);
-  opt.textContent = `${loc.Name} — ${loc.RootPath}` + (loc.ReadOnly ? " (read-only)" : "");
-  opt.disabled = !!loc.ReadOnly;
+  opt.textContent = `${loc.Name} — ${loc.RootPath}` + (readOnly ? " (read-only)" : "");
+  opt.disabled = readOnly;
   return opt;
 }
 
@@ -1967,7 +1971,7 @@ function renderTier0LocationField(f, sv) {
     opt.disabled = true;
     select.appendChild(opt);
   }
-  for (const loc of locs) select.appendChild(locationOption(loc));
+  for (const loc of locs) select.appendChild(locationOption(loc, true));
   select.value = match ? String(match.ID) : "";
   row.appendChild(select);
   const status = document.createElement("span");
