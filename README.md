@@ -429,16 +429,18 @@ what's verified and what isn't yet.
 **Settings.** All commonly-changed fields are configured through the native branchDAM window
 ("Open branchDAM" in the tray menu), not through hand-editing `config.yaml`: checkboxes for
 start-at-login, update checking (and its interval), and require-unbuffered-verify; text fields for
-the server URL, API key, the two ingest roots, and the naming template. Most changes apply
+the server URL, API key and the naming template. The Storage panel opens with an **Archive method**
+radio (`ingest.uploadStream`): "Upload to server (recommended)" or "Copy to a mounted NAS folder".
+The working copy folder (`ingest.localEditRoot`) shows in both modes; the archive folder
+(`ingest.archiveRoot`) and path mappings show only in NAS mode. Most changes apply
 immediately; the window says when one only takes effect after a restart (`tray.statusAddr`,
 `offline.queueDbPath`, `offline.drainIntervalSecs`, turning prune on, `prune.intervalMinutes`,
 `selfUpdate.*`; see [`docs/tray-settings-inventory.md`](docs/tray-settings-inventory.md)). In NAS mode, the Storage panel
 sets `pathMappings` by picking which server location the archive folder is (with a "Custom mappings"
 editor for the rest). The window's Advanced
 panel covers the remaining tuning keys (poll/drain intervals, the offline queue, prune, the update
-repository, the status server address, exiftool), so every key except the few allowlisted against
-tracked issues (`ingest.uploadStream`,
-`integrations.resolve.scriptsDir`) can be edited in the window (see
+repository, the status server address, exiftool), so every key except the one allowlisted against a
+tracked issue (`integrations.resolve.scriptsDir`) can be edited in the window (see
 [`docs/tray-settings-inventory.md`](docs/tray-settings-inventory.md)). `config.yaml` stays
 hand-editable: the tray's own "Advanced" submenu keeps "Open config.yaml" and "Reveal config
 folder". See
