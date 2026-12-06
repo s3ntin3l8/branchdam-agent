@@ -783,6 +783,12 @@ var messageDialogFunc = runtime.MessageDialog
 // operator's own config already points at rather than assuming the
 // default loopback port.
 func statusServerAddr() (string, error) {
+	return sessiontoken.ResolveAddr(configStatusAddr)
+}
+
+// configStatusAddr is the fallback when no tray has recorded its bound
+// address: tray.statusAddr from config.yaml.
+func configStatusAddr() (string, error) {
 	path, err := config.ResolvePath("")
 	if err != nil {
 		return "", err

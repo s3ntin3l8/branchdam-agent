@@ -39,6 +39,12 @@ func Generate() (string, error) {
 	if err := write(token); err != nil {
 		return "", err
 	}
+	// A bound-address file surviving a crashed predecessor must not steer
+	// clients (and this fresh token) to its old address; the tray rewrites
+	// it once it has bound.
+	if err := RemoveAddr(); err != nil {
+		return "", err
+	}
 	return token, nil
 }
 
@@ -100,4 +106,98 @@ func write(token string) error {
 		return fmt.Errorf("sessiontoken: tighten permissions: %w", err)
 	}
 	return nil
+}
+
+// AddrFileName names the file WriteAddr writes beside FileName: the
+// address the running tray's status server actually bound.
+const AddrFileName = "status.addr"
+
+// WriteAddr records the address the status server actually bound, so
+// clients dial it rather than re-reading tray.statusAddr from config.yaml,
+// which an edit can move ahead of the restart that rebinds it. Atomic
+// (temp file, fsync, rename) and 0600, like the token.
+func WriteAddr(addr string) error {
+	p, err := addrPath()
+	if err != nil {
+		return err
+	}
+	dir := filepath.Dir(p)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return fmt.Errorf("sessiontoken: create directory: %w", err)
+	}
+	tmp, err := os.CreateTemp(dir, AddrFileName+".*.tmp")
+	if err != nil {
+		return fmt.Errorf("sessiontoken: write address: %w", err)
+	}
+	tmpName := tmp.Name()
+	cleanup := func() { _ = os.Remove(tmpName) }
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		cleanup()
+		return fmt.Errorf("sessiontoken: write address: %w", err)
+	}
+	if _, err := tmp.WriteString(addr); err != nil {
+		_ = tmp.Close()
+		cleanup()
+		return fmt.Errorf("sessiontoken: write address: %w", err)
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		cleanup()
+		return fmt.Errorf("sessiontoken: write address: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		cleanup()
+		return fmt.Errorf("sessiontoken: write address: %w", err)
+	}
+	if err := os.Rename(tmpName, p); err != nil {
+		cleanup()
+		return fmt.Errorf("sessiontoken: write address: %w", err)
+	}
+	return nil
+}
+
+// ReadAddr returns the address WriteAddr recorded. A missing file is
+// returned as the file-not-found error, so callers can fall back.
+func ReadAddr() (string, error) {
+	p, err := addrPath()
+	if err != nil {
+		return "", err
+	}
+	data, err := os.ReadFile(p)
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(string(data)), nil
+}
+
+// RemoveAddr deletes the bound-address file; a missing file is not an error.
+func RemoveAddr() error {
+	p, err := addrPath()
+	if err != nil {
+		return err
+	}
+	if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("sessiontoken: remove address: %w", err)
+	}
+	return nil
+}
+
+// ResolveAddr returns the tray's bound address when its file exists and is
+// non-empty, else whatever fallback (the config.yaml address) returns. The
+// fallback is the only case where a client may dial an address the tray did
+// not record, i.e. no tray has written one.
+func ResolveAddr(fallback func() (string, error)) (string, error) {
+	if addr, err := ReadAddr(); err == nil && addr != "" {
+		return addr, nil
+	}
+	return fallback()
+}
+
+func addrPath() (string, error) {
+	logPath, err := agentlog.Path()
+	if err != nil {
+		return "", fmt.Errorf("sessiontoken: locate directory: %w", err)
+	}
+	return filepath.Join(filepath.Dir(logPath), AddrFileName), nil
 }

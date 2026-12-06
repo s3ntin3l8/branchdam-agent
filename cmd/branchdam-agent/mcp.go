@@ -10,6 +10,7 @@ import (
 	"github.com/s3ntin3l8/branchdam-agent/internal/branchdam"
 	"github.com/s3ntin3l8/branchdam-agent/internal/config"
 	"github.com/s3ntin3l8/branchdam-agent/internal/mcpserver"
+	"github.com/s3ntin3l8/branchdam-agent/internal/sessiontoken"
 )
 
 func runMCPCmd(args []string) int {
@@ -35,12 +36,16 @@ func runMCPCmd(args []string) int {
 		ConfigPath: resolvedPath,
 		QueuePath:  cfg.QueueDBPath(),
 		StatusAddr: cfg.Tray.StatusAddrOrDefault(),
+		// Prefer the address the running tray bound (tray.statusAddr
+		// edits only apply after a restart); fall back to the config.
 		ResolveStatusAddr: func() (string, error) {
-			fresh, err := config.Load(resolvedPath)
-			if err != nil {
-				return "", err
-			}
-			return fresh.Tray.StatusAddrOrDefault(), nil
+			return sessiontoken.ResolveAddr(func() (string, error) {
+				fresh, err := config.Load(resolvedPath)
+				if err != nil {
+					return "", err
+				}
+				return fresh.Tray.StatusAddrOrDefault(), nil
+			})
 		},
 		// Re-read on each call. agent_config already does, and a key or
 		// pathMappings edit would otherwise leave preflight on the

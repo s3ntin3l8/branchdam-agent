@@ -1773,3 +1773,31 @@ func TestStorageArchiveMethodRadio(t *testing.T) {
 		t.Errorf("nasOnly fields = %v, want %v", nasOnly, want)
 	}
 }
+
+// After tray.statusAddr is edited (restart required) the window must keep
+// reaching the tray on the address it recorded, not the config's new one.
+func TestStatusServerAddrPrefersBoundAddress(t *testing.T) {
+	withTempAgentDir(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	t.Cleanup(srv.Close)
+
+	if _, err := sessiontoken.Generate(); err != nil {
+		t.Fatal(err)
+	}
+	if err := sessiontoken.WriteAddr(srv.Listener.Addr().String()); err != nil {
+		t.Fatal(err)
+	}
+	got, err := statusServerAddr()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != srv.Listener.Addr().String() {
+		t.Fatalf("statusServerAddr = %q, want bound %q", got, srv.Listener.Addr())
+	}
+	a := newTestApp(t)
+	if _, err := a.agentRequest(http.MethodGet, "/api/status", nil); err != nil {
+		t.Fatalf("agentRequest at bound address: %v", err)
+	}
+}

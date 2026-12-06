@@ -594,6 +594,22 @@ func runTrayCmd(args []string) int {
 		return fail("cannot bind %s (another branchdam-agent tray may already be running): %v", statusSrv.Addr, err)
 	}
 
+	// Publish the address actually bound so the Settings window and MCP
+	// server keep reaching this tray after tray.statusAddr is edited (that
+	// key only takes effect on restart). Removed on clean shutdown.
+	if statusSrv.Token != "" {
+		if err := sessiontoken.WriteAddr(statusLn.Addr().String()); err != nil {
+			slog.Warn("could not record the bound status address; clients fall back to config.yaml", "err", err)
+		}
+	}
+	// Not a defer: a restart relaunches before this function returns, and
+	// the successor's own file must not be removed by this process.
+	removeBoundAddr := func() {
+		if statusSrv.Token != "" {
+			_ = sessiontoken.RemoveAddr()
+		}
+	}
+
 	// Keep the branchdam:// protocol registration current (Windows): a
 	// self-update replaces only the executables, so an install that predates
 	// the installer's registration would otherwise keep a dead "Pair with
@@ -627,6 +643,9 @@ func runTrayCmd(args []string) int {
 	// disabled dialogRunner (selfDialogRunner("") fails safely), but
 	// nothing after this point can relaunch without a real selfExe.
 	if exeErr != nil {
+		stop()
+		wg.Wait()
+		removeBoundAddr()
 		return fail("resolve own executable: %v", exeErr)
 	}
 
@@ -642,6 +661,7 @@ func runTrayCmd(args []string) int {
 	outcome, trayErr = trayRun(ctx, runner, updater, settings, trayConfirm(dialog), confirmDestructive, trayPickDirectory(dialog), trayNotifyOS(dialog))
 	stop() // make sure the status server's ctx.Done() fires even if tray.Run returned on its own (e.g. Quit clicked)
 	wg.Wait()
+	removeBoundAddr()
 
 	if trayErr != nil {
 		// tray.ErrUnsupported (any platform other than windows/darwin) is

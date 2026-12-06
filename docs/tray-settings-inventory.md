@@ -129,7 +129,7 @@ Issue #408 moved the last hand-edit-only keys into the window's **Advanced** pan
 | `prune.minAgeHours` | `SetInt` | ≥ 0 (0 = default 24 h) | live |
 | `prune.intervalMinutes` | `SetInt` | ≥ 0 | restart |
 | `selfUpdate.repo` | `SetString` | empty (default) or `^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$` | restart |
-| `tray.statusAddr` | `SetString` | empty (default) or `host:port` with a loopback host (`127.0.0.0/8`, `::1`, `localhost`) and a port from 1 to 65535. A new address must also be bindable now (a short listen probe), since a bind failure at the next start is fatal. Until that restart the window (which reads the address from `config.yaml`) can't reach the agent; #411 tracks having it follow the bound address | restart |
+| `tray.statusAddr` | `SetString` | empty (default) or `host:port` with a loopback host (`127.0.0.0/8`, `::1`, `localhost`) and a port from 1 to 65535. A new address must also be bindable now (a short listen probe), since a bind failure at the next start is fatal. Until that restart the window and the MCP server keep reaching the tray on the address it actually bound: the tray writes it to `status.addr` (0600, atomic) beside `session.token` once it has bound, and removes it on clean shutdown; clients dial that file's address, and only fall back to `config.yaml`'s `tray.statusAddr` (then the default) when no such file exists | restart |
 
 "Restart" keys are in `restartRequiredKeys`, so after a save the window shows "takes effect after the agent restarts".
 
