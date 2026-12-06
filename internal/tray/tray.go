@@ -1025,6 +1025,17 @@ func (r *Runner) triggerIngest(ctx context.Context, cardPath string, isDetection
 		}
 	}
 
+	// The gate is taken before the mode flags are read and the archive
+	// probe runs: Reconfigure applies the flags together with the engine
+	// under this same gate, so one ingest always sees one config.
+	if !acquireGate() {
+		r.mu.Lock()
+		notifyErr := r.notifyError
+		r.mu.Unlock()
+		return r.gateBusy(cardPath, notifyErr)
+	}
+	defer r.unlockGate()
+
 	r.mu.Lock()
 	prober := r.archiveProber
 	archiveRoot := r.archiveRoot
@@ -1043,26 +1054,14 @@ func (r *Runner) triggerIngest(ctx context.Context, cardPath string, isDetection
 		if notifyErr != nil {
 			notifyErr("branchDAM Ingest", msg)
 		}
-		if !acquireGate() {
-			// The operator already has the NAS notice: return its
-			// reason, not a second, gate-busy one. (r.last is only
-			// written under the gate, so it is left as it was.)
-			return summary
-		}
 		r.mu.Lock()
 		r.last = &summary
 		r.mu.Unlock()
-		r.unlockGate()
 		return summary
 	}
 	if !reachable && !uploadMode {
 		summary.Offline = true
 	}
-
-	if !acquireGate() {
-		return r.gateBusy(cardPath, notifyErr)
-	}
-	defer r.unlockGate()
 	summary.StartedAt = time.Now()
 
 	r.lastProgress.Store(nil)
@@ -2174,6 +2173,17 @@ type pendingReconfig struct {
 	ingester   Ingester
 	watchDirs  []string
 	scratchDir string
+	modes      *ArchiveModes
+}
+
+// ArchiveModes is the runner's archive-mode flags (SetArchiveRoot,
+// SetArchiveProber, SetUploadMode, SetOfflineFallback) as one value, so a
+// reconfiguration can carry them with its engine and apply both together.
+type ArchiveModes struct {
+	Root            string
+	Prober          func(ctx context.Context, archiveRoot string) bool
+	UploadMode      bool
+	OfflineFallback bool
 }
 
 // ingesterCloser is implemented by an Ingester that owns resources -- the
@@ -2221,13 +2231,31 @@ type ingesterCloser interface{ Close() }
 // tray.statusAddr (the embedded HTTP server's Listen() call already
 // happened and is this tray's single-instance guard -- there's nothing to
 // swap it into).
+//
+// Reconfigure carries no archive-mode flags: it leaves whatever the last
+// applied ReconfigureWithModes set. Any caller rebuilding the engine from
+// a new config must use ReconfigureWithModes so the flags and the engine
+// stay paired.
 func (r *Runner) Reconfigure(ingester Ingester, watchDirs []string, scratchDir string) (applied bool) {
+	return r.reconfigure(ingester, watchDirs, scratchDir, nil)
+}
+
+// ReconfigureWithModes is Reconfigure that also carries the archive-mode
+// flags: they are applied under the gate in the same step as the engine,
+// never ahead of it, so an ingest cannot pair one config's flags with
+// another's engine. A newer pending call supersedes an older one whole.
+func (r *Runner) ReconfigureWithModes(ingester Ingester, watchDirs []string, scratchDir string, modes ArchiveModes) (applied bool) {
+	return r.reconfigure(ingester, watchDirs, scratchDir, &modes)
+}
+
+func (r *Runner) reconfigure(ingester Ingester, watchDirs []string, scratchDir string, modes *ArchiveModes) (applied bool) {
 	r.reconfigMu.Lock()
 	displaced := r.reconfigPending
 	r.reconfigPending = &pendingReconfig{
 		ingester:   ingester,
 		watchDirs:  append([]string(nil), watchDirs...),
 		scratchDir: scratchDir,
+		modes:      modes,
 	}
 	r.reconfigMu.Unlock()
 	if displaced != nil {
@@ -2286,6 +2314,12 @@ func (r *Runner) applyPendingReconfigAndUnlock() {
 	r.ingester = p.ingester
 	r.wireProgress(p.ingester)
 	r.scratchDir = p.scratchDir
+	if m := p.modes; m != nil {
+		r.archiveRoot = m.Root
+		r.archiveProber = m.Prober
+		r.uploadMode = m.UploadMode
+		r.offlineFallbackOff = !m.OfflineFallback
+	}
 	if rootsChanged {
 		r.watchDirs = p.watchDirs
 	}

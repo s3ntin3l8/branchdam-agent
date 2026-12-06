@@ -431,10 +431,9 @@ func (s *configSettings) validateBoolChange(key string, v bool) error {
 		// Not a restart key: reload() rebuilds the engine with the new
 		// mode, and Runner.Reconfigure defers that swap until an in-flight
 		// ingest has finished (SettingsView.ApplyPending), so a copy never
-		// changes engine mid-card. The runner's mode flags (SetUploadMode
-		// and friends) still apply at once, so an ingest starting right
-		// around a save can pair them with the other engine -- as it could
-		// for a hand-edited reload (#416).
+		// changes engine mid-card. The runner's mode flags travel with the
+		// engine (Runner.ReconfigureWithModes), so the whole mode applies
+		// together once that ingest finishes.
 		cfg.Ingest.UploadStream = new(v)
 	default:
 		// config.Patch does no schema validation of its own -- these three
@@ -1224,12 +1223,6 @@ func (s *configSettings) reload() error {
 		engine.Tier0ContainerRoot = newCfg.Offline.Tier0ContainerRoot
 	}
 
-	s.runner.SetArchiveRoot(newCfg.Ingest.ArchiveRoot)
-	s.runner.SetArchiveProber(func(pctx context.Context, root string) bool {
-		return probeArchive(pctx, root, client, newCfg.Ingest.EffectiveUploadStream())
-	})
-	s.runner.SetUploadMode(newCfg.Ingest.EffectiveUploadStream())
-	s.runner.SetOfflineFallback(offlineFallback(newCfg))
 	// Rebuild the server probe against the freshly reloaded client, same
 	// reasoning as the integration syncers below (issue #57): rotating
 	// server.apiKey or server.baseUrl from the Settings window must not
@@ -1255,7 +1248,18 @@ func (s *configSettings) reload() error {
 	// when the card finishes (Runner.Reconfigure), so the save returns
 	// at once and Snapshot reports ApplyPending until then. The engine
 	// this replaces is closed once it is swapped out.
-	if !s.runner.Reconfigure(engine, newCfg.Ingest.CardRoots, newCfg.Ingest.LocalEditRoot) {
+	// The archive-mode flags travel with the engine so an ingest never
+	// pairs one config's flags with the other's engine (#416).
+	uploadStream := newCfg.Ingest.EffectiveUploadStream()
+	modes := tray.ArchiveModes{
+		Root: newCfg.Ingest.ArchiveRoot,
+		Prober: func(pctx context.Context, root string) bool {
+			return probeArchive(pctx, root, client, uploadStream)
+		},
+		UploadMode:      uploadStream,
+		OfflineFallback: offlineFallback(newCfg),
+	}
+	if !s.runner.ReconfigureWithModes(engine, newCfg.Ingest.CardRoots, newCfg.Ingest.LocalEditRoot, modes) {
 		slog.Info("settings saved; ingest settings apply when the current ingest finishes")
 	}
 
