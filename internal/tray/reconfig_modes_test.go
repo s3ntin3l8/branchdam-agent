@@ -6,9 +6,8 @@ import (
 	"time"
 )
 
-// modesNAS is the NAS-mode config the old engine is paired with: the
-// archive is unreachable and there is no offline queue, so an ingest that
-// reaches it fails before any engine call.
+// modesNAS is fixed NAS-mode flags (archive root set, no upload mode, no
+// offline fallback) with the caller's archive prober.
 func modesNAS(prober func(context.Context, string) bool) ArchiveModes {
 	return ArchiveModes{Root: "/nas", Prober: prober, UploadMode: false, OfflineFallback: false}
 }
@@ -114,5 +113,50 @@ func TestModeSaveDuringProbeKeepsOneConfig(t *testing.T) {
 	r.TriggerIngest(context.Background(), "/card")
 	if len(newEngine.calls) != 1 {
 		t.Errorf("new engine calls = %v, want the next ingest on the new config", newEngine.calls)
+	}
+}
+
+// A newer pending ReconfigureWithModes supersedes an older one whole: the
+// displaced call's engine and flags are never applied, so the next ingest
+// runs the newest engine with the newest flags.
+func TestNewerPendingModesSupersedeOlderWhole(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{})
+	old := &blockingIngester{started: started, release: release}
+	r := NewRunner(old, []string{"/card"}, "")
+	applyModesNow(r, modesNAS(func(context.Context, string) bool { return true }))
+
+	done := make(chan struct{})
+	go func() {
+		r.TriggerIngest(context.Background(), "/card")
+		close(done)
+	}()
+	<-started
+
+	engineA := &fakeIngester{}
+	engineB := &fakeIngester{}
+	unreachable := func(context.Context, string) bool { return false }
+	// A is upload mode with an unreachable server: its flags would send the
+	// ingest down the offline path.
+	r.ReconfigureWithModes(engineA, []string{"/card"}, "", modesUpload(unreachable))
+	r.ReconfigureWithModes(engineB, []string{"/card"}, "", modesNAS(func(context.Context, string) bool { return true }))
+
+	close(release)
+	<-done
+	deadline := time.Now().Add(5 * time.Second)
+	for r.ReconfigurePending() {
+		if time.Now().After(deadline) {
+			t.Fatal("pending reconfigure was never applied")
+		}
+		time.Sleep(time.Millisecond)
+	}
+
+	summary := r.TriggerIngest(context.Background(), "/card")
+	if summary.Err != nil || summary.Offline {
+		t.Fatalf("summary = %+v, want an online NAS-mode ingest", summary)
+	}
+	if len(engineB.calls) != 1 || len(engineA.calls) != 0 || len(engineA.offlineCalls) != 0 {
+		t.Errorf("engine B calls = %v; engine A calls = %v / offline %v; want only B, online",
+			engineB.calls, engineA.calls, engineA.offlineCalls)
 	}
 }

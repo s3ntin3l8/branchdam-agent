@@ -2231,6 +2231,11 @@ type ingesterCloser interface{ Close() }
 // tray.statusAddr (the embedded HTTP server's Listen() call already
 // happened and is this tray's single-instance guard -- there's nothing to
 // swap it into).
+//
+// Reconfigure carries no archive-mode flags: it leaves whatever the last
+// applied ReconfigureWithModes set. Any caller rebuilding the engine from
+// a new config must use ReconfigureWithModes so the flags and the engine
+// stay paired.
 func (r *Runner) Reconfigure(ingester Ingester, watchDirs []string, scratchDir string) (applied bool) {
 	return r.reconfigure(ingester, watchDirs, scratchDir, nil)
 }
