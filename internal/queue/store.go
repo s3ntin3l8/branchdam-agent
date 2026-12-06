@@ -375,6 +375,9 @@ type NewRecord struct {
 	SidecarTail       string
 	SidecarByName     bool
 	LocalEditRoot     string
+	// UploadResumeURL is the tus upload an interrupted online attempt left
+	// on the server, stored in the same insert so no window exists without it.
+	UploadResumeURL string
 }
 
 // InsertPending inserts rec as a fresh row with every step status at its
@@ -431,13 +434,13 @@ INSERT INTO queue_nodes (
 	tier0_container_path, file_name, file_ext, size_bytes, mtime_unix, full_hash, fast_hash,
 	node_created_payload_json, node_created_event_uuid, node_created_status, archive_copy_status, rebase_status, created_at_unix,
 	origin, upload_status, upload_name, camera_model, capture_timestamp, source_path_hash,
-	master_node_uuid, sidecar_tail, sidecar_by_name, local_edit_root, storage_location_id
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	master_node_uuid, sidecar_tail, sidecar_by_name, local_edit_root, storage_location_id, upload_resume_url
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		rec.NodeUUID, rec.Kind, rec.SourcePath, rec.LocalPath, rec.ArchivePath, rec.ArchiveContainerPath,
 		rec.Tier0ContainerPath, rec.FileName, rec.FileExt, rec.SizeBytes, rec.MtimeUnix, rec.FullHash, rec.FastHash,
 		rec.NodeCreatedPayloadJSON, eventUUID, nodeCreatedStatus, archiveCopyStatus, rebaseStatus, time.Now().Unix(),
 		origin, uploadStatus, rec.UploadName, rec.CameraModel, rec.CaptureTimestamp, rec.SourcePathHash,
-		rec.MasterNodeUUID, rec.SidecarTail, rec.SidecarByName, rec.LocalEditRoot, rec.StorageLocationID,
+		rec.MasterNodeUUID, rec.SidecarTail, rec.SidecarByName, rec.LocalEditRoot, rec.StorageLocationID, rec.UploadResumeURL,
 	)
 	if err != nil {
 		return fmt.Errorf("queue: insert pending row for %s: %w", rec.SourcePath, err)

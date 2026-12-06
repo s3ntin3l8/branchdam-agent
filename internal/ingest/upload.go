@@ -478,7 +478,7 @@ func (e *Engine) deferUpload(ctx context.Context, fr FileResult, it uploadItem, 
 	if fr.Err != nil || !fr.Deferred {
 		return fr
 	}
-	return e.queueDeferredUpload(ctx, fr, it)
+	return e.queueDeferredUpload(ctx, fr, it, "")
 }
 
 // deferUploadCopy is deferUpload's copy step: the verified local copy is in
@@ -565,7 +565,7 @@ func (e *Engine) keepUnsentCopy(ctx context.Context, fr FileResult, it uploadIte
 		fr.Err = fmt.Errorf("upload %s: %w; keeping the verified local copy failed too: %w", it.srcPath, upErr, err)
 		return fr
 	}
-	return e.queueDeferredUpload(ctx, fr, it)
+	return e.queueDeferredUpload(ctx, fr, it, tusInterruptedURL(upErr))
 }
 
 // streamUpload stages the local copy, uploads it with its hash, and
@@ -855,9 +855,36 @@ func (e *Engine) tusUploadLocalCopy(ctx context.Context, p string, w WriteResult
 	}
 	resp, err := t.run(ctx)
 	if err != nil && t.url != "" && !errors.Is(err, errTusUnresolved) && !errors.Is(err, branchdam.ErrUploadHashMismatch) {
+		if heldAfterUploadError(err) {
+			// The server is unreachable, not the upload dead: its partial
+			// stays, and its URL goes to the queue row keepUnsentCopy
+			// writes, so the drain resumes from the server's offset. The
+			// receiver abandons it if no row takes it.
+			return resp, &tusInterruptedError{err: err, url: t.url}
+		}
 		t.abandon(ctx, t.url)
 	}
 	return resp, err
+}
+
+// tusInterruptedError is a transport-class tus failure whose upload was
+// left on the server; url is the one thing the caller must hand to a queue
+// row or DELETE.
+type tusInterruptedError struct {
+	err error
+	url string
+}
+
+func (e *tusInterruptedError) Error() string { return e.err.Error() }
+func (e *tusInterruptedError) Unwrap() error { return e.err }
+
+// tusInterruptedURL is the URL of the tus upload err left on the server, or "".
+func tusInterruptedURL(err error) string {
+	var ti *tusInterruptedError
+	if errors.As(err, &ti) {
+		return ti.url
+	}
+	return ""
 }
 
 // contentChecker is the client that answers check-content: the uploader

@@ -33,18 +33,28 @@ import (
 // that is already in place with no row (a deferral from before this stage
 // existed, or a finished row whose move was blocked) is hashed from the
 // local edit copy -- never the card -- to build one.
-func (e *Engine) queueDeferredUpload(ctx context.Context, fr FileResult, it uploadItem) FileResult {
-	if e.Queue == nil || it.noQueue {
-		return fr
-	}
+func (e *Engine) queueDeferredUpload(ctx context.Context, fr FileResult, it uploadItem, resumeURL string) FileResult {
 	// The row is the durable record: it is written even if the ingest is
 	// being cancelled, like registerNode's insert.
 	durable := context.WithoutCancel(ctx)
+	// resumeURL is a tus upload an interrupted online attempt left on the
+	// server. Unless a row takes it (attached), it is DELETEd on the way out,
+	// so a URL is never left on the server with nothing pointing at it.
+	attached := resumeURL == ""
+	defer func() {
+		if !attached {
+			tusAbandon(durable, e.Uploader, resumeURL)
+		}
+	}()
+	if e.Queue == nil || it.noQueue {
+		return fr
+	}
 
 	if rec, found, err := e.Queue.PendingUploadByLocalPath(durable, fr.LocalPath); err != nil {
 		slog.Warn("upload: could not look up a queued upload; leaving the file deferred", "path", fr.LocalPath, "err", err)
 		return fr
 	} else if found {
+		attached = e.attachResumeURL(durable, rec, resumeURL)
 		return markUploadQueued(fr, rec.NodeUUID)
 	}
 
@@ -84,6 +94,10 @@ func (e *Engine) queueDeferredUpload(ctx context.Context, fr FileResult, it uplo
 			return fr
 		}
 		slog.Info("upload: re-queued the failed upload for this copy", "path", fr.LocalPath, "node", failed.NodeUUID)
+		if resumeURL != "" {
+			failed.UploadResumeURL = "" // the reset row's own URL, if any, is not trusted
+			attached = e.attachResumeURL(durable, failed, resumeURL)
+		}
 		return markUploadQueued(fr, failed.NodeUUID)
 	}
 
@@ -135,13 +149,33 @@ func (e *Engine) queueDeferredUpload(ctx context.Context, fr FileResult, it uplo
 		SidecarTail:       it.sidecarTail,
 		SidecarByName:     it.sidecarByName,
 		LocalEditRoot:     e.Ingest.LocalEditRoot,
+		UploadResumeURL:   resumeURL,
 	}
 	if err := e.Queue.InsertPending(durable, rec); err != nil {
 		slog.Warn("upload: could not queue the deferred upload; leaving the file deferred", "path", fr.LocalPath, "err", err)
 		return fr
 	}
+	attached = true
 	slog.Info("upload: deferred upload queued for the drain", "path", fr.LocalPath)
 	return markUploadQueued(fr, nodeUUID)
+}
+
+// attachResumeURL records url on an existing pending row that now owns the
+// interrupted upload, reporting whether the row holds it. A row already
+// pointing at its own upload keeps that one (url is then not attached and
+// the caller DELETEs it); empty url is trivially attached.
+func (e *Engine) attachResumeURL(ctx context.Context, rec queue.Record, url string) bool {
+	if url == "" {
+		return true
+	}
+	if rec.UploadResumeURL != "" {
+		return rec.UploadResumeURL == url
+	}
+	if err := e.Queue.SetUploadResumeURL(ctx, rec.NodeUUID, url); err != nil {
+		slog.Warn("upload: could not record the interrupted tus upload on its queue row; abandoning it", "node", rec.NodeUUID, "err", err)
+		return false
+	}
+	return true
 }
 
 // markUploadQueued turns a Deferred copy result into the Queued one. The
