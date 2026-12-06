@@ -431,7 +431,9 @@ immediately; the window says when one only takes effect after a restart (`tray.s
 sets `pathMappings` by picking which server location the archive folder is (with a "Custom mappings"
 editor for the rest). The window's Advanced
 panel covers the remaining tuning keys (poll/drain intervals, the offline queue, prune, the update
-repository, the status server address, exiftool), so no setting needs a hand edit (see
+repository, the status server address, exiftool), so every key except the few allowlisted against
+tracked issues (`ingest.uploadStream`, `offline.tier0ContainerRoot`,
+`integrations.resolve.scriptsDir`) can be edited in the window (see
 [`docs/tray-settings-inventory.md`](docs/tray-settings-inventory.md)). `config.yaml` stays
 hand-editable: the tray's own "Advanced" submenu keeps "Open config.yaml" and "Reveal config
 folder". See

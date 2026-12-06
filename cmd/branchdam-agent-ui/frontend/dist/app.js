@@ -585,11 +585,11 @@ function renderFailedRows(holder) {
 }
 
 // renderQueue shows the offline queue -- an operator-facing name for what
-// AGENTS.md calls "Offline Queue Safety (queue.db)". offline.queueDbPath
-// itself is still hand-edit-only (issue #273 made it READABLE via
-// SettingsView.OfflineQueueConfigured -- see storageRequiredNote below --
-// not editable: moving the queue DB file mid-run has real operational
-// consequences), so an unconfigured queue gets a pointer to the config key
+// AGENTS.md calls "Offline Queue Safety (queue.db)". offline.queueEnabled
+// and offline.queueDbPath are both editable in Settings -> Advanced
+// (issue #408; a queueDbPath change asks first, see
+// confirmQueueDbPathChange, and both take effect after a restart), so a
+// queue that is off or could not be opened gets a pointer to that panel
 // rather than a dead end. A configured queue gets "Drain now"/"Prune now"
 // (the tray menu's items, behind the same confirmation) and the failed-
 // rows list.
@@ -603,9 +603,9 @@ function renderQueue(status, settings) {
     // it could not be opened -- not that it is off.
     container.innerHTML = settings && settings.OfflineQueueEnabled === false
       ? `<p class="empty">Offline queue is off. An ingest still runs normally when the server is reachable; ` +
-        `remove <code>offline.queueEnabled: false</code> from config.yaml to keep queuing uploads and ingests while it isn't.</p>`
+        `turn on “Keep an offline queue” under Settings → Advanced (then restart the agent) to keep queuing uploads and ingests while it isn't.</p>`
       : `<p class="empty">The offline queue could not be opened this session -- see the agent log. ` +
-        `Restart the agent once <code>offline.queueDbPath</code> (or the config directory) is writable.</p>`;
+        `Restart the agent once the queue database (Settings → Advanced, <code>offline.queueDbPath</code>) or the config directory is writable.</p>`;
     return;
   }
   const c = q.Counts ?? {};
@@ -3000,12 +3000,16 @@ function renderTextListField(f, sv) {
   function commit() {
     // Everything typed so far has been "shown" -- record it before the
     // merge, or a value saved a moment ago would come back as a duplicate.
+    // Trim first: seen must hold exactly what is saved (the agent reads
+    // back the trimmed value), or a row typed as " CARD " is re-added by
+    // mergeUnseen on the next save.
+    values = values.map((v) => v.trim());
     for (const v of values) seen.add(v);
     chain = chain.then(async () => {
       await mergeUnseen();
       await saveSetting(
         f.key,
-        values.map((v) => v.trim()).filter((v) => v.length > 0),
+        values.filter((v) => v.length > 0),
         status,
       );
     });
@@ -3032,7 +3036,8 @@ function renderTextListField(f, sv) {
       input.value = val;
       if (f.placeholder) input.placeholder = f.placeholder;
       input.addEventListener("change", () => {
-        values[i] = input.value;
+        values[i] = input.value.trim();
+        input.value = values[i];
         commit();
       });
       row.appendChild(input);
