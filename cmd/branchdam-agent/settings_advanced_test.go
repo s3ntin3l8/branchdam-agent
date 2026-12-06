@@ -380,7 +380,7 @@ func TestResolveScriptsDirSetString(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, bad := range []string{filepath.Join(dir, "missing"), file} {
+	for _, bad := range []string{filepath.Join(dir, "missing"), file, "Scripts/Utility", dir + "/../x"} {
 		if err := s.SetString("integrations.resolve.scriptsDir", bad); err == nil {
 			t.Errorf("SetString(%q) accepted, want an error", bad)
 		}
@@ -405,5 +405,23 @@ func TestResolveScriptsDirSetString(t *testing.T) {
 	}
 	if err := s.SetString("integrations.resolve.scriptsDir", ""); err != nil {
 		t.Errorf("empty (auto-detect) rejected: %v", err)
+	}
+	onDisk, err = config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := onDisk.Integrations.Resolve.ScriptsDir; got != "" {
+		t.Errorf("scriptsDir on disk after empty save = %q, want empty", got)
+	}
+	if got := s.Snapshot().ResolveScriptsDir; got != "" {
+		t.Errorf("SettingsView.ResolveScriptsDir after empty save = %q, want empty", got)
+	}
+	// A trailing slash is persisted in cleaned form.
+	if err := s.SetString("integrations.resolve.scriptsDir", dir+"/"); err != nil {
+		t.Fatal(err)
+	}
+	onDisk, _ = config.Load(path)
+	if got := onDisk.Integrations.Resolve.ScriptsDir; got != dir {
+		t.Errorf("scriptsDir on disk = %q, want cleaned %q", got, dir)
 	}
 }

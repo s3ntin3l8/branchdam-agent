@@ -589,7 +589,9 @@ func (s *configSettings) validateStringChange(key, v string) error {
 		// and does not create it.
 		if v != "" {
 			// Only an absolute path with no ".." segment reaches the
-			// filesystem: the value is operator-typed (or picked in the
+			// filesystem. Do not drop this as redundant with the stat
+			// below: it is the sanitizer that closed CodeQL
+			// go/path-injection alert #23 on that os.Stat. The value is operator-typed (or picked in the
 			// Browse dialog) and is stat'ed, never joined onto another
 			// root, so a traversal segment has no legitimate use.
 			if !filepath.IsAbs(v) || strings.Contains(v, "..") {
@@ -1080,6 +1082,13 @@ func patchValueForStringKey(key, value string) (any, error) {
 		// the same trimmed form here so a validated value and a persisted
 		// value can never differ (Hermes review finding on this PR).
 		return strings.TrimSpace(value), nil
+	case "integrations.resolve.scriptsDir":
+		// validateStringChange stats the cleaned path; persist that same
+		// form so "/x/Utility/" never lands in config.yaml as typed.
+		if value == "" {
+			return value, nil
+		}
+		return filepath.Clean(value), nil
 	default:
 		return value, nil
 	}
