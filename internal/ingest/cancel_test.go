@@ -7,8 +7,10 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/s3ntin3l8/branchdam-agent/internal/branchdam"
+	"github.com/s3ntin3l8/branchdam-agent/internal/queue"
 )
 
 // stopOnFirstSubmitClient requests an operator stop from inside the first
@@ -51,13 +53,14 @@ func writeNumberedCard(t *testing.T, cardRoot string, n int) {
 }
 
 // TestIngestCardStopsAtFileBoundary pins the operator-stop contract: the
-// file in flight when the stop arrives is copied AND registered under an
-// uncanceled ctx, no later file is touched, and the partial result comes
-// back with an error wrapping ErrCanceled.
+// master in flight is copied and registered under a live ctx, its sidecar
+// is copied, and the result stops there with an error wrapping ErrCanceled.
 func TestIngestCardStopsAtFileBoundary(t *testing.T) {
 	dir := t.TempDir()
 	cardRoot := filepath.Join(dir, "card")
-	writeNumberedCard(t, cardRoot, 3)
+	writeUploadCardFile(t, cardRoot, "A.MP4", "video A", time.Time{})
+	writeUploadCardFile(t, cardRoot, "A.SRT", "telemetry A", time.Time{})
+	writeUploadCardFile(t, cardRoot, "B.MP4", "video B", time.Time{})
 
 	ctx, stop := WithFileBoundaryCancel(context.Background())
 	defer stop()
@@ -71,17 +74,25 @@ func TestIngestCardStopsAtFileBoundary(t *testing.T) {
 	if client.ctxErrAtFirst != nil {
 		t.Errorf("in-flight file's registration ran under a canceled ctx (%v); an operator stop must let it finish", client.ctxErrAtFirst)
 	}
-	if len(res.Files) != 1 {
-		t.Fatalf("partial result has %d files, want exactly the 1 in flight when the stop arrived", len(res.Files))
+	if len(res.Files) != 2 {
+		t.Fatalf("partial result has %d files, want the in-flight master and its sidecar", len(res.Files))
 	}
 	if res.Files[0].Err != nil || res.Files[0].EventID == "" {
 		t.Errorf("in-flight file = %+v, want it registered without error", res.Files[0])
 	}
+	if sidecar := res.Files[1]; filepath.Base(sidecar.SourcePath) != "A.SRT" || sidecar.Err != nil {
+		t.Errorf("second file = %+v, want A.SRT copied", sidecar)
+	}
+	for _, root := range []string{"local", "archive"} {
+		if got, err := os.ReadFile(filepath.Join(dir, root, "A.SRT")); string(got) != "telemetry A" || err != nil {
+			t.Errorf("%s A.SRT = %q, %v", root, got, err)
+		}
+	}
 	if len(client.calls) != 1 {
 		t.Errorf("got %d registrations, want 1 -- no file after the stop may be processed", len(client.calls))
 	}
-	if _, statErr := os.Stat(filepath.Join(dir, "local", "IMG_0002.jpg")); !os.IsNotExist(statErr) {
-		t.Errorf("IMG_0002.jpg was copied after the stop (stat err %v)", statErr)
+	if _, statErr := os.Stat(filepath.Join(dir, "local", "B.MP4")); !os.IsNotExist(statErr) {
+		t.Errorf("B.MP4 was copied after the stop (stat err %v)", statErr)
 	}
 }
 
@@ -131,17 +142,24 @@ func TestIngestCardParentCancelStopsWalk(t *testing.T) {
 }
 
 // TestIngestCardOfflineStopsAtFileBoundary is the offline twin of
-// TestIngestCardStopsAtFileBoundary: the stop lands after the first file's
-// queue row is durable, and the walk queues nothing more.
+// TestIngestCardStopsAtFileBoundary: the walk queues the in-flight master
+// and its sidecar before stopping.
 func TestIngestCardOfflineStopsAtFileBoundary(t *testing.T) {
 	dir := t.TempDir()
 	cardRoot := filepath.Join(dir, "card")
-	writeNumberedCard(t, cardRoot, 3)
+	writeUploadCardFile(t, cardRoot, "A.MP4", "video A", time.Time{})
+	sidecarPath := writeUploadCardFile(t, cardRoot, "A.SRT", "telemetry A", time.Time{})
+	writeUploadCardFile(t, cardRoot, "B.MP4", "video B", time.Time{})
 
 	store := openStoreT(t)
 	ctx, stop := WithFileBoundaryCancel(context.Background())
 	defer stop()
 	e := newOfflineTestEngine(t, failingClient{}, filepath.Join(dir, "archive-unreachable"), filepath.Join(dir, "local"), "/tier0", store)
+	var nodeID int
+	e.NewNodeUUID = func() (string, error) {
+		nodeID++
+		return fmt.Sprintf("0000000-fake-uuid-%d", nodeID), nil
+	}
 	var seen int
 	e.Progress = func(ev ProgressEvent) {
 		if seen == 0 {
@@ -154,17 +172,19 @@ func TestIngestCardOfflineStopsAtFileBoundary(t *testing.T) {
 	if !errors.Is(err, ErrCanceled) {
 		t.Fatalf("IngestCardOffline err = %v, want it to wrap ErrCanceled", err)
 	}
-	if len(res.Files) != 1 {
-		t.Fatalf("partial result has %d files, want 1", len(res.Files))
+	if len(res.Files) != 2 {
+		t.Fatalf("partial result has %d files, want the in-flight master and its sidecar", len(res.Files))
 	}
-	if res.Files[0].Err != nil {
-		t.Errorf("in-flight file failed: %v", res.Files[0].Err)
+	for _, fr := range res.Files {
+		if fr.Err != nil {
+			t.Errorf("%s failed: %v", fr.SourcePath, fr.Err)
+		}
 	}
 	rows, err := store.All(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rows) != 1 {
-		t.Errorf("queue has %d rows, want exactly the in-flight file's", len(rows))
+	if len(rows) != 2 || filepath.Base(rows[0].SourcePath) != "A.MP4" || rows[1].SourcePath != sidecarPath || rows[1].Kind != queue.KindSidecar {
+		t.Errorf("queue has %+v, want A.MP4 followed by its A.SRT sidecar", rows)
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -872,36 +873,152 @@ func TestUploadStreamDeduplicatedPlacesAtExistingPath(t *testing.T) {
 	}
 }
 
-// TestUploadStreamCancelStopsBeforeHeldSidecars: the sidecars held back
-// until after the walk honour ctx like the walk does -- a cancel during
-// the last master's upload uploads no sidecar, and IngestCard returns the
-// files already handled together with ctx's error.
-func TestUploadStreamCancelStopsBeforeHeldSidecars(t *testing.T) {
+func TestUploadStreamOperatorStopFinishesSidecars(t *testing.T) {
+	for _, tc := range []struct {
+		master  string
+		sidecar string
+		later   string
+	}{
+		{"A.MP4", "A.SRT", "B.MP4"},
+		{"IMG.CR3", "IMG.CR3.xmp", "Z.MP4"},
+		{"IMG.dng", "IMG.XMP", "Z.MP4"}, // Sidecar sorts before its master.
+	} {
+		t.Run(tc.sidecar, func(t *testing.T) {
+			dir := t.TempDir()
+			cardRoot := filepath.Join(dir, "card")
+			writeUploadCardFile(t, cardRoot, tc.master, "master bytes", time.Time{})
+			writeUploadCardFile(t, cardRoot, tc.sidecar, "sidecar bytes", time.Time{})
+			writeUploadCardFile(t, cardRoot, tc.later, "later video bytes", time.Time{})
+
+			ctx, stop := WithFileBoundaryCancel(context.Background())
+			defer stop()
+			u := &recordingUploader{beforeRead: func(o branchdam.UploadOptions) {
+				if o.Filename == tc.master {
+					stop()
+				}
+			}}
+			res, err := newUploadEngine(u, filepath.Join(dir, "local")).IngestCard(ctx, cardRoot)
+			if !errors.Is(err, ErrCanceled) {
+				t.Fatalf("IngestCard err = %v, want ErrCanceled", err)
+			}
+			assertUploadCardOrder(t, cardRoot, res, u, []string{tc.master, tc.sidecar}, []string{tc.master, tc.sidecar})
+		})
+	}
+}
+
+func TestUploadStreamSidecarMasterSelection(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		files       []string
+		allowed     []string
+		wantSources []string
+		wantUploads []string
+	}{
+		{
+			name:        "first RAW or JPEG wins a shared stem",
+			files:       []string{"IMG.CR3", "IMG.JPG", "IMG.xmp"},
+			wantSources: []string{"IMG.CR3", "IMG.xmp", "IMG.JPG"},
+			wantUploads: []string{"IMG.CR3", "IMG.xmp", "IMG.JPG"},
+		},
+		{
+			name:        "proxy yields to video",
+			files:       []string{"X.LRF", "X.MP4", "X.SRT"},
+			wantSources: []string{"X.LRF", "X.MP4", "X.SRT"},
+			wantUploads: []string{"X.LRF", "X.MP4", "X_1.SRT"},
+		},
+		{
+			name:        "proxy remains a fallback",
+			files:       []string{"X.LRF", "X.MP4", "X.SRT", "Y.JPG"},
+			allowed:     []string{"LRF", "SRT", "JPG"},
+			wantSources: []string{"X.LRF", "X.SRT", "X.MP4", "Y.JPG"},
+			wantUploads: []string{"X.LRF", "X.SRT", "Y.JPG"},
+		},
+		{
+			name:        "orphan follows the walk when no eligible master remains",
+			files:       []string{"A.CR3", "A.xmp", "B.JPG", "other/A.JPG"},
+			allowed:     []string{"XMP", "JPG"},
+			wantSources: []string{"A.CR3", "B.JPG", "other/A.JPG", "A.xmp"},
+			wantUploads: []string{"B.JPG", "A.JPG", "A.xmp"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			cardRoot := filepath.Join(dir, "card")
+			for _, name := range tc.files {
+				writeUploadCardFile(t, cardRoot, name, name+" bytes", time.Time{})
+			}
+			u := &recordingUploader{relPath: func(o branchdam.UploadOptions) string {
+				if o.Filename == "X.MP4" {
+					return "2026/X_1.MP4"
+				}
+				return "2026/" + o.Filename
+			}}
+			e := newUploadEngine(u, filepath.Join(dir, "local"))
+			e.Ingest.AllowedExtensions = tc.allowed
+			res, err := e.IngestCard(context.Background(), cardRoot)
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertUploadCardOrder(t, cardRoot, res, u, tc.wantUploads, tc.wantSources)
+		})
+	}
+}
+
+func assertUploadCardOrder(t *testing.T, cardRoot string, res CardResult, u *recordingUploader, wantUploads, wantSources []string) {
+	t.Helper()
+	var uploads, sources []string
+	for _, call := range u.calls {
+		uploads = append(uploads, call.Filename)
+	}
+	for _, fr := range res.Files {
+		if fr.Err != nil {
+			t.Errorf("%s: %v", fr.SourcePath, fr.Err)
+		}
+		rel, err := filepath.Rel(cardRoot, fr.SourcePath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sources = append(sources, filepath.ToSlash(rel))
+	}
+	if !slices.Equal(uploads, wantUploads) || !slices.Equal(sources, wantSources) {
+		t.Errorf("uploads %v, files %v; want uploads %v, files %v", uploads, sources, wantUploads, wantSources)
+	}
+}
+
+func TestUploadStreamParentCancelStopsBeforeNextSidecar(t *testing.T) {
 	dir := t.TempDir()
 	cardRoot := filepath.Join(dir, "card")
 	writeUploadCardFile(t, cardRoot, "A.JPG", "a", time.Time{})
-	writeUploadCardFile(t, cardRoot, "A.xmp", "<xmp/>", time.Time{})
+	writeUploadCardFile(t, cardRoot, "A.xmp", "<xmp>a</xmp>", time.Time{})
 	writeUploadCardFile(t, cardRoot, "B.JPG", "b", time.Time{})
+	writeUploadCardFile(t, cardRoot, "B.xmp", "<xmp>b</xmp>", time.Time{})
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	u := &recordingUploader{beforeRead: func(o branchdam.UploadOptions) {
+	u := &recordingUploader{}
+	u.beforeRead = func(o branchdam.UploadOptions) {
 		if o.Filename == "B.JPG" {
 			cancel()
+			u.err = context.Canceled
 		}
-	}}
-	res, err := newUploadEngine(u, filepath.Join(dir, "local")).IngestCard(ctx, cardRoot)
+	}
+	e := newUploadEngine(u, filepath.Join(dir, "local"))
+	res, err := e.IngestCard(ctx, cardRoot)
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("IngestCard err = %v, want context.Canceled", err)
 	}
-	for _, c := range u.calls {
-		if strings.HasSuffix(c.Filename, ".xmp") {
-			t.Errorf("sidecar %s uploaded after the cancel", c.Filename)
-		}
+	if len(res.Files) != 3 || !errors.Is(res.Files[2].Err, context.Canceled) {
+		t.Fatalf("files = %+v, want A.JPG and A.xmp followed by interrupted B.JPG", res.Files)
 	}
-	if len(res.Files) != 2 {
-		t.Errorf("result files = %d, want the 2 masters handled before the cancel", len(res.Files))
+	assertUploadCardOrder(t, cardRoot, CardResult{Files: res.Files[:2]}, u, []string{"A.JPG", "A.xmp", "B.JPG"}, []string{"A.JPG", "A.xmp"})
+
+	u.calls, u.beforeRead, u.err = nil, nil, nil
+	res, err = e.IngestCard(context.Background(), cardRoot)
+	if err != nil {
+		t.Fatal(err)
 	}
+	want := []string{"A.JPG", "A.xmp", "B.JPG", "B.xmp"}
+	assertUploadCardOrder(t, cardRoot, res, u, want, want)
 }
 
 // noTus gives a fake uploader the tus methods it never reaches: these fakes

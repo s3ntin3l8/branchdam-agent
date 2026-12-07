@@ -1,8 +1,10 @@
 package ingest
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"strings"
 )
@@ -72,9 +74,9 @@ func shouldSkipDir(root, path string) (bool, string) {
 	return false, ""
 }
 
-// walkEntryError handles an error filepath.WalkDir reports for path while
-// walking a card rooted at root. An error on root itself (missing,
-// unreadable) is returned as fatal: there is no card to ingest. Any entry
+// walkEntryError handles a directory traversal error on a card rooted at
+// root. An error on root itself (missing or unreadable) is returned as
+// fatal: there is no card to ingest. Any entry
 // below it -- typically a subdirectory that cannot be read -- is logged and
 // returned as entryErr for the caller to record as a failed entry, and the
 // walk continues: the files already ingested and the rest of the card are
@@ -86,6 +88,144 @@ func walkEntryError(root, path string, err error) (entryErr, fatal error) {
 	}
 	slog.Warn("ingest: cannot read card entry, continuing with the rest of the card", "path", path, "err", err)
 	return fmt.Errorf("walk card: %w", err), nil
+}
+
+// walkCard reads each directory once in lexical order. The listing also
+// supplies the sidecar matches, so a sidecar can follow its master even if
+// it sorts earlier or the operator requests a stop during the master.
+// ingest returns the upload metadata for a master, if any. Attached
+// sidecars receive that metadata and the kind of match from the listing.
+// report records a skipped or unreadable entry without ingesting it.
+func walkCard(ctx context.Context, root string, allowed []string, ingest func(path string, master *uploadedMaster, byName bool) *uploadedMaster, report func(path, skipReason string, err error)) error {
+	if err := stopRequested(ctx); err != nil {
+		return err
+	}
+	info, err := os.Lstat(root)
+	if err != nil {
+		return err
+	}
+	var orphans []string
+	var visit func(string, bool, []sidecarMatch) error
+	visit = func(path string, isDir bool, sidecars []sidecarMatch) error {
+		if err := stopRequested(ctx); err != nil {
+			return err
+		}
+		if isDir {
+			if skip, reason := shouldSkipDir(root, path); skip {
+				report(path, reason, nil)
+				return nil
+			}
+			entries, err := os.ReadDir(path)
+			if err != nil {
+				if stop := stopRequested(ctx); stop != nil {
+					return stop
+				}
+				entryErr, fatal := walkEntryError(root, path, err)
+				if fatal != nil {
+					return fatal
+				}
+				report(path, "", entryErr)
+			}
+			byMaster, attached := matchSidecars(entries, allowed)
+			for _, entry := range entries {
+				if attached[entry.Name()] {
+					continue // handled with its master
+				}
+				if err := visit(filepath.Join(path, entry.Name()), entry.IsDir(), byMaster[entry.Name()]); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+
+		if reason := cardFileSkipReason(path, allowed); reason != "" {
+			report(path, reason, nil)
+			return nil
+		}
+		if isSidecarExt(extNoDot(path)) {
+			orphans = append(orphans, path)
+			return nil
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		master := ingest(path, nil, false)
+		for _, sidecar := range sidecars {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			ingest(filepath.Join(filepath.Dir(path), sidecar.name), master, sidecar.byName)
+		}
+		return nil
+	}
+	if err := visit(root, info.IsDir(), nil); err != nil {
+		return err
+	}
+	for _, path := range orphans {
+		if err := stopRequested(ctx); err != nil {
+			return err
+		}
+		ingest(path, nil, false)
+	}
+	// Report an operator stop even on the last group so callers never
+	// auto-eject a card the operator asked to stop.
+	return operatorStopRequested(ctx)
+}
+
+func cardFileSkipReason(path string, allowed []string) string {
+	if skip, reason := shouldSkipByName(path); skip {
+		return reason
+	}
+	if ext := extNoDot(path); shouldSkipByExtension(allowed, ext) {
+		return fmt.Sprintf("extension %q not in allowedExtensions", ext)
+	}
+	return ""
+}
+
+type sidecarMatch struct {
+	name   string
+	byName bool
+}
+
+// matchSidecars uses the sorted directory entries to pick one master per
+// sidecar. A full filename wins over a stem match, and proxies are only
+// fallback candidates for stem matches.
+func matchSidecars(entries []os.DirEntry, allowed []string) (byMaster map[string][]sidecarMatch, attached map[string]bool) {
+	byName := make(map[string]bool)
+	byStem := make(map[string]string)
+	var sidecars []string
+	for _, entry := range entries {
+		name := entry.Name()
+		if entry.IsDir() || cardFileSkipReason(name, allowed) != "" {
+			continue
+		}
+		ext := extNoDot(name)
+		if isSidecarExt(ext) {
+			sidecars = append(sidecars, name)
+			continue
+		}
+		byName[name] = true
+		stem, _ := splitBase(name)
+		first := byStem[stem]
+		if first == "" || extNoDot(first) == "lrf" && ext != "lrf" {
+			byStem[stem] = name
+		}
+	}
+	byMaster = make(map[string][]sidecarMatch)
+	attached = make(map[string]bool)
+	for _, name := range sidecars {
+		stem, _ := splitBase(name)
+		master := stem
+		matchedByName := byName[master]
+		if !matchedByName {
+			master = byStem[stem]
+		}
+		if master != "" {
+			byMaster[master] = append(byMaster[master], sidecarMatch{name: name, byName: matchedByName})
+			attached[name] = true
+		}
+	}
+	return byMaster, attached
 }
 
 // shouldSkipByExtension reports whether ext should be skipped under the

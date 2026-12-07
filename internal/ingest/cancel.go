@@ -7,10 +7,10 @@ import (
 )
 
 // ErrCanceled is returned (wrapped) by IngestCard and IngestCardOffline when
-// a stop requested through WithFileBoundaryCancel ended the walk early. It is
+// a stop requested through WithFileBoundaryCancel ended the walk. It is
 // distinct from context.Canceled on purpose: a parent ctx cancellation (a
 // process shutdown) still reaches the file in progress, while an operator
-// stop only ever takes effect between files.
+// stop lets that file and its sidecars finish.
 var ErrCanceled = errors.New("ingest: canceled by operator")
 
 // fileBoundaryKey is the context key carrying the stop signal installed by
@@ -18,14 +18,12 @@ var ErrCanceled = errors.New("ingest: canceled by operator")
 type fileBoundaryKey struct{}
 
 // WithFileBoundaryCancel returns a context for IngestCard/IngestCardOffline
-// and a cancel func that asks the walk to stop BEFORE the next file. The
-// file being copied when cancel is called runs to completion -- copy,
-// verify and registration (or queue.db row) -- under ctx's own lifetime,
-// so a stop never throws away a copy that is mostly done or leaves it for
-// the next run to re-verify. Cancelling ctx itself, by contrast, aborts
+// and a cancel func that asks the walk to stop after the in-flight file
+// and its sidecars. Copy, verification and registration (or queue.db
+// insertion) finish under ctx's own lifetime, so a stop keeps the work
+// already under way. Cancelling ctx itself aborts
 // DualWrite/Verify within one buffer of the file in flight (WithContext);
-// that is safe -- the next run re-checks and registers what it finds -- but
-// an operator asking to stop wants the work already under way kept.
+// the next run re-checks and registers what it finds.
 //
 // The returned ctx carries the stop signal as a value; it is not itself
 // canceled by stop, so every network call and subprocess the in-flight file
@@ -43,6 +41,10 @@ func stopRequested(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	return operatorStopRequested(ctx)
+}
+
+func operatorStopRequested(ctx context.Context) error {
 	if stop, ok := ctx.Value(fileBoundaryKey{}).(context.Context); ok && stop.Err() != nil {
 		return ErrCanceled
 	}
@@ -56,7 +58,7 @@ func stopRequested(ctx context.Context) error {
 // other error.
 func walkStopped(ctx context.Context, cardRoot string, err error) error {
 	if ctxErr := ctx.Err(); (ctxErr != nil && errors.Is(err, ctxErr)) || errors.Is(err, ErrCanceled) {
-		return fmt.Errorf("ingest: card %s: stopped before the remaining files: %w", cardRoot, err)
+		return fmt.Errorf("ingest: card %s: %w", cardRoot, err)
 	}
 	return nil
 }

@@ -36,8 +36,9 @@ import (
 //  4. renames the temp file to LocalEditRoot/<server relativePath>, after
 //     refusing any relativePath that is absolute or climbs out with "..".
 //
-// Sidecars (.xmp, .srt) are uploaded after every other file of the card,
-// with their master's camera model, capture time and final stem, so the
+// Sidecars (.xmp, .srt) are handled immediately after their master, even
+// on an operator stop. Orphans are handled after the walk. Attached
+// sidecars carry their master's camera model, capture time and final stem, so the
 // server's naming template renders them into the master's directory under
 // the master's name -- its XMP and DJI-telemetry resolvers only pair
 // files in the same directory with the same stem. (The server accepts any
@@ -104,12 +105,10 @@ func safeRelativePath(rel string) (string, error) {
 	return native, nil
 }
 
-// uploadPass is one IngestCard call's upload-mode state: which masters
-// were handled (so their sidecars can follow them) and the sidecars held
-// back until every master has been.
+// uploadPass carries the upload-mode latches shared by all files in one
+// IngestCard call. The card walk handles each master's sidecars immediately
+// after it, using the outcome returned by ingestFileUpload.
 type uploadPass struct {
-	masters  map[string]masterRef
-	sidecars []string
 	// tusOff latches tus off for the rest of this pass once the server
 	// answered a create with "not supported" (a server older than tus):
 	// this and every later file use the single-request Upload. Per pass,
@@ -124,13 +123,6 @@ type uploadPass struct {
 	// insert) and latched to HoldUnreachable by the first transport-class
 	// upload error.
 	hold HoldReason
-}
-
-type masterRef struct {
-	m *uploadedMaster
-	// byName: the key was the master's full base name ("IMG_1.CR3", for
-	// an "IMG_1.CR3.xmp" sidecar), not its stem.
-	byName bool
 }
 
 // uploadedMaster is what a sidecar needs from its master.
@@ -154,55 +146,6 @@ type uploadedMaster struct {
 	// queueID is the queue.db key of the master's UPLOAD row when its
 	// deferral was queued, so a deferred sidecar's row can link to it.
 	queueID string
-}
-
-func newUploadPass() *uploadPass {
-	return &uploadPass{masters: make(map[string]masterRef)}
-}
-
-func (p *uploadPass) record(m *uploadedMaster) {
-	dir, base := filepath.Split(m.srcPath)
-	stem, _ := splitBase(base)
-	// First master wins a shared stem (RAW+JPEG pairs): the walk is
-	// lexical, so IMG_1.CR3 claims IMG_1.xmp before IMG_1.JPG does.
-	if _, ok := p.masters[filepath.Join(dir, stem)]; !ok {
-		p.masters[filepath.Join(dir, stem)] = masterRef{m: m}
-	}
-	p.masters[filepath.Join(dir, base)] = masterRef{m: m, byName: true}
-}
-
-// masterFor returns the master a sidecar belongs to, and the name the
-// sidecar should carry so it follows the master's final name.
-func (p *uploadPass) masterFor(sidecarPath string) (*uploadedMaster, string) {
-	m, tail, byName := p.masterLink(sidecarPath)
-	if m == nil {
-		return nil, filepath.Base(sidecarPath)
-	}
-	base := filepath.Base(sidecarPath)
-	if m.finalName == "" {
-		return m, base
-	}
-	if byName {
-		return m, m.finalName + tail
-	}
-	finalStem, _ := splitBase(m.finalName)
-	return m, finalStem + tail
-}
-
-// masterLink is the lookup behind masterFor: the sidecar's master, the
-// case-preserved tail (".xmp") the sidecar's name keeps after the master's
-// name, and whether the master was matched by its full base name (an
-// "IMG_1.CR3.xmp" sidecar) rather than its stem. A queued deferral stores
-// tail and byName so Drain can rebuild the name from the master's
-// server-assigned one (queue.Record.SidecarTail / SidecarByName).
-func (p *uploadPass) masterLink(sidecarPath string) (m *uploadedMaster, tail string, byName bool) {
-	dir, base := filepath.Split(sidecarPath)
-	stem, _ := splitBase(base)
-	ref, ok := p.masters[filepath.Join(dir, stem)]
-	if !ok {
-		return nil, "", false
-	}
-	return ref.m, base[len(stem):], ref.byName
 }
 
 // uploadItem is one file's upload-mode input.
@@ -237,14 +180,13 @@ type uploadItem struct {
 }
 
 // ingestFileUpload handles one non-sidecar file in uploadStream mode and
-// records it in pass for its sidecars.
-func (e *Engine) ingestFileUpload(ctx context.Context, srcPath string, pass *uploadPass) FileResult {
+// returns its outcome for the sidecars that follow it.
+func (e *Engine) ingestFileUpload(ctx context.Context, srcPath string, pass *uploadPass) (FileResult, *uploadedMaster) {
 	fr := FileResult{SourcePath: srcPath}
 	srcInfo, err := os.Stat(srcPath)
 	if err != nil {
 		fr.Err = fmt.Errorf("stat source: %w", err)
-		pass.record(&uploadedMaster{srcPath: srcPath, failed: true})
-		return fr
+		return fr, &uploadedMaster{srcPath: srcPath, failed: true}
 	}
 
 	var exif *ExifResult
@@ -289,26 +231,10 @@ func (e *Engine) ingestFileUpload(ctx context.Context, srcPath string, pass *upl
 		m.finalName = filepath.Base(fr.LocalPath)
 		m.localDir = filepath.Dir(fr.LocalPath)
 	}
-	pass.record(m)
-	return fr
+	return fr, m
 }
 
-// uploadSidecars handles the sidecars IngestCard held back, after every
-// master of the card has been through ingestFileUpload. Like the walk, it
-// checks ctx before each file: a cancelled ingest returns the sidecars
-// already handled together with ctx's error.
-func (e *Engine) uploadSidecars(ctx context.Context, pass *uploadPass) ([]FileResult, error) {
-	out := make([]FileResult, 0, len(pass.sidecars))
-	for _, srcPath := range pass.sidecars {
-		if err := ctx.Err(); err != nil {
-			return out, err
-		}
-		out = append(out, e.uploadSidecar(ctx, srcPath, pass))
-	}
-	return out, nil
-}
-
-func (e *Engine) uploadSidecar(ctx context.Context, srcPath string, pass *uploadPass) FileResult {
+func (e *Engine) uploadSidecar(ctx context.Context, srcPath string, pass *uploadPass, master *uploadedMaster, byName bool) FileResult {
 	fr := FileResult{SourcePath: srcPath, IsSidecar: true}
 	srcInfo, err := os.Stat(srcPath)
 	if err != nil {
@@ -325,13 +251,22 @@ func (e *Engine) uploadSidecar(ctx context.Context, srcPath string, pass *upload
 		pass:             pass,
 	}
 
-	master, name := pass.masterFor(srcPath)
 	if master != nil {
 		if master.failed {
 			fr.Err = fmt.Errorf("sidecar held back: its master %s failed in this pass, and uploading the sidecar alone would detach it -- re-run the ingest", master.srcPath)
 			return fr
 		}
-		it.uploadName = name
+		// A full-name match keeps the master's extension (IMG.CR3.xmp).
+		// Otherwise the sidecar takes only the master's final stem.
+		stem, _ := splitBase(it.uploadName)
+		tail := it.uploadName[len(stem):]
+		if master.finalName != "" {
+			finalBase := master.finalName
+			if !byName {
+				finalBase, _ = splitBase(finalBase)
+			}
+			it.uploadName = finalBase + tail
+		}
 		it.cameraModel = master.cameraModel
 		it.captureTimestamp = master.captureTimestamp
 		// Render the master's directory, not an exif-less sidecar's
@@ -343,11 +278,12 @@ func (e *Engine) uploadSidecar(ctx context.Context, srcPath string, pass *upload
 			it.forceDefer = true
 			it.holdReason = master.holdReason
 			if master.localDir != "" {
-				it.deferredLocalPath = filepath.Join(master.localDir, name)
+				it.deferredLocalPath = filepath.Join(master.localDir, it.uploadName)
 			}
 			if master.queueID != "" {
-				_, it.sidecarTail, it.sidecarByName = pass.masterLink(srcPath)
 				it.masterQueueID = master.queueID
+				it.sidecarTail = tail
+				it.sidecarByName = byName
 			} else {
 				// The master is deferred but has no queue row (no queue, or
 				// its insert failed): a sidecar row would upload alone.

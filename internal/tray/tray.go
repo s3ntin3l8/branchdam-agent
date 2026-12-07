@@ -1071,11 +1071,9 @@ func (r *Runner) triggerIngest(ctx context.Context, cardPath string, isDetection
 		r.setBusy(false, "")
 	}()
 
-	// The ingest runs under a stop signal CancelIngest can fire. It only
-	// ever takes effect between files (ingest.WithFileBoundaryCancel), so
-	// a stop never tears down a DualWrite mid-stream or leaves a copy
-	// without its registration -- the same guarantee every action
-	// handler's context.WithoutCancel keeps for a disconnected client.
+	// CancelIngest signals the walk to stop after the in-flight file and
+	// its sidecars finish (ingest.WithFileBoundaryCancel). Those files
+	// finish copying, verifying and registering or queueing.
 	ingestCtx, stop := ingest.WithFileBoundaryCancel(ctx)
 	r.mu.Lock()
 	ingester := r.ingester
@@ -1241,10 +1239,10 @@ func deferredNotice(s IngestSummary, volName string) string {
 	return strings.Join(parts, "; ") + " -- card not ejected; re-insert it to finish"
 }
 
-// CancelIngest asks the in-flight ingest, if any, to stop before its next
-// file and reports whether there was one to stop. The file being copied
-// finishes -- copy, verify and registration or queue row -- so nothing is
-// left half-done; the summary then reports Canceled, the card is not
+// CancelIngest asks the in-flight ingest, if any, to stop after its current
+// file and its sidecars, and reports whether there was one to stop. Those
+// files finish copying, verifying and registering or queueing. The
+// summary then reports Canceled, the card is not
 // auto-ejected, and a later ingest of the same card resumes where this one
 // stopped (already-ingested files are skipped). Deliberately not a pause
 // gate: it never touches Paused(), and it does not take gate, so it can

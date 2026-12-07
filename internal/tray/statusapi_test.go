@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -485,20 +486,21 @@ func newAuthedRequest(method, path string, body []byte) *http.Request {
 }
 
 func TestHandleActionIngest(t *testing.T) {
-	actions := &spyActions{ingestSummary: IngestSummary{CardPath: "/mnt/card", Submitted: 3, Queued: 2}}
+	cardPath := filepath.Join(t.TempDir(), "Card..2024")
+	actions := &spyActions{ingestSummary: IngestSummary{CardPath: cardPath, Submitted: 3, Queued: 2}}
 	s := &StatusServer{Addr: "127.0.0.1:38080", Token: "tok", Actions: actions}
 	mux := http.NewServeMux()
 	s.registerAPIRoutes(mux)
 
-	body, _ := json.Marshal(ingestActionRequest{CardPath: "/mnt/card"})
+	body, _ := json.Marshal(ingestActionRequest{CardPath: cardPath + string(filepath.Separator)})
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, newAuthedRequest(http.MethodPost, "/api/actions/ingest", body))
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
 	}
-	if actions.lastCardPath != "/mnt/card" {
-		t.Errorf("TriggerIngest called with %q, want %q", actions.lastCardPath, "/mnt/card")
+	if actions.lastCardPath != cardPath {
+		t.Errorf("TriggerIngest called with %q, want %q", actions.lastCardPath, cardPath)
 	}
 	var got ingestActionResult
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
@@ -512,17 +514,30 @@ func TestHandleActionIngest(t *testing.T) {
 	}
 }
 
-func TestHandleActionIngestRequiresCardPath(t *testing.T) {
-	s := &StatusServer{Addr: "127.0.0.1:38080", Token: "tok", Actions: &spyActions{}}
-	mux := http.NewServeMux()
-	s.registerAPIRoutes(mux)
+func TestHandleActionIngestRejectsInvalidCardPath(t *testing.T) {
+	tests := map[string]string{
+		"empty":          "",
+		"relative":       "card",
+		"parent segment": t.TempDir() + string(filepath.Separator) + "..",
+	}
+	for name, cardPath := range tests {
+		t.Run(name, func(t *testing.T) {
+			actions := &spyActions{}
+			s := &StatusServer{Addr: "127.0.0.1:38080", Token: "tok", Actions: actions}
+			mux := http.NewServeMux()
+			s.registerAPIRoutes(mux)
 
-	body, _ := json.Marshal(ingestActionRequest{})
-	rec := httptest.NewRecorder()
-	mux.ServeHTTP(rec, newAuthedRequest(http.MethodPost, "/api/actions/ingest", body))
+			body, _ := json.Marshal(ingestActionRequest{CardPath: cardPath})
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, newAuthedRequest(http.MethodPost, "/api/actions/ingest", body))
 
-	if rec.Code != http.StatusBadRequest {
-		t.Errorf("status = %d, want %d", rec.Code, http.StatusBadRequest)
+			if rec.Code != http.StatusBadRequest {
+				t.Errorf("status = %d, want %d", rec.Code, http.StatusBadRequest)
+			}
+			if actions.lastCardPath != "" {
+				t.Errorf("TriggerIngest called with %q", actions.lastCardPath)
+			}
+		})
 	}
 }
 

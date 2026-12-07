@@ -254,7 +254,10 @@ func TestIngestStartStopsBatchOnCancel(t *testing.T) {
 }
 
 func TestIngestStartImportsPickedFolder(t *testing.T) {
-	dir := t.TempDir()
+	dir := filepath.Join(t.TempDir(), "Card..2024")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	a := &spyActions{ingested: make(chan string, 1)}
 	code, got := postIngestStart(t, newWindowActionServer(a), dir)
 	if code != http.StatusAccepted || !got.Started {
