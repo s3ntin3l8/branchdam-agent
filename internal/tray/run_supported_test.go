@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/s3ntin3l8/branchdam-agent/internal/ingest"
 )
 
 func TestSummarizeReturnsNotConfigured(t *testing.T) {
@@ -40,6 +42,24 @@ func TestSummarizeShowsQueuedUploads(t *testing.T) {
 	st.LastIngest.Queued = 0
 	if got := summarize(st); strings.Contains(got, "queued") {
 		t.Errorf("summarize() = %q, want no queued part when none are queued", got)
+	}
+}
+
+func TestSummarizeBusyShowsRunProgressFiles(t *testing.T) {
+	st := Status{
+		Busy:     true,
+		BusyCard: "/Volumes/CARD",
+		RunProgress: &ingest.RunProgress{
+			FilesDone:  3,
+			FilesTotal: 10,
+		},
+	}
+	if got := summarize(st); got != "ingesting /Volumes/CARD (3/10 files)..." {
+		t.Errorf("summarize() = %q, want %q", got, "ingesting /Volumes/CARD (3/10 files)...")
+	}
+	st.RunProgress = nil
+	if got := summarize(st); got != "ingesting /Volumes/CARD..." {
+		t.Errorf("summarize() = %q, want %q", got, "ingesting /Volumes/CARD...")
 	}
 }
 

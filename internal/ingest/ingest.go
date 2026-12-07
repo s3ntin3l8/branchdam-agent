@@ -124,6 +124,11 @@ type Engine struct {
 	// exists for a live "N of M bytes" readout (the tray's queue status,
 	// issue #32), not something the ingest core itself needs.
 	Progress func(ProgressEvent)
+
+	// RunProgress, if set, is called with overall-run progress snapshots
+	// across an IngestCard or IngestCardOffline call (files done/total,
+	// source bytes done/total, worked bytes, start time). nil by default.
+	RunProgress func(RunProgress)
 }
 
 func (e *Engine) mintEventUUID() string {
@@ -138,12 +143,19 @@ func (e *Engine) mintEventUUID() string {
 // stops within one buffer of the copy or verify it is in, and -- when
 // e.Progress is set -- WithProgress reporting path/phase/total through it.
 func (e *Engine) progressOpts(ctx context.Context, path string, phase ProgressPhase, total int64) []WriteOption {
+	return e.progressOptsPass(ctx, path, phase, total, nil, 0)
+}
+
+func (e *Engine) progressOptsPass(ctx context.Context, path string, phase ProgressPhase, total int64, rt *runTracker, passIdx int) []WriteOption {
 	opts := []WriteOption{WithContext(ctx)}
-	if e.Progress == nil {
+	if e.Progress == nil && rt == nil {
 		return opts
 	}
 	return append(opts, WithProgress(func(n int64) {
-		e.Progress(ProgressEvent{Path: path, Phase: phase, BytesDone: n, TotalBytes: total})
+		if e.Progress != nil {
+			e.Progress(ProgressEvent{Path: path, Phase: phase, BytesDone: n, TotalBytes: total})
+		}
+		rt.onPassBytes(passIdx, n)
 	}))
 }
 
@@ -280,6 +292,18 @@ func isLiveLifecycleState(state string) bool {
 // Re-running on the same card is always safe (the AlreadyIngested
 // fast-path here; queue.db's BySourcePath check in the offline twin).
 func (e *Engine) IngestCard(ctx context.Context, cardRoot string) (CardResult, error) {
+	var rt *runTracker
+	if e.RunProgress != nil {
+		counts, err := countCard(ctx, cardRoot, e.Ingest.AllowedExtensions)
+		if err != nil {
+			if stopped := walkStopped(ctx, cardRoot, err); stopped != nil {
+				return CardResult{}, stopped
+			}
+		} else {
+			rt = newRunTracker(e.RunProgress, e.now(), counts)
+			rt.emitInitial()
+		}
+	}
 	stemSuffix := make(map[string]string)
 	var dedup dedupState
 	var result CardResult
@@ -290,14 +314,16 @@ func (e *Engine) IngestCard(ctx context.Context, cardRoot string) (CardResult, e
 	err := walkCard(ctx, cardRoot, e.Ingest.AllowedExtensions, func(path string, master *cardMaster, byName bool) *cardMaster {
 		var fr FileResult
 		var self *cardMaster
+		rt.startFile(path, 3)
 		switch {
 		case upload == nil:
-			fr, self = e.ingestFile(ctx, path, master, stemSuffix, &dedup)
+			fr, self = e.ingestFile(ctx, path, master, stemSuffix, &dedup, rt)
 		case isSidecarExt(extNoDot(path)):
-			fr = e.uploadSidecar(ctx, path, upload, master, byName)
+			fr = e.uploadSidecar(ctx, path, upload, master, byName, rt)
 		default:
-			fr, self = e.ingestFileUpload(ctx, path, upload)
+			fr, self = e.ingestFileUpload(ctx, path, upload, rt)
 		}
+		rt.finishFile()
 		result.Files = append(result.Files, fr)
 		return self
 	}, func(path, skipReason string, err error) {
@@ -336,7 +362,7 @@ func (e *Engine) IngestCard(ctx context.Context, cardRoot string) (CardResult, e
 //
 // master is the file a sidecar belongs to, if any. self is what this file
 // hands its own sidecars, nil for a sidecar or an unreadable source.
-func (e *Engine) ingestFile(ctx context.Context, srcPath string, master *cardMaster, stemSuffix map[string]string, dedup *dedupState) (fr FileResult, self *cardMaster) {
+func (e *Engine) ingestFile(ctx context.Context, srcPath string, master *cardMaster, stemSuffix map[string]string, dedup *dedupState, rt *runTracker) (fr FileResult, self *cardMaster) {
 	fr = FileResult{SourcePath: srcPath}
 
 	ext := extNoDot(srcPath)
@@ -391,7 +417,7 @@ func (e *Engine) ingestFile(ctx context.Context, srcPath string, master *cardMas
 			fr.SkipReason = alreadyIngestedReason
 			return fr, self
 		}
-		return e.confirmRegistered(ctx, fr, srcInfo, exif, dedup), self
+		return e.confirmRegistered(ctx, fr, srcInfo, exif, dedup, rt), self
 	}
 
 	// Map the archive path to its container path before anything is
@@ -408,7 +434,7 @@ func (e *Engine) ingestFile(ctx context.Context, srcPath string, master *cardMas
 		containerPath = cp
 	}
 
-	writeRes, err := DualWrite(srcPath, archivePath, localPath, e.progressOpts(ctx, localPath, ProgressPhaseCopying, srcInfo.Size())...)
+	writeRes, err := DualWrite(srcPath, archivePath, localPath, e.progressOptsPass(ctx, localPath, ProgressPhaseCopying, srcInfo.Size(), rt, 0)...)
 	if err != nil {
 		fr.Err = fmt.Errorf("dual write: %w", err)
 		return fr, self
@@ -454,7 +480,7 @@ func (e *Engine) ingestFile(ctx context.Context, srcPath string, master *cardMas
 	preserveMtimeAt(srcPath, archivePath, srcInfo.ModTime())
 	preserveMtimeAt(srcPath, localPath, srcInfo.ModTime())
 
-	archiveVerify, err := Verify(archivePath, writeRes.FullHash, e.progressOpts(ctx, archivePath, ProgressPhaseVerifying, writeRes.SizeBytes)...)
+	archiveVerify, err := Verify(archivePath, writeRes.FullHash, e.progressOptsPass(ctx, archivePath, ProgressPhaseVerifying, writeRes.SizeBytes, rt, 1)...)
 	if err != nil {
 		_ = os.Remove(archivePath)
 		_ = os.Remove(localPath)
@@ -462,7 +488,7 @@ func (e *Engine) ingestFile(ctx context.Context, srcPath string, master *cardMas
 		return fr, self
 	}
 	fr.ArchiveVerify = archiveVerify
-	localVerify, err := Verify(localPath, writeRes.FullHash, e.progressOpts(ctx, localPath, ProgressPhaseVerifying, writeRes.SizeBytes)...)
+	localVerify, err := Verify(localPath, writeRes.FullHash, e.progressOptsPass(ctx, localPath, ProgressPhaseVerifying, writeRes.SizeBytes, rt, 2)...)
 	if err != nil {
 		_ = os.Remove(archivePath)
 		_ = os.Remove(localPath)
@@ -661,7 +687,7 @@ func (e *Engine) registerNode(ctx context.Context, fr *FileResult, srcInfo os.Fi
 // run's files. "Identical" is ResolveDestination's sampled FastHash match
 // against the card, the same evidence the old unconditional skip relied
 // on; the hash registered is that of the copies themselves.
-func (e *Engine) confirmRegistered(ctx context.Context, fr FileResult, srcInfo os.FileInfo, exif *ExifResult, dedup *dedupState) FileResult {
+func (e *Engine) confirmRegistered(ctx context.Context, fr FileResult, srcInfo os.FileInfo, exif *ExifResult, dedup *dedupState, rt *runTracker) FileResult {
 	archivePath, localPath := fr.ArchivePath, fr.LocalPath
 
 	if e.Queue != nil {
@@ -684,7 +710,7 @@ func (e *Engine) confirmRegistered(ctx context.Context, fr FileResult, srcInfo o
 	}
 
 	size := srcInfo.Size()
-	localVerify, err := Verify(localPath, "", e.progressOpts(ctx, localPath, ProgressPhaseVerifying, size)...)
+	localVerify, err := Verify(localPath, "", e.progressOptsPass(ctx, localPath, ProgressPhaseVerifying, size, rt, 1)...)
 	if err != nil {
 		fr.Err = fmt.Errorf("hash already-present local copy: %w", err)
 		return fr
@@ -717,7 +743,7 @@ func (e *Engine) confirmRegistered(ctx context.Context, fr FileResult, srcInfo o
 		return fr
 	}
 
-	archiveVerify, err := Verify(archivePath, fullHash, e.progressOpts(ctx, archivePath, ProgressPhaseVerifying, size)...)
+	archiveVerify, err := Verify(archivePath, fullHash, e.progressOptsPass(ctx, archivePath, ProgressPhaseVerifying, size, rt, 2)...)
 	if err != nil {
 		fr.Err = fmt.Errorf("verify already-present archive copy: %w", err)
 		return fr

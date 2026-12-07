@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/s3ntin3l8/branchdam-agent/internal/branchdam"
+	"github.com/s3ntin3l8/branchdam-agent/internal/config"
 	"github.com/s3ntin3l8/branchdam-agent/internal/ingest"
 )
 
@@ -3145,6 +3147,9 @@ func TestRunnerIngestProgressRecordedAndCleared(t *testing.T) {
 	if st.IngestProgress != nil {
 		t.Errorf("expected IngestProgress=nil when idle, got %+v", st.IngestProgress)
 	}
+	if st.RunProgress != nil {
+		t.Errorf("expected RunProgress=nil when idle, got %+v", st.RunProgress)
+	}
 
 	// Set progress and check busy status
 	r.setBusy(true, "/media/CANON R5")
@@ -3154,7 +3159,16 @@ func TestRunnerIngestProgressRecordedAndCleared(t *testing.T) {
 		BytesDone:  2469606195,
 		TotalBytes: 8697308774,
 	}
+	rp := ingest.RunProgress{
+		FilesDone:   2,
+		FilesTotal:  5,
+		BytesDone:   2469606195,
+		BytesTotal:  8697308774,
+		BytesWorked: 2469606195,
+		StartedAt:   time.Now().Add(-5 * time.Second),
+	}
 	r.SetProgress(&ev)
+	r.SetRunProgress(&rp)
 
 	st = r.Status(UpdateStatus{})
 	if st.IngestProgress == nil {
@@ -3163,12 +3177,87 @@ func TestRunnerIngestProgressRecordedAndCleared(t *testing.T) {
 	if st.IngestProgress.Path != "/local/DSC_0042.ARW" || st.IngestProgress.BytesDone != 2469606195 {
 		t.Errorf("unexpected IngestProgress: %+v", st.IngestProgress)
 	}
+	if st.RunProgress == nil || st.RunProgress.FilesDone != 2 || st.RunProgress.FilesTotal != 5 {
+		t.Errorf("unexpected RunProgress: %+v", st.RunProgress)
+	}
 
-	// Clearing busy clears progress
+	// Clearing busy clears both progress snapshots
 	r.setBusy(false, "")
 	st = r.Status(UpdateStatus{})
 	if st.IngestProgress != nil {
 		t.Errorf("expected IngestProgress cleared after setBusy(false), got %+v", st.IngestProgress)
+	}
+	if st.RunProgress != nil {
+		t.Errorf("expected RunProgress cleared after setBusy(false), got %+v", st.RunProgress)
+	}
+}
+
+type blockingNodeCreator struct {
+	entered chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (b *blockingNodeCreator) PostNodeCreatedWithUUID(ctx context.Context, _ string, payload branchdam.NodeCreatedPayload, _ string) (*branchdam.EventResponse, error) {
+	b.once.Do(func() { close(b.entered) })
+	select {
+	case <-b.release:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	return &branchdam.EventResponse{EventID: "evt-1"}, nil
+}
+
+func TestRunnerRealEngineRunProgressRecordedAndCleared(t *testing.T) {
+	dir := t.TempDir()
+	card := filepath.Join(dir, "CARD")
+	archiveRoot := filepath.Join(dir, "archive")
+	localRoot := filepath.Join(dir, "local")
+	if err := os.MkdirAll(filepath.Join(card, "DCIM"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(card, "DCIM", "IMG_0001.JPG"), []byte("payload-bytes"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	nc := &blockingNodeCreator{
+		entered: make(chan struct{}),
+		release: make(chan struct{}),
+	}
+	eng := ingest.NewEngine(nc, "agent-1", config.IngestConfig{
+		ArchiveRoot:   archiveRoot,
+		LocalEditRoot: localRoot,
+		PathTemplate:  "{{.OriginalName}}",
+	}, []config.PathMapping{{WorkstationPath: archiveRoot, ContainerPath: "/archive"}})
+	eng.Exiftool = nil
+
+	r := NewRunner(eng, nil, "")
+
+	done := make(chan IngestSummary, 1)
+	go func() {
+		done <- r.TriggerIngest(context.Background(), card)
+	}()
+
+	<-nc.entered
+	st := r.Status(UpdateStatus{})
+	if st.RunProgress == nil {
+		close(nc.release)
+		<-done
+		t.Fatal("expected Status().RunProgress non-nil during real engine ingest")
+	}
+	if st.RunProgress.FilesTotal != 1 || st.RunProgress.BytesTotal != int64(len("payload-bytes")) {
+		t.Errorf("unexpected in-flight RunProgress: %+v", st.RunProgress)
+	}
+
+	close(nc.release)
+	sum := <-done
+	if sum.Err != nil {
+		t.Fatalf("TriggerIngest: %v", sum.Err)
+	}
+
+	st = r.Status(UpdateStatus{})
+	if st.RunProgress != nil {
+		t.Errorf("expected Status().RunProgress nil after run, got %+v", st.RunProgress)
 	}
 }
 
@@ -3187,27 +3276,69 @@ func TestFormatTooltipBusyWithoutProgress(t *testing.T) {
 }
 
 func TestFormatTooltipBusyWithProgress(t *testing.T) {
-	busySince := time.Now().Add(-5 * time.Second) // 2.3 GB in 5s ~ 460 MB/s
+	startedAt := time.Now().Add(-10 * time.Second)
 	ev := ingest.ProgressEvent{
 		Path:       "/local/DSC_0042.ARW",
 		Phase:      ingest.ProgressPhaseCopying,
-		BytesDone:  2469606195, // 2.3 GB
-		TotalBytes: 8697308774, // 8.1 GB
+		BytesDone:  50 * 1024 * 1024,
+		TotalBytes: 100 * 1024 * 1024,
+	}
+	rp := ingest.RunProgress{
+		FilesDone:   3,
+		FilesTotal:  10,
+		BytesDone:   500 * 1024 * 1024,  // 500 MB (several files in)
+		BytesTotal:  1000 * 1024 * 1024, // 1000 MB
+		BytesWorked: 500 * 1024 * 1024,  // 500 MB in 10s -> ~50 MB/s, ETA ~10s
+		StartedAt:   startedAt,
 	}
 	st := Status{
 		Busy:           true,
 		BusyCard:       "/Volumes/CANON R5",
-		BusySince:      busySince,
+		BusySince:      startedAt,
 		IngestProgress: &ev,
+		RunProgress:    &rp,
 	}
 
 	got := FormatTooltip(st)
-	// Must contain card, filename, bytes, pct, and speed
-	if !strings.HasPrefix(got, "Ingesting CANON R5: DSC_0042.ARW — 2.3 GB / 8.1 GB (28%") {
-		t.Errorf("FormatTooltip got %q, want it to start with %q", got, "Ingesting CANON R5: DSC_0042.ARW — 2.3 GB / 8.1 GB (28%")
+	// Overall stats must come before the filename so OS truncation preserves them.
+	if !strings.HasPrefix(got, "Ingesting CANON R5: 3/10 files — 500.0 MB / 1000.0 MB (50%") {
+		t.Errorf("FormatTooltip got %q, want prefix with overall files/bytes/pct", got)
 	}
-	if !strings.Contains(got, "MB/s") {
-		t.Errorf("FormatTooltip got %q, want it to contain speed MB/s", got)
+	if !strings.Contains(got, "MB/s") || !strings.Contains(got, "~") {
+		t.Errorf("FormatTooltip got %q, want speed and ETA from RunProgress", got)
+	}
+	fileIdx := strings.Index(got, "DSC_0042.ARW")
+	pctIdx := strings.Index(got, "50%")
+	if fileIdx < 0 || pctIdx < 0 || fileIdx < pctIdx {
+		t.Errorf("FormatTooltip got %q: expected overall progress before filename", got)
+	}
+
+	// BytesWorked == 0 -> no speed or ETA.
+	rpZeroWork := rp
+	rpZeroWork.BytesWorked = 0
+	stZero := st
+	stZero.RunProgress = &rpZeroWork
+	gotZero := FormatTooltip(stZero)
+	if strings.Contains(gotZero, "/s") || strings.Contains(gotZero, "~") {
+		t.Errorf("FormatTooltip with BytesWorked=0 got %q, want no speed or ETA", gotZero)
+	}
+
+	// No RunProgress -> no speed or ETA.
+	stNoRun := st
+	stNoRun.RunProgress = nil
+	gotNoRun := FormatTooltip(stNoRun)
+	if strings.Contains(gotNoRun, "/s") || strings.Contains(gotNoRun, "~") {
+		t.Errorf("FormatTooltip with RunProgress=nil got %q, want no speed or ETA", gotNoRun)
+	}
+
+	// BytesDone == BytesTotal and BytesTotal == 0 -> no negative ETA or div-by-zero.
+	rpDone := ingest.RunProgress{FilesDone: 1, FilesTotal: 1, BytesDone: 100, BytesTotal: 100, BytesWorked: 100, StartedAt: startedAt}
+	if gotDone := FormatTooltip(Status{Busy: true, BusyCard: "/Volumes/CANON R5", RunProgress: &rpDone}); strings.Contains(gotDone, "-") {
+		t.Errorf("FormatTooltip when done got %q, unexpected negative value", gotDone)
+	}
+	rpEmpty := ingest.RunProgress{FilesDone: 0, FilesTotal: 0, BytesDone: 0, BytesTotal: 0, BytesWorked: 0, StartedAt: startedAt}
+	if gotEmpty := FormatTooltip(Status{Busy: true, BusyCard: "/Volumes/CANON R5", RunProgress: &rpEmpty}); !strings.Contains(gotEmpty, "0/0 files") {
+		t.Errorf("FormatTooltip when empty got %q, want 0/0 files", gotEmpty)
 	}
 }
 

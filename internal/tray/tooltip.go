@@ -54,68 +54,100 @@ func FormatTooltip(st Status) string {
 	if !st.Busy {
 		return "branchDAM agent" + offlineSuffix
 	}
-	if st.IngestProgress == nil {
+	if st.IngestProgress == nil && st.RunProgress == nil {
 		if card := volumeName(st.BusyCard); card != "" {
 			return fmt.Sprintf("Ingesting %s...%s", card, offlineSuffix)
 		}
 		return "Ingesting..." + offlineSuffix
 	}
-	return FormatIngestProgress(st.BusyCard, st.BusySince, st.IngestProgress) + offlineSuffix
+	return FormatIngestProgress(st.BusyCard, st.IngestProgress, st.RunProgress) + offlineSuffix
 }
 
-// FormatIngestProgress formats a live ingest progress readout into:
-// "Ingesting <card>: <filename> — <bytesDone> / <totalBytes> (<pct>%, <speed>, ~<eta>)"
-func FormatIngestProgress(cardPath string, busySince time.Time, p *ingest.ProgressEvent) string {
+// FormatIngestProgress formats a live ingest progress readout. When rp is
+// non-nil, overall run progress ("x/y files — done / total (pct%, speed, ~eta)")
+// is placed before the current file name so it survives if the OS truncates a
+// long tooltip; speed and ETA are derived from rp.BytesWorked and rp.StartedAt.
+// When rp is nil, no speed or ETA is shown.
+func FormatIngestProgress(cardPath string, p *ingest.ProgressEvent, rp *ingest.RunProgress) string {
 	card := volumeName(cardPath)
 
-	fileName := filepath.Base(p.Path)
-	if fileName == "" || fileName == "." {
-		fileName = p.Path
-	}
-
-	bytesDoneStr := formatBytes(p.BytesDone)
-	totalBytesStr := formatBytes(p.TotalBytes)
-
-	var pct int
-	if p.TotalBytes > 0 {
-		pct = int((float64(p.BytesDone) / float64(p.TotalBytes)) * 100)
-		if pct > 100 {
-			pct = 100
+	var fileName string
+	if p != nil {
+		fileName = filepath.Base(p.Path)
+		if fileName == "" || fileName == "." {
+			fileName = p.Path
 		}
 	}
 
-	var speedStr string
-	var etaStr string
-	var rate float64
-	if !busySince.IsZero() {
-		elapsed := time.Since(busySince)
-		if elapsed > 0 && p.BytesDone > 0 {
-			rate = float64(p.BytesDone) / elapsed.Seconds()
+	var overall string
+	if rp != nil {
+		bytesDoneStr := formatBytes(rp.BytesDone)
+		totalBytesStr := formatBytes(rp.BytesTotal)
+
+		var pct int
+		if rp.BytesTotal > 0 {
+			pct = int((float64(rp.BytesDone) / float64(rp.BytesTotal)) * 100)
+			if pct > 100 {
+				pct = 100
+			}
+			if pct < 0 {
+				pct = 0
+			}
 		}
-	}
-	if rate > 0 {
-		speedStr = formatSpeed(rate)
-		remainingBytes := p.TotalBytes - p.BytesDone
-		if remainingBytes > 0 {
-			remainingSec := float64(remainingBytes) / rate
-			etaStr = formatETA(time.Duration(remainingSec * float64(time.Second)))
+
+		var speedStr, etaStr string
+		var rate float64
+		if !rp.StartedAt.IsZero() && rp.BytesWorked > 0 {
+			elapsed := time.Since(rp.StartedAt)
+			if elapsed > 0 {
+				rate = float64(rp.BytesWorked) / elapsed.Seconds()
+			}
 		}
+		if rate > 0 {
+			speedStr = formatSpeed(rate)
+			remainingBytes := rp.BytesTotal - rp.BytesDone
+			if remainingBytes > 0 {
+				remainingSec := float64(remainingBytes) / rate
+				etaStr = formatETA(time.Duration(remainingSec * float64(time.Second)))
+			}
+		}
+
+		stats := []string{fmt.Sprintf("%d%%", pct)}
+		if speedStr != "" {
+			stats = append(stats, speedStr)
+		}
+		if etaStr != "" {
+			stats = append(stats, etaStr)
+		}
+		overall = fmt.Sprintf("%d/%d files \u2014 %s / %s (%s)",
+			rp.FilesDone, rp.FilesTotal, bytesDoneStr, totalBytesStr, strings.Join(stats, ", "))
+	} else if p != nil {
+		var pct int
+		if p.TotalBytes > 0 {
+			pct = int((float64(p.BytesDone) / float64(p.TotalBytes)) * 100)
+			if pct > 100 {
+				pct = 100
+			}
+			if pct < 0 {
+				pct = 0
+			}
+		}
+		overall = fmt.Sprintf("%s / %s (%d%%)", formatBytes(p.BytesDone), formatBytes(p.TotalBytes), pct)
 	}
 
-	var stats []string
-	stats = append(stats, fmt.Sprintf("%d%%", pct))
-	if speedStr != "" {
-		stats = append(stats, speedStr)
+	body := overall
+	if fileName != "" {
+		if body != "" {
+			body += " \u2014 " + fileName
+		} else {
+			body = fileName
+		}
 	}
-	if etaStr != "" {
-		stats = append(stats, etaStr)
-	}
-	statsJoined := strings.Join(stats, ", ")
 
 	if card != "" {
-		return fmt.Sprintf("Ingesting %s: %s \u2014 %s / %s (%s)", card, fileName, bytesDoneStr, totalBytesStr, statsJoined)
+		return fmt.Sprintf("Ingesting %s: %s", card, body)
 	}
-	return fmt.Sprintf("Ingesting: %s \u2014 %s / %s (%s)", fileName, bytesDoneStr, totalBytesStr, statsJoined)
+	return fmt.Sprintf("Ingesting: %s", body)
 }
 
 func formatBytes(b int64) string {

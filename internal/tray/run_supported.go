@@ -787,6 +787,9 @@ func summarize(st Status) string {
 		return "ingest paused by user"
 	}
 	if st.Busy {
+		if st.RunProgress != nil {
+			return fmt.Sprintf("ingesting %s (%d/%d files)...", st.BusyCard, st.RunProgress.FilesDone, st.RunProgress.FilesTotal)
+		}
 		return fmt.Sprintf("ingesting %s...", st.BusyCard)
 	}
 	if st.LastIngest == nil {
