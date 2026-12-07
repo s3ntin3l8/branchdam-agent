@@ -605,7 +605,12 @@ func (s *StatusServer) handleActionIngest(w http.ResponseWriter, r *http.Request
 		http.Error(w, "cardPath is required", http.StatusBadRequest)
 		return
 	}
-	summary := s.Actions.TriggerIngest(context.WithoutCancel(r.Context()), req.CardPath)
+	// Match the path validation of the asynchronous ingest endpoint.
+	if !filepath.IsAbs(req.CardPath) || strings.Contains(req.CardPath, "..") {
+		http.Error(w, `cardPath must be absolute and cannot contain ".."`, http.StatusBadRequest)
+		return
+	}
+	summary := s.Actions.TriggerIngest(context.WithoutCancel(r.Context()), filepath.Clean(req.CardPath))
 	s.writeJSON(w, http.StatusOK, newIngestActionResult(summary))
 }
 
