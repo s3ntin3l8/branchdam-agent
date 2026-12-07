@@ -287,19 +287,19 @@ func (e *Engine) IngestCard(ctx context.Context, cardRoot string) (CardResult, e
 	if e.Ingest.EffectiveUploadStream() {
 		upload = &uploadPass{hold: uploadHoldFrom(ctx)}
 	}
-	err := walkCard(ctx, cardRoot, e.Ingest.AllowedExtensions, func(path string, master *uploadedMaster, byName bool) *uploadedMaster {
+	err := walkCard(ctx, cardRoot, e.Ingest.AllowedExtensions, func(path string, master *cardMaster, byName bool) *cardMaster {
 		var fr FileResult
-		var uploaded *uploadedMaster
+		var self *cardMaster
 		switch {
 		case upload == nil:
-			fr = e.ingestFile(ctx, path, stemSuffix, &dedup)
+			fr, self = e.ingestFile(ctx, path, master, stemSuffix, &dedup)
 		case isSidecarExt(extNoDot(path)):
 			fr = e.uploadSidecar(ctx, path, upload, master, byName)
 		default:
-			fr, uploaded = e.ingestFileUpload(ctx, path, upload)
+			fr, self = e.ingestFileUpload(ctx, path, upload)
 		}
 		result.Files = append(result.Files, fr)
-		return uploaded
+		return self
 	}, func(path, skipReason string, err error) {
 		result.Files = append(result.Files, FileResult{
 			SourcePath: path,
@@ -333,8 +333,11 @@ func (e *Engine) IngestCard(ctx context.Context, cardRoot string) (CardResult, e
 // intent in queue.db before the POST. And a later run that finds the
 // copies already in place does not take that as proof of registration
 // (confirmRegistered).
-func (e *Engine) ingestFile(ctx context.Context, srcPath string, stemSuffix map[string]string, dedup *dedupState) FileResult {
-	fr := FileResult{SourcePath: srcPath}
+//
+// master is the file a sidecar belongs to, if any. self is what this file
+// hands its own sidecars, nil for a sidecar or an unreadable source.
+func (e *Engine) ingestFile(ctx context.Context, srcPath string, master *cardMaster, stemSuffix map[string]string, dedup *dedupState) (fr FileResult, self *cardMaster) {
+	fr = FileResult{SourcePath: srcPath}
 
 	ext := extNoDot(srcPath)
 	fr.IsSidecar = isSidecarExt(ext)
@@ -342,7 +345,7 @@ func (e *Engine) ingestFile(ctx context.Context, srcPath string, stemSuffix map[
 	srcInfo, err := os.Stat(srcPath)
 	if err != nil {
 		fr.Err = fmt.Errorf("stat source: %w", err)
-		return fr
+		return fr, self
 	}
 
 	// Metadata extraction runs against the SOURCE path, before the copy:
@@ -353,14 +356,15 @@ func (e *Engine) ingestFile(ctx context.Context, srcPath string, stemSuffix map[
 	// read" issue #2's contract is actually about (avoiding a second
 	// multi-hundred-MB pass over a slow card reader for hashing purposes).
 	var exif *ExifResult
-	if e.Exiftool != nil && e.Exiftool.HasExiftool() && !fr.IsSidecar {
-		if res, err := e.Exiftool.Exif(ctx, srcPath); err == nil {
-			exif = res
-		}
+	var vars TemplateVars
+	if fr.IsSidecar {
+		vars = sidecarTemplateVars(srcPath, srcInfo.ModTime(), master)
+	} else {
+		exif = e.readExif(ctx, srcPath)
+		vars = buildTemplateVars(exif, srcPath, srcInfo.ModTime())
+		self = &cardMaster{vars: vars}
 	}
 	fr.Exif = exif
-
-	vars := buildTemplateVars(exif, srcPath, srcInfo.ModTime())
 
 	stem, _ := splitBase(filepath.Base(srcPath))
 	stemKey := filepath.Join(filepath.Dir(srcPath), stem)
@@ -385,9 +389,9 @@ func (e *Engine) ingestFile(ctx context.Context, srcPath string, stemSuffix map[
 		if fr.IsSidecar {
 			fr.Skipped = true
 			fr.SkipReason = alreadyIngestedReason
-			return fr
+			return fr, self
 		}
-		return e.confirmRegistered(ctx, fr, srcInfo, exif, dedup)
+		return e.confirmRegistered(ctx, fr, srcInfo, exif, dedup), self
 	}
 
 	// Map the archive path to its container path before anything is
@@ -399,7 +403,7 @@ func (e *Engine) ingestFile(ctx context.Context, srcPath string, stemSuffix map[
 		cp, err := ToContainerPath(e.Mappings, archivePath)
 		if err != nil {
 			fr.Err = err
-			return fr
+			return fr, self
 		}
 		containerPath = cp
 	}
@@ -407,7 +411,7 @@ func (e *Engine) ingestFile(ctx context.Context, srcPath string, stemSuffix map[
 	writeRes, err := DualWrite(srcPath, archivePath, localPath, e.progressOpts(ctx, localPath, ProgressPhaseCopying, srcInfo.Size())...)
 	if err != nil {
 		fr.Err = fmt.Errorf("dual write: %w", err)
-		return fr
+		return fr, self
 	}
 	fr.Write = writeRes
 
@@ -433,7 +437,7 @@ func (e *Engine) ingestFile(ctx context.Context, srcPath string, stemSuffix map[
 			fr.Skipped = true
 			fr.SkipReason = skipReason
 			fr.ExistingNodeUUID = existingUUID
-			return fr
+			return fr, self
 		}
 	}
 
@@ -455,7 +459,7 @@ func (e *Engine) ingestFile(ctx context.Context, srcPath string, stemSuffix map[
 		_ = os.Remove(archivePath)
 		_ = os.Remove(localPath)
 		fr.Err = fmt.Errorf("verify archive copy: %w", err)
-		return fr
+		return fr, self
 	}
 	fr.ArchiveVerify = archiveVerify
 	localVerify, err := Verify(localPath, writeRes.FullHash, e.progressOpts(ctx, localPath, ProgressPhaseVerifying, writeRes.SizeBytes)...)
@@ -463,7 +467,7 @@ func (e *Engine) ingestFile(ctx context.Context, srcPath string, stemSuffix map[
 		_ = os.Remove(archivePath)
 		_ = os.Remove(localPath)
 		fr.Err = fmt.Errorf("verify local copy: %w", err)
-		return fr
+		return fr, self
 	}
 	fr.LocalVerify = localVerify
 
@@ -471,7 +475,7 @@ func (e *Engine) ingestFile(ctx context.Context, srcPath string, stemSuffix map[
 		_ = os.Remove(archivePath)
 		_ = os.Remove(localPath)
 		fr.Err = fmt.Errorf("ingest: verification failed for %s (archive verified=%v, local verified=%v) -- safe-eject withheld", srcPath, archiveVerify.Verified, localVerify.Verified)
-		return fr
+		return fr, self
 	}
 
 	if e.Ingest.RequireUnbuffered && (archiveVerify.Method == VerifyMethodBufferedFloor || localVerify.Method == VerifyMethodBufferedFloor) {
@@ -483,17 +487,17 @@ func (e *Engine) ingestFile(ctx context.Context, srcPath string, stemSuffix map[
 		_ = os.Remove(archivePath)
 		_ = os.Remove(localPath)
 		fr.Err = fmt.Errorf("ingest: unbuffered verify required by config, but verify fell back to buffered floor (archive=%s, local=%s) -- copies removed, safe-eject withheld", archiveVerify.Method, localVerify.Method)
-		return fr
+		return fr, self
 	}
 
 	if fr.IsSidecar {
 		fr.Skipped = true
 		fr.SkipReason = "sidecar file (.xmp/.srt): copied to both destinations, no EVENT_NODE_CREATED submitted"
-		return fr
+		return fr, self
 	}
 
 	e.registerNode(ctx, &fr, srcInfo, exif, containerPath, writeRes)
-	return fr
+	return fr, self
 }
 
 // alreadyIngestedReason is the SkipReason prefix for a file whose

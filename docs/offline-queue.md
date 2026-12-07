@@ -366,8 +366,10 @@ branchdam-agent ingest -config config.yaml -card /media/$USER/UNTITLED -upload
     `agent.skipSignaturePaths` exempts `/api/v1/agent/upload`.
   - **Sidecars** (`.xmp`, `.srt`) are handled immediately after their master in all ingest modes.
     An operator stop lets the current master and its sidecars finish. Parent context cancellation
-    starts no further files. In upload mode, sidecars carry their master's camera model, capture time
-    and final (possibly server-suffixed) stem, so the server's
+    starts no further files. In copy-to-archive and offline mode, a sidecar is placed with its
+    master's camera model and capture time (the master's mtime when it has none), so the path
+    template renders both into one directory. In upload mode, sidecars carry their master's camera
+    model, capture time and final (possibly server-suffixed) stem, so the server's
     naming template puts them next to the master under the master's name -- the server pairs
     XMP and DJI telemetry sidecars only within one directory and stem. The server accepts every
     extension on this endpoint; sent with its own metadata, a sidecar used to land in an

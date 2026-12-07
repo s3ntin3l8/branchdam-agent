@@ -93,10 +93,10 @@ func walkEntryError(root, path string, err error) (entryErr, fatal error) {
 // walkCard reads each directory once in lexical order. The listing also
 // supplies the sidecar matches, so a sidecar can follow its master even if
 // it sorts earlier or the operator requests a stop during the master.
-// ingest returns the upload metadata for a master, if any. Attached
-// sidecars receive that metadata and the kind of match from the listing.
+// ingest returns what a master hands its sidecars, if anything. Attached
+// sidecars receive that and the kind of match from the listing.
 // report records a skipped or unreadable entry without ingesting it.
-func walkCard(ctx context.Context, root string, allowed []string, ingest func(path string, master *uploadedMaster, byName bool) *uploadedMaster, report func(path, skipReason string, err error)) error {
+func walkCard(ctx context.Context, root string, allowed []string, ingest func(path string, master *cardMaster, byName bool) *cardMaster, report func(path, skipReason string, err error)) error {
 	if err := stopRequested(ctx); err != nil {
 		return err
 	}

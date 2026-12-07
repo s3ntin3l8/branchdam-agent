@@ -29,7 +29,7 @@ var ErrExiftoolUnavailable = errors.New("ingest: exiftool is not installed")
 // not-closable-client-side limitation -- see issue #2's linked plan section
 // "Promoted-column parity... not full parity").
 type ExifResult struct {
-	CameraModel        string // EXIF:Model, NOT Make+Model
+	CameraModel        string // model only, never Make+Model -- see cameraMakeModel
 	CameraSerial       string // EXIF:SerialNumber
 	LensModel          string // EXIF:LensModel
 	OriginalDocumentID string // XMP:OriginalDocumentID
@@ -119,6 +119,46 @@ func capturedAt(row map[string]any) *time.Time {
 		return &t
 	}
 	return nil
+}
+
+// cameraMakeModelSources are the make/model tag pairs, in priority order --
+// a port of branchDAM's probe.cameraMakeModelSources.
+var cameraMakeModelSources = [][2]string{
+	{"EXIF:Make", "EXIF:Model"},
+	{"XML:DeviceManufacturer", "XML:DeviceModelName"},
+	{"QuickTime:AndroidManufacturer", "QuickTime:AndroidModel"},
+	{"QuickTime:Make", "QuickTime:Model"},
+	{"Keys:Make", "Keys:Model"},
+}
+
+// cameraMakeModel is a port of branchDAM's probe.cameraMakeModel: the first
+// pair carrying either value wins. DJI videos have none of them and name the
+// camera only in QuickTime:Encoder, which is used when no pair is set, or
+// to complete a pair that has just the same make.
+func cameraMakeModel(row map[string]any) (cameraMake, cameraModel string) {
+	encMake, encModel := djiEncoderMakeModel(row)
+	for _, src := range cameraMakeModelSources {
+		mk := strings.TrimSpace(valString(row, src[0]))
+		md := strings.TrimSpace(valString(row, src[1]))
+		if mk != "" || md != "" {
+			if md == "" && encModel != "" && strings.EqualFold(mk, encMake) {
+				md = encModel
+			}
+			return mk, md
+		}
+	}
+	return encMake, encModel
+}
+
+// djiEncoderMakeModel splits a QuickTime:Encoder such as "DJI NEO2" into
+// make and model. Any other encoder yields two empty strings.
+func djiEncoderMakeModel(row map[string]any) (cameraMake, cameraModel string) {
+	model, ok := strings.CutPrefix(strings.TrimSpace(valString(row, "QuickTime:Encoder")), "DJI ")
+	model = strings.TrimSpace(model)
+	if !ok || model == "" {
+		return "", ""
+	}
+	return "DJI", model
 }
 
 func valString(row map[string]any, key string) string {
@@ -265,8 +305,12 @@ func (e *Exiftool) Exif(ctx context.Context, path string) (*ExifResult, error) {
 		mergeSidecarRow(row, sidecar)
 	}
 
+	// The make is not sent anywhere; cameraMakeModel needs it only to guard
+	// the encoder fallback.
+	_, cameraModel := cameraMakeModel(row)
+
 	result := &ExifResult{
-		CameraModel:        valString(row, "EXIF:Model"),
+		CameraModel:        cameraModel,
 		CameraSerial:       valString(row, "EXIF:SerialNumber"),
 		LensModel:          valString(row, "EXIF:LensModel"),
 		OriginalDocumentID: valString(row, "XMP:OriginalDocumentID"),
@@ -277,6 +321,19 @@ func (e *Exiftool) Exif(ctx context.Context, path string) (*ExifResult, error) {
 	}
 	result.CapturedAt = capturedAt(row)
 	return result, nil
+}
+
+// readExif is the per-file metadata read every ingest mode shares: nil when
+// exiftool is unavailable or fails, which never fails the file.
+func (e *Engine) readExif(ctx context.Context, path string) *ExifResult {
+	if e.Exiftool == nil || !e.Exiftool.HasExiftool() {
+		return nil
+	}
+	res, err := e.Exiftool.Exif(ctx, path)
+	if err != nil {
+		return nil
+	}
+	return res
 }
 
 // readSidecarRow mirrors branchDAM's probe.readSidecarRow: a fixed-point

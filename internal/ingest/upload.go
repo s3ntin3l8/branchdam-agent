@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync/atomic"
+	"unicode"
 
 	"github.com/s3ntin3l8/branchdam-agent/internal/branchdam"
 	"github.com/s3ntin3l8/branchdam-agent/internal/config"
@@ -125,14 +126,19 @@ type uploadPass struct {
 	hold HoldReason
 }
 
-// uploadedMaster is what a sidecar needs from its master.
-type uploadedMaster struct {
+// cardMaster is what a sidecar needs from its master. Copy-to-archive and
+// offline mode set only the template input; the other fields are upload
+// mode's.
+type cardMaster struct {
 	srcPath          string
 	cameraModel      string
 	captureTimestamp int64
 	// vars is the master's own template input, so a sidecar renders the
 	// same directory (camera model, capture date) as its master.
 	vars TemplateVars
+	// loadVars, when set, produces vars on first use: a resumed offline
+	// master reads no metadata unless a sidecar still needs it.
+	loadVars func() TemplateVars
 	// finalName is the base name the master ended up with: the server's
 	// (possibly collision-suffixed) name, or the deferred local copy's.
 	finalName string
@@ -146,6 +152,29 @@ type uploadedMaster struct {
 	// queueID is the queue.db key of the master's UPLOAD row when its
 	// deferral was queued, so a deferred sidecar's row can link to it.
 	queueID string
+}
+
+func (m *cardMaster) templateVars() TemplateVars {
+	if m.loadVars != nil {
+		m.vars, m.loadVars = m.loadVars(), nil
+	}
+	return m.vars
+}
+
+// uploadCameraModelReplacer removes what the upload endpoint rejects in a
+// camera model.
+var uploadCameraModelReplacer = strings.NewReplacer("..", "_", "/", "_", "\\", "_")
+
+// uploadCameraModel makes a tag value safe to send: besides what the
+// endpoint rejects, a control character would fail the whole request as an
+// invalid X-Camera-Model header.
+func uploadCameraModel(model string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return '_'
+		}
+		return r
+	}, uploadCameraModelReplacer.Replace(model))
 }
 
 // uploadItem is one file's upload-mode input.
@@ -181,20 +210,15 @@ type uploadItem struct {
 
 // ingestFileUpload handles one non-sidecar file in uploadStream mode and
 // returns its outcome for the sidecars that follow it.
-func (e *Engine) ingestFileUpload(ctx context.Context, srcPath string, pass *uploadPass) (FileResult, *uploadedMaster) {
+func (e *Engine) ingestFileUpload(ctx context.Context, srcPath string, pass *uploadPass) (FileResult, *cardMaster) {
 	fr := FileResult{SourcePath: srcPath}
 	srcInfo, err := os.Stat(srcPath)
 	if err != nil {
 		fr.Err = fmt.Errorf("stat source: %w", err)
-		return fr, &uploadedMaster{srcPath: srcPath, failed: true}
+		return fr, &cardMaster{srcPath: srcPath, failed: true}
 	}
 
-	var exif *ExifResult
-	if e.Exiftool != nil && e.Exiftool.HasExiftool() {
-		if res, err := e.Exiftool.Exif(ctx, srcPath); err == nil {
-			exif = res
-		}
-	}
+	exif := e.readExif(ctx, srcPath)
 	fr.Exif = exif
 
 	captureTimestamp := srcInfo.ModTime().Unix()
@@ -203,7 +227,7 @@ func (e *Engine) ingestFileUpload(ctx context.Context, srcPath string, pass *upl
 	}
 	var cameraModel string
 	if exif != nil {
-		cameraModel = exif.CameraModel
+		cameraModel = uploadCameraModel(exif.CameraModel)
 	}
 
 	vars := buildTemplateVars(exif, srcPath, srcInfo.ModTime())
@@ -217,7 +241,7 @@ func (e *Engine) ingestFileUpload(ctx context.Context, srcPath string, pass *upl
 		pass:             pass,
 	})
 
-	m := &uploadedMaster{
+	m := &cardMaster{
 		srcPath:          srcPath,
 		cameraModel:      cameraModel,
 		captureTimestamp: captureTimestamp,
@@ -234,7 +258,7 @@ func (e *Engine) ingestFileUpload(ctx context.Context, srcPath string, pass *upl
 	return fr, m
 }
 
-func (e *Engine) uploadSidecar(ctx context.Context, srcPath string, pass *uploadPass, master *uploadedMaster, byName bool) FileResult {
+func (e *Engine) uploadSidecar(ctx context.Context, srcPath string, pass *uploadPass, master *cardMaster, byName bool) FileResult {
 	fr := FileResult{SourcePath: srcPath, IsSidecar: true}
 	srcInfo, err := os.Stat(srcPath)
 	if err != nil {
@@ -272,8 +296,7 @@ func (e *Engine) uploadSidecar(ctx context.Context, srcPath string, pass *upload
 		// Render the master's directory, not an exif-less sidecar's
 		// ("unknown_camera"): the temp copy is staged there, and the
 		// deferred-copy lookup resolves there.
-		it.vars.CameraModel = master.vars.CameraModel
-		it.vars.CapturedAt = master.vars.CapturedAt
+		it.vars = sidecarTemplateVars(srcPath, srcInfo.ModTime(), master)
 		if master.deferred || master.queueID != "" {
 			it.forceDefer = true
 			it.holdReason = master.holdReason
