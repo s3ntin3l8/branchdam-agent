@@ -93,8 +93,10 @@ func walkEntryError(root, path string, err error) (entryErr, fatal error) {
 // walkCard reads each directory once in lexical order. The listing also
 // supplies the sidecar matches, so a sidecar can follow its master even if
 // it sorts earlier or the operator requests a stop during the master.
+// ingest returns the upload metadata for a master, if any. Attached
+// sidecars receive that metadata and the kind of match from the listing.
 // report records a skipped or unreadable entry without ingesting it.
-func walkCard(ctx context.Context, root string, allowed []string, ingest func(path string, attachedSidecar bool), report func(path, skipReason string, err error)) error {
+func walkCard(ctx context.Context, root string, allowed []string, ingest func(path string, master *uploadedMaster, byName bool) *uploadedMaster, report func(path, skipReason string, err error)) error {
 	if err := stopRequested(ctx); err != nil {
 		return err
 	}
@@ -103,8 +105,8 @@ func walkCard(ctx context.Context, root string, allowed []string, ingest func(pa
 		return err
 	}
 	var orphans []string
-	var visit func(string, bool, []string) error
-	visit = func(path string, isDir bool, sidecars []string) error {
+	var visit func(string, bool, []sidecarMatch) error
+	visit = func(path string, isDir bool, sidecars []sidecarMatch) error {
 		if err := stopRequested(ctx); err != nil {
 			return err
 		}
@@ -147,12 +149,12 @@ func walkCard(ctx context.Context, root string, allowed []string, ingest func(pa
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		ingest(path, false)
-		for _, name := range sidecars {
+		master := ingest(path, nil, false)
+		for _, sidecar := range sidecars {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			ingest(filepath.Join(filepath.Dir(path), name), true)
+			ingest(filepath.Join(filepath.Dir(path), sidecar.name), master, sidecar.byName)
 		}
 		return nil
 	}
@@ -163,7 +165,7 @@ func walkCard(ctx context.Context, root string, allowed []string, ingest func(pa
 		if err := stopRequested(ctx); err != nil {
 			return err
 		}
-		ingest(path, false)
+		ingest(path, nil, false)
 	}
 	// Report an operator stop even on the last group so callers never
 	// auto-eject a card the operator asked to stop.
@@ -180,10 +182,15 @@ func cardFileSkipReason(path string, allowed []string) string {
 	return ""
 }
 
+type sidecarMatch struct {
+	name   string
+	byName bool
+}
+
 // matchSidecars uses the sorted directory entries to pick one master per
 // sidecar. A full filename wins over a stem match, and proxies are only
 // fallback candidates for stem matches.
-func matchSidecars(entries []os.DirEntry, allowed []string) (byMaster map[string][]string, attached map[string]bool) {
+func matchSidecars(entries []os.DirEntry, allowed []string) (byMaster map[string][]sidecarMatch, attached map[string]bool) {
 	byName := make(map[string]bool)
 	byStem := make(map[string]string)
 	var sidecars []string
@@ -204,16 +211,17 @@ func matchSidecars(entries []os.DirEntry, allowed []string) (byMaster map[string
 			byStem[stem] = name
 		}
 	}
-	byMaster = make(map[string][]string)
+	byMaster = make(map[string][]sidecarMatch)
 	attached = make(map[string]bool)
 	for _, name := range sidecars {
 		stem, _ := splitBase(name)
 		master := stem
-		if !byName[master] {
+		matchedByName := byName[master]
+		if !matchedByName {
 			master = byStem[stem]
 		}
 		if master != "" {
-			byMaster[master] = append(byMaster[master], name)
+			byMaster[master] = append(byMaster[master], sidecarMatch{name: name, byName: matchedByName})
 			attached[name] = true
 		}
 	}

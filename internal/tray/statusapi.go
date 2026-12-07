@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -37,7 +38,7 @@ import (
 // ingest runs behind Runner.gate (AGENTS.md invariant 9) -- the
 // ingest-start batch through TriggerIngestNoWait, which never waits for
 // the gate and ends the batch when something else holds it --
-// CancelIngest stops it at a file boundary, and
+// CancelIngest stops it after the in-flight file and its sidecars, and
 // the failed-row methods wrap the queue store's own FailedRows/
 // ResetFailedNode/ResetFailed. This file never reimplements any of them.
 type ActionRunner interface {
@@ -605,12 +606,12 @@ func (s *StatusServer) handleActionIngest(w http.ResponseWriter, r *http.Request
 		http.Error(w, "cardPath is required", http.StatusBadRequest)
 		return
 	}
-	// Match the path validation of the asynchronous ingest endpoint.
-	if !filepath.IsAbs(req.CardPath) || strings.Contains(req.CardPath, "..") {
-		http.Error(w, `cardPath must be absolute and cannot contain ".."`, http.StatusBadRequest)
+	cardPath, ok := cleanIngestCardPath(req.CardPath)
+	if !ok {
+		http.Error(w, `cardPath must be absolute and cannot contain a ".." component`, http.StatusBadRequest)
 		return
 	}
-	summary := s.Actions.TriggerIngest(context.WithoutCancel(r.Context()), filepath.Clean(req.CardPath))
+	summary := s.Actions.TriggerIngest(context.WithoutCancel(r.Context()), cardPath)
 	s.writeJSON(w, http.StatusOK, newIngestActionResult(summary))
 }
 
@@ -1046,9 +1047,23 @@ var errIngestAlreadyRunning = errors.New("an ingest is already running -- wait f
 var errGateHeld = errors.New("a prune or update is in progress -- try again when it finishes")
 
 // errFolderPath is ingest-start's refusal for a folder path that is not
-// absolute or contains "..": the window's folder picker always returns a
-// clean absolute path, so anything else did not come from it.
-var errFolderPath = errors.New("pick the folder with Import from folder... (the path must be absolute, without \"..\")")
+// absolute or contains a ".." component. The window's folder picker
+// always returns a clean absolute path.
+var errFolderPath = errors.New("pick the folder with Import from folder... (the path must be absolute, without a \"..\" component)")
+
+var parentPathComponent = regexp.MustCompile(`(^|/)\.\.(/|$)`)
+
+func cleanIngestCardPath(cardPath string) (string, bool) {
+	if !filepath.IsAbs(cardPath) {
+		return "", false
+	}
+	// Check before cleaning, which can erase a parent component.
+	cardPath = filepath.ToSlash(cardPath)
+	if parentPathComponent.MatchString(cardPath) {
+		return "", false
+	}
+	return filepath.Clean(cardPath), true
+}
 
 // handleActionIngestStart starts an ingest batch and returns at once
 // (202): unlike POST /api/actions/ingest (synchronous, kept for scripted
@@ -1103,17 +1118,11 @@ func (s *StatusServer) handleActionIngestStart(w http.ResponseWriter, r *http.Re
 			return
 		}
 	} else {
-		// The path comes from the request: accept only what the window's
-		// native folder picker produces -- an absolute path with no ".."
-		// -- before it reaches the filesystem. The substring test is the
-		// form CodeQL's go/path-injection recognises as a sanitizer; it
-		// also refuses a folder whose name holds "..", which the refusal
-		// message names.
-		if !filepath.IsAbs(req.CardPath) || strings.Contains(req.CardPath, "..") {
+		cardPath, ok := cleanIngestCardPath(req.CardPath)
+		if !ok {
 			refuse(errFolderPath)
 			return
 		}
-		cardPath := filepath.Clean(req.CardPath)
 		// Same refusal as the tray menu's "Import from folder…"
 		// (handleImportFolder): a watched cardRoots parent holds every
 		// mounted disk, the NAS and the edit SSD included.

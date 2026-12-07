@@ -251,7 +251,7 @@ type uploadDrainer = uploader
 //
 // It runs for both MEDIA and SIDECAR rows. A sidecar linked to a master
 // (MasterNodeUUID) waits for the master's upload and is named after the
-// master's server-assigned name (the same rule as uploadPass.masterFor); if
+// master's server-assigned name (the same rule as uploadSidecar); if
 // the master FAILED it fails too. Rows are visited oldest first, so a master
 // normally goes before its sidecars within one pass, but the link -- not the
 // order -- is what holds a sidecar back while its master is backing off.
@@ -700,7 +700,7 @@ func moveNoClobber(src, dst string) error {
 	return nil
 }
 
-// sidecarNameFromMaster is uploadPass.masterFor's naming rule applied to the
+// sidecarNameFromMaster is uploadSidecar's naming rule applied to the
 // master's server-assigned relativePath: the master's stem (or, for an
 // "IMG_1.CR3.xmp" sidecar matched by full name, its whole base name) plus the
 // sidecar's case-preserved tail. An empty relativePath keeps fallback.

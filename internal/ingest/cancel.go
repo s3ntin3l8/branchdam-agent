@@ -7,7 +7,7 @@ import (
 )
 
 // ErrCanceled is returned (wrapped) by IngestCard and IngestCardOffline when
-// a stop requested through WithFileBoundaryCancel ended the walk early. It is
+// a stop requested through WithFileBoundaryCancel ended the walk. It is
 // distinct from context.Canceled on purpose: a parent ctx cancellation (a
 // process shutdown) still reaches the file in progress, while an operator
 // stop lets that file and its sidecars finish.
@@ -58,7 +58,7 @@ func operatorStopRequested(ctx context.Context) error {
 // other error.
 func walkStopped(ctx context.Context, cardRoot string, err error) error {
 	if ctxErr := ctx.Err(); (ctxErr != nil && errors.Is(err, ctxErr)) || errors.Is(err, ErrCanceled) {
-		return fmt.Errorf("ingest: card %s: stopped before the remaining files: %w", cardRoot, err)
+		return fmt.Errorf("ingest: card %s: %w", cardRoot, err)
 	}
 	return nil
 }

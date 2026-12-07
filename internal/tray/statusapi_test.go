@@ -486,7 +486,7 @@ func newAuthedRequest(method, path string, body []byte) *http.Request {
 }
 
 func TestHandleActionIngest(t *testing.T) {
-	cardPath := t.TempDir()
+	cardPath := filepath.Join(t.TempDir(), "Card..2024")
 	actions := &spyActions{ingestSummary: IngestSummary{CardPath: cardPath, Submitted: 3, Queued: 2}}
 	s := &StatusServer{Addr: "127.0.0.1:38080", Token: "tok", Actions: actions}
 	mux := http.NewServeMux()

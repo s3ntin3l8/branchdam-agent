@@ -284,23 +284,22 @@ func (e *Engine) IngestCard(ctx context.Context, cardRoot string) (CardResult, e
 	var dedup dedupState
 	var result CardResult
 	var upload *uploadPass
-	var master *uploadedMaster
 	if e.Ingest.EffectiveUploadStream() {
 		upload = &uploadPass{hold: uploadHoldFrom(ctx)}
 	}
-	err := walkCard(ctx, cardRoot, e.Ingest.AllowedExtensions, func(path string, attachedSidecar bool) {
+	err := walkCard(ctx, cardRoot, e.Ingest.AllowedExtensions, func(path string, master *uploadedMaster, byName bool) *uploadedMaster {
 		var fr FileResult
+		var uploaded *uploadedMaster
 		switch {
 		case upload == nil:
 			fr = e.ingestFile(ctx, path, stemSuffix, &dedup)
-		case attachedSidecar:
-			fr = e.uploadSidecar(ctx, path, upload, master)
 		case isSidecarExt(extNoDot(path)):
-			fr = e.uploadSidecar(ctx, path, upload, nil)
+			fr = e.uploadSidecar(ctx, path, upload, master, byName)
 		default:
-			fr, master = e.ingestFileUpload(ctx, path, upload)
+			fr, uploaded = e.ingestFileUpload(ctx, path, upload)
 		}
 		result.Files = append(result.Files, fr)
+		return uploaded
 	}, func(path, skipReason string, err error) {
 		result.Files = append(result.Files, FileResult{
 			SourcePath: path,

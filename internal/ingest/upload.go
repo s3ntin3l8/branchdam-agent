@@ -234,7 +234,7 @@ func (e *Engine) ingestFileUpload(ctx context.Context, srcPath string, pass *upl
 	return fr, m
 }
 
-func (e *Engine) uploadSidecar(ctx context.Context, srcPath string, pass *uploadPass, master *uploadedMaster) FileResult {
+func (e *Engine) uploadSidecar(ctx context.Context, srcPath string, pass *uploadPass, master *uploadedMaster, byName bool) FileResult {
 	fr := FileResult{SourcePath: srcPath, IsSidecar: true}
 	srcInfo, err := os.Stat(srcPath)
 	if err != nil {
@@ -260,7 +260,6 @@ func (e *Engine) uploadSidecar(ctx context.Context, srcPath string, pass *upload
 		// Otherwise the sidecar takes only the master's final stem.
 		stem, _ := splitBase(it.uploadName)
 		tail := it.uploadName[len(stem):]
-		byName := stem == filepath.Base(master.srcPath)
 		if master.finalName != "" {
 			finalBase := master.finalName
 			if !byName {

@@ -151,8 +151,9 @@ func (e *Engine) IngestCardOffline(ctx context.Context, cardRoot string) (Offlin
 
 	stemSuffix := make(map[string]string)
 	var result OfflineCardResult
-	err := walkCard(ctx, cardRoot, e.Ingest.AllowedExtensions, func(path string, _ bool) {
+	err := walkCard(ctx, cardRoot, e.Ingest.AllowedExtensions, func(path string, _ *uploadedMaster, _ bool) *uploadedMaster {
 		result.Files = append(result.Files, e.ingestFileOffline(ctx, path, stemSuffix, &dedup, archiveReachable))
+		return nil
 	}, func(path, skipReason string, err error) {
 		result.Files = append(result.Files, OfflineFileResult{
 			SourcePath: path,
