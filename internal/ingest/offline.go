@@ -125,13 +125,13 @@ func (f OfflineFileResult) Outcome() OfflineOutcome {
 // `ingest -offline --card <path>` is symmetric with the online path.
 //
 // Partial-application semantics mirror IngestCard's exactly:
-// ingestFileOffline runs inline inside the WalkDir callback, so a
+// ingestFileOffline runs inline during the card walk, so a
 // mid-walk error leaves already-queued rows durable and a re-run
 // is always safe (BySourcePath at the top of each per-file path
 // short-circuits the re-run when the queued row's size and mtime still
-// match the source file, no work redone). A stop ends the walk between
-// files and returns the partial result with the stop error, exactly as
-// IngestCard does.
+// match the source file, no work redone). An operator stop lets the file in
+// flight and its sidecars finish and returns the partial result with the
+// stop error, exactly as IngestCard does.
 func (e *Engine) IngestCardOffline(ctx context.Context, cardRoot string) (OfflineCardResult, error) {
 	if e.Queue == nil {
 		return OfflineCardResult{}, fmt.Errorf("ingest: IngestCardOffline requires a non-nil Engine.Queue")
@@ -151,48 +151,15 @@ func (e *Engine) IngestCardOffline(ctx context.Context, cardRoot string) (Offlin
 
 	stemSuffix := make(map[string]string)
 	var result OfflineCardResult
-	err := filepath.WalkDir(cardRoot, func(path string, d os.DirEntry, err error) error {
-		// Checked before every entry, so an operator stop
-		// (WithFileBoundaryCancel) or a shutdown ends the walk between
-		// files rather than failing every remaining one.
-		if stop := stopRequested(ctx); stop != nil {
-			return stop
-		}
-		if err != nil {
-			entryErr, fatal := walkEntryError(cardRoot, path, err)
-			if entryErr != nil {
-				result.Files = append(result.Files, OfflineFileResult{SourcePath: path, Err: entryErr})
-			}
-			return fatal
-		}
-		if d.IsDir() {
-			if skip, reason := shouldSkipDir(cardRoot, path); skip {
-				result.Files = append(result.Files, OfflineFileResult{SourcePath: path, Skipped: true, SkipReason: reason})
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if skip, reason := shouldSkipByName(path); skip {
-			result.Files = append(result.Files, OfflineFileResult{
-				SourcePath: path,
-				Skipped:    true,
-				SkipReason: reason,
-			})
-			return nil
-		}
-		if shouldSkipByExtension(e.Ingest.AllowedExtensions, extNoDot(path)) {
-			result.Files = append(result.Files, OfflineFileResult{
-				SourcePath: path,
-				Skipped:    true,
-				SkipReason: fmt.Sprintf("extension %q not in allowedExtensions", extNoDot(path)),
-			})
-			return nil
-		}
-		if err := ctx.Err(); err != nil {
-			return err
-		}
+	err := walkCard(ctx, cardRoot, e.Ingest.AllowedExtensions, func(path string, _ bool) {
 		result.Files = append(result.Files, e.ingestFileOffline(ctx, path, stemSuffix, &dedup, archiveReachable))
-		return nil
+	}, func(path, skipReason string, err error) {
+		result.Files = append(result.Files, OfflineFileResult{
+			SourcePath: path,
+			Skipped:    skipReason != "",
+			SkipReason: skipReason,
+			Err:        err,
+		})
 	})
 	if err != nil {
 		if stopped := walkStopped(ctx, cardRoot, err); stopped != nil {

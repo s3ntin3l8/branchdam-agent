@@ -364,13 +364,15 @@ branchdam-agent ingest -config config.yaml -card /media/$USER/UNTITLED -upload
     memory, and the server buffers a signed body the same way and refuses one over
     `agent.signedMaxBodyBytes` (16 MiB by default) -- which is why its default
     `agent.skipSignaturePaths` exempts `/api/v1/agent/upload`.
-  - **Sidecars** (`.xmp`, `.srt`) are uploaded after every other file of the card, carrying their
-    master's camera model, capture time and final (possibly server-suffixed) stem, so the server's
+  - **Sidecars** (`.xmp`, `.srt`) are handled immediately after their master in all ingest modes.
+    An operator stop lets the current master and its sidecars finish. Parent context cancellation
+    starts no further files. In upload mode, sidecars carry their master's camera model, capture time
+    and final (possibly server-suffixed) stem, so the server's
     naming template puts them next to the master under the master's name -- the server pairs
     XMP and DJI telemetry sidecars only within one directory and stem. The server accepts every
     extension on this endpoint; sent with its own metadata, a sidecar used to land in an
     `unknown_camera` folder, detached. A sidecar whose master failed in the same pass is held
-    back with an error; one with no master on the card is uploaded on its own.
+    back with an error. Orphan sidecars are handled after the walk.
 
 - **Offline Field Ingest (`-offline`)**: Used when disconnected from the server. Writes the local NVMe copy immediately and persists queue state to `queue.db`. On reconnect, `queue-drain` submits `EVENT_NODE_CREATED`, copies files to the archive, and rebases paths.
 

@@ -262,8 +262,8 @@ func isLiveLifecycleState(state string) bool {
 // shouldSkipDir) are not descended at all; each appears once in the
 // result as a Skipped entry naming the directory.
 //
-// Partial-application semantics: ingestFile runs inline inside the
-// WalkDir callback, so by the time anything goes wrong mid-walk, files
+// Partial-application semantics: ingestFile runs inline during the card
+// walk, so by the time anything goes wrong mid-walk, files
 // already visited have already been DualWrite'd and submitted -- side
 // effects are NOT rolled back. An unreadable entry below cardRoot
 // (permission denied on a subdirectory, a flaky card reader) is
@@ -275,9 +275,8 @@ func isLiveLifecycleState(state string) bool {
 // DualWrite/Verify within one buffer of the file in flight); IngestCard
 // then returns the files already processed together with ctx's error. An
 // operator stop requested through WithFileBoundaryCancel also ends the walk
-// before the next entry, returning the partial result with an error
-// wrapping ErrCanceled, but the file in progress when it arrives finishes
-// first (see WithFileBoundaryCancel).
+// after the in-flight file and its sidecars finish, returning the partial
+// result with an error wrapping ErrCanceled (see WithFileBoundaryCancel).
 // Re-running on the same card is always safe (the AlreadyIngested
 // fast-path here; queue.db's BySourcePath check in the offline twin).
 func (e *Engine) IngestCard(ctx context.Context, cardRoot string) (CardResult, error) {
@@ -285,79 +284,36 @@ func (e *Engine) IngestCard(ctx context.Context, cardRoot string) (CardResult, e
 	var dedup dedupState
 	var result CardResult
 	var upload *uploadPass
+	var master *uploadedMaster
 	if e.Ingest.EffectiveUploadStream() {
-		upload = newUploadPass()
-		upload.hold = uploadHoldFrom(ctx)
+		upload = &uploadPass{hold: uploadHoldFrom(ctx)}
 	}
-	err := filepath.WalkDir(cardRoot, func(path string, d os.DirEntry, err error) error {
-		// Checked before every entry, so an operator stop
-		// (WithFileBoundaryCancel) or a shutdown ends the walk between
-		// files rather than failing every remaining one.
-		if stop := stopRequested(ctx); stop != nil {
-			return stop
+	err := walkCard(ctx, cardRoot, e.Ingest.AllowedExtensions, func(path string, attachedSidecar bool) {
+		var fr FileResult
+		switch {
+		case upload == nil:
+			fr = e.ingestFile(ctx, path, stemSuffix, &dedup)
+		case attachedSidecar:
+			fr = e.uploadSidecar(ctx, path, upload, master)
+		case isSidecarExt(extNoDot(path)):
+			fr = e.uploadSidecar(ctx, path, upload, nil)
+		default:
+			fr, master = e.ingestFileUpload(ctx, path, upload)
 		}
-		if err != nil {
-			entryErr, fatal := walkEntryError(cardRoot, path, err)
-			if entryErr != nil {
-				result.Files = append(result.Files, FileResult{SourcePath: path, Err: entryErr})
-			}
-			return fatal
-		}
-		if d.IsDir() {
-			if skip, reason := shouldSkipDir(cardRoot, path); skip {
-				result.Files = append(result.Files, FileResult{SourcePath: path, Skipped: true, SkipReason: reason})
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if skip, reason := shouldSkipByName(path); skip {
-			result.Files = append(result.Files, FileResult{
-				SourcePath: path,
-				Skipped:    true,
-				SkipReason: reason,
-			})
-			return nil
-		}
-		if shouldSkipByExtension(e.Ingest.AllowedExtensions, extNoDot(path)) {
-			result.Files = append(result.Files, FileResult{
-				SourcePath: path,
-				Skipped:    true,
-				SkipReason: fmt.Sprintf("extension %q not in allowedExtensions", extNoDot(path)),
-			})
-			return nil
-		}
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if upload != nil {
-			// uploadStream mode (upload.go): sidecars wait for every
-			// master so they can follow it. checkContentDedup does not
-			// run: the server dedups by the X-Blake3-Hash the upload
-			// carries, computed in flight from the single card read; a
-			// file sent over tus is pre-screened by its full hash first
-			// (tusPreScreen), since tus dedups only at completion.
-			if isSidecarExt(extNoDot(path)) {
-				upload.sidecars = append(upload.sidecars, path)
-				return nil
-			}
-			result.Files = append(result.Files, e.ingestFileUpload(ctx, path, upload))
-			return nil
-		}
-		result.Files = append(result.Files, e.ingestFile(ctx, path, stemSuffix, &dedup))
-		return nil
+		result.Files = append(result.Files, fr)
+	}, func(path, skipReason string, err error) {
+		result.Files = append(result.Files, FileResult{
+			SourcePath: path,
+			Skipped:    skipReason != "",
+			SkipReason: skipReason,
+			Err:        err,
+		})
 	})
 	if err != nil {
 		if stopped := walkStopped(ctx, cardRoot, err); stopped != nil {
 			return result, stopped
 		}
 		return CardResult{}, fmt.Errorf("ingest: walk card root %s: %w", cardRoot, err)
-	}
-	if upload != nil {
-		sidecars, err := e.uploadSidecars(ctx, upload)
-		result.Files = append(result.Files, sidecars...)
-		if err != nil {
-			return result, fmt.Errorf("ingest: card %s: stopped before the remaining sidecars: %w", cardRoot, err)
-		}
 	}
 	return result, nil
 }
