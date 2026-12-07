@@ -151,9 +151,10 @@ func (e *Engine) IngestCardOffline(ctx context.Context, cardRoot string) (Offlin
 
 	stemSuffix := make(map[string]string)
 	var result OfflineCardResult
-	err := walkCard(ctx, cardRoot, e.Ingest.AllowedExtensions, func(path string, _ *uploadedMaster, _ bool) *uploadedMaster {
-		result.Files = append(result.Files, e.ingestFileOffline(ctx, path, stemSuffix, &dedup, archiveReachable))
-		return nil
+	err := walkCard(ctx, cardRoot, e.Ingest.AllowedExtensions, func(path string, master *cardMaster, _ bool) *cardMaster {
+		fr, self := e.ingestFileOffline(ctx, path, master, stemSuffix, &dedup, archiveReachable)
+		result.Files = append(result.Files, fr)
+		return self
 	}, func(path, skipReason string, err error) {
 		result.Files = append(result.Files, OfflineFileResult{
 			SourcePath: path,
@@ -179,8 +180,9 @@ func (e *Engine) IngestCardOffline(ctx context.Context, cardRoot string) (Offlin
 //     recorded size and mtime match the source file as it is now -- a
 //     restart resuming a previously-interrupted run over the same card. If
 //     found, trust it (the row only exists because step 4 below already
-//     completed on the earlier run) and return without touching the
-//     filesystem again. Finished queue rows are kept for months
+//     completed on the earlier run) and return without copying it again
+//     (only a sidecar of it that still needs placing reads its metadata,
+//     through the returned self). Finished queue rows are kept for months
 //     (queue.GCRetention) and cameras restart their file counters after a format, so a path match alone is not
 //     evidence of a resume: a row whose size or mtime differs belongs to a
 //     different file that used to live at this path, and the current file
@@ -228,8 +230,10 @@ func (e *Engine) IngestCardOffline(ctx context.Context, cardRoot string) (Offlin
 // Sidecars (.xmp/.srt) skip step 7 entirely: no NodeCreatedPayload, no
 // EVENT_NODE_CREATED, no rebase -- only the local write and the archive-copy
 // queue row, mirroring IngestCard's sidecar handling.
-func (e *Engine) ingestFileOffline(ctx context.Context, srcPath string, stemSuffix map[string]string, dedup *dedupState, archiveReachable bool) OfflineFileResult {
-	fr := OfflineFileResult{SourcePath: srcPath}
+//
+// master and self are as in ingestFile.
+func (e *Engine) ingestFileOffline(ctx context.Context, srcPath string, master *cardMaster, stemSuffix map[string]string, dedup *dedupState, archiveReachable bool) (fr OfflineFileResult, self *cardMaster) {
+	fr = OfflineFileResult{SourcePath: srcPath}
 
 	ext := extNoDot(srcPath)
 	fr.IsSidecar = isSidecarExt(ext)
@@ -237,7 +241,7 @@ func (e *Engine) ingestFileOffline(ctx context.Context, srcPath string, stemSuff
 	srcInfo, err := os.Stat(srcPath)
 	if err != nil {
 		fr.Err = fmt.Errorf("stat source: %w", err)
-		return fr
+		return fr, self
 	}
 
 	existing, found, err := e.Queue.BySourcePath(ctx, srcPath)
@@ -247,7 +251,7 @@ func (e *Engine) ingestFileOffline(ctx context.Context, srcPath string, stemSuff
 		// file; a false "new" duplicates it). Failing the file keeps the
 		// card from being reported safe to eject.
 		fr.Err = fmt.Errorf("queue lookup by source path: %w", err)
-		return fr
+		return fr, self
 	}
 	if found {
 		if sameSourceFile(existing, srcInfo) {
@@ -255,6 +259,11 @@ func (e *Engine) ingestFileOffline(ctx context.Context, srcPath string, stemSuff
 			fr.Queued = true
 			fr.NodeUUID = existing.NodeUUID
 			fr.LocalPath = existing.LocalPath
+			if !fr.IsSidecar {
+				self = &cardMaster{loadVars: func() TemplateVars {
+					return buildTemplateVars(e.readExif(ctx, srcPath), srcPath, srcInfo.ModTime())
+				}}
+			}
 			fr.Skipped = fr.IsSidecar
 			if fr.IsSidecar {
 				fr.SkipReason = "sidecar file (.xmp/.srt): copied to both destinations eventually, no EVENT_NODE_CREATED submitted"
@@ -262,7 +271,7 @@ func (e *Engine) ingestFileOffline(ctx context.Context, srcPath string, stemSuff
 			if err := e.completeResumedLocalCopy(ctx, srcPath, srcInfo, existing); err != nil {
 				fr.Err = fmt.Errorf("resume: restore local copy %s: %w", existing.LocalPath, err)
 			}
-			return fr
+			return fr, self
 		}
 		slog.Info("ingest: offline queue has a row for this source path with a different size/mtime -- ingesting as a new file",
 			"source", srcPath,
@@ -271,20 +280,13 @@ func (e *Engine) ingestFileOffline(ctx context.Context, srcPath string, stemSuff
 	}
 
 	var exif *ExifResult
-	if e.Exiftool != nil && e.Exiftool.HasExiftool() && !fr.IsSidecar {
-		if res, err := e.Exiftool.Exif(ctx, srcPath); err == nil {
-			exif = res
-		}
-	}
-
-	vars := TemplateVars{OriginalName: filepath.Base(srcPath)}
-	if exif != nil && exif.CapturedAt != nil {
-		vars.CapturedAt = *exif.CapturedAt
+	var vars TemplateVars
+	if fr.IsSidecar {
+		vars = sidecarTemplateVars(srcPath, srcInfo.ModTime(), master)
 	} else {
-		vars.CapturedAt = srcInfo.ModTime()
-	}
-	if exif != nil {
-		vars.CameraModel = exif.CameraModel
+		exif = e.readExif(ctx, srcPath)
+		vars = buildTemplateVars(exif, srcPath, srcInfo.ModTime())
+		self = &cardMaster{vars: vars}
 	}
 
 	stem, _ := splitBase(filepath.Base(srcPath))
@@ -297,7 +299,7 @@ func (e *Engine) ingestFileOffline(ctx context.Context, srcPath string, stemSuff
 	resolution, err := e.resolveOfflineDestination(ctx, vars, srcPath, knownSuffix, archiveReachable)
 	if err != nil {
 		fr.Err = fmt.Errorf("resolve destination: %w", err)
-		return fr
+		return fr, self
 	}
 	if stemSuffix != nil && resolution.Suffix != "" {
 		stemSuffix[stemKey] = resolution.Suffix
@@ -311,7 +313,7 @@ func (e *Engine) ingestFileOffline(ctx context.Context, srcPath string, stemSuff
 	if resolution.AlreadyIngested {
 		fr.Skipped = true
 		fr.SkipReason = "already ingested (identical file exists at destination)"
-		return fr
+		return fr, self
 	}
 
 	// The local copy is written under the agent's own temp name and only
@@ -344,7 +346,7 @@ func (e *Engine) ingestFileOffline(ctx context.Context, srcPath string, stemSuff
 	writeRes, err := WriteLocal(srcPath, tmpLocal, e.progressOpts(ctx, localPath, ProgressPhaseCopying, srcInfo.Size())...)
 	if err != nil {
 		fr.Err = fmt.Errorf("write local copy: %w", err)
-		return fr
+		return fr, self
 	}
 	// Content dedup on the hashes WriteLocal computed in flight (the card
 	// is read once, invariant 1). A confirmed live duplicate returns here,
@@ -355,7 +357,7 @@ func (e *Engine) ingestFileOffline(ctx context.Context, srcPath string, stemSuff
 			fr.Skipped = true
 			fr.SkipReason = skipReason
 			fr.ExistingNodeUUID = existingUUID
-			return fr
+			return fr, self
 		}
 	}
 
@@ -369,18 +371,18 @@ func (e *Engine) ingestFileOffline(ctx context.Context, srcPath string, stemSuff
 	localVerify, err := Verify(tmpLocal, writeRes.FullHash, e.progressOpts(ctx, localPath, ProgressPhaseVerifying, writeRes.SizeBytes)...)
 	if err != nil {
 		fr.Err = fmt.Errorf("verify local copy: %w", err)
-		return fr
+		return fr, self
 	}
 	localVerify.Path = localPath
 	fr.LocalVerify = localVerify
 	if !localVerify.Verified {
 		fr.Err = fmt.Errorf("ingest: local copy verification failed for %s -- safe-eject withheld", srcPath)
-		return fr
+		return fr, self
 	}
 
 	if e.Ingest.RequireUnbuffered && localVerify.Method == VerifyMethodBufferedFloor {
 		fr.Err = fmt.Errorf("ingest: unbuffered verify required by config, but local verify fell back to buffered floor (%s) -- safe-eject withheld", localVerify.Method)
-		return fr
+		return fr, self
 	}
 
 	if fr.IsSidecar {
@@ -389,12 +391,12 @@ func (e *Engine) ingestFileOffline(ctx context.Context, srcPath string, stemSuff
 		archiveContainerPath, cpErr := ToContainerPath(e.Mappings, archivePath)
 		if cpErr != nil {
 			fr.Err = cpErr
-			return fr
+			return fr, self
 		}
 		sidecarUUID, err := e.NewNodeUUID()
 		if err != nil {
 			fr.Err = fmt.Errorf("mint node uuid: %w", err)
-			return fr
+			return fr, self
 		}
 		rec := queue.NewRecord{
 			NodeUUID:             sidecarUUID,
@@ -412,13 +414,13 @@ func (e *Engine) ingestFileOffline(ctx context.Context, srcPath string, stemSuff
 		}
 		if err := e.Queue.InsertPending(ctx, rec); err != nil {
 			fr.Err = err
-			return fr
+			return fr, self
 		}
 		rowInserted = true
 		fr.NodeUUID = rec.NodeUUID
 		fr.Queued = true
 		placeLocal()
-		return fr
+		return fr, self
 	}
 
 	if e.Exiftool != nil && isImageExt(ext) {
@@ -439,19 +441,19 @@ func (e *Engine) ingestFileOffline(ctx context.Context, srcPath string, stemSuff
 	nodeUUID, err := e.NewNodeUUID()
 	if err != nil {
 		fr.Err = fmt.Errorf("mint node uuid: %w", err)
-		return fr
+		return fr, self
 	}
 	fr.NodeUUID = nodeUUID
 
 	archiveContainerPath, err := ToContainerPath(e.Mappings, archivePath)
 	if err != nil {
 		fr.Err = err
-		return fr
+		return fr, self
 	}
 	tier0Path := e.Tier0ContainerRoot
 	if tier0Path == "" {
 		fr.Err = fmt.Errorf("ingest: Engine.Tier0ContainerRoot is empty -- required for offline ingest")
-		return fr
+		return fr, self
 	}
 	tier0ContainerPath := joinContainerPath(tier0Path, relPath)
 
@@ -486,7 +488,7 @@ func (e *Engine) ingestFileOffline(ctx context.Context, srcPath string, stemSuff
 	payloadJSON, err := json.Marshal(payload)
 	if err != nil {
 		fr.Err = fmt.Errorf("marshal node created payload: %w", err)
-		return fr
+		return fr, self
 	}
 
 	eventUUID := e.mintEventUUID()
@@ -513,12 +515,12 @@ func (e *Engine) ingestFileOffline(ctx context.Context, srcPath string, stemSuff
 	// function's doc comment -- no network call happens before it.
 	if err := e.Queue.InsertPending(ctx, rec); err != nil {
 		fr.Err = err
-		return fr
+		return fr, self
 	}
 	rowInserted = true
 	fr.Queued = true
 	if !placeLocal() {
-		return fr
+		return fr, self
 	}
 
 	// Opportunistic fast path, strictly best-effort: failure here changes
@@ -531,7 +533,7 @@ func (e *Engine) ingestFileOffline(ctx context.Context, srcPath string, stemSuff
 		}
 	}
 
-	return fr
+	return fr, self
 }
 
 // sameSourceFile reports whether rec (the newest queue.db row recorded for

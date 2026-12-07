@@ -41,6 +41,20 @@ func buildTemplateVars(exif *ExifResult, srcPath string, modTime time.Time) Temp
 	return vars
 }
 
+// sidecarTemplateVars is a sidecar's template input in every ingest mode:
+// its own name, with its master's camera model and capture time (the
+// master's mtime when it has none), so both render into one directory. A
+// sidecar without a master renders from its own mtime.
+func sidecarTemplateVars(srcPath string, modTime time.Time, master *cardMaster) TemplateVars {
+	vars := buildTemplateVars(nil, srcPath, modTime)
+	if master != nil {
+		mv := master.templateVars()
+		vars.CameraModel = mv.CameraModel
+		vars.CapturedAt = mv.CapturedAt
+	}
+	return vars
+}
+
 // splitBase splits a filename into its stem and extension (without dot).
 // If the filename has no extension (or is a dotfile with no additional extension),
 // stem is the full name and ext is empty.
