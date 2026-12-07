@@ -3331,14 +3331,23 @@ func TestFormatTooltipBusyWithProgress(t *testing.T) {
 		t.Errorf("FormatTooltip with RunProgress=nil got %q, want no speed or ETA", gotNoRun)
 	}
 
-	// BytesDone == BytesTotal and BytesTotal == 0 -> no negative ETA or div-by-zero.
-	rpDone := ingest.RunProgress{FilesDone: 1, FilesTotal: 1, BytesDone: 100, BytesTotal: 100, BytesWorked: 100, StartedAt: startedAt}
-	if gotDone := FormatTooltip(Status{Busy: true, BusyCard: "/Volumes/CANON R5", RunProgress: &rpDone}); strings.Contains(gotDone, "-") {
-		t.Errorf("FormatTooltip when done got %q, unexpected negative value", gotDone)
+	// BytesDone == BytesTotal and BytesTotal == 0 -> no negative ETA, exact rendering, and 100% when all zero-byte files are done.
+	rpDone := ingest.RunProgress{FilesDone: 1, FilesTotal: 1, BytesDone: 100, BytesTotal: 100, BytesWorked: 0, StartedAt: startedAt}
+	if gotDone, wantDone := FormatTooltip(Status{Busy: true, BusyCard: "/Volumes/CANON R5", RunProgress: &rpDone}), "Ingesting CANON R5: 1/1 files \u2014 100 B / 100 B (100%)"; gotDone != wantDone {
+		t.Errorf("FormatTooltip when done = %q, want %q", gotDone, wantDone)
+	}
+	rpDoneWorked := ingest.RunProgress{FilesDone: 1, FilesTotal: 1, BytesDone: 100, BytesTotal: 100, BytesWorked: 100, StartedAt: startedAt}
+	gotDoneWorked := FormatTooltip(Status{Busy: true, BusyCard: "/Volumes/CANON R5", RunProgress: &rpDoneWorked})
+	if !strings.HasPrefix(gotDoneWorked, "Ingesting CANON R5: 1/1 files \u2014 100 B / 100 B (100%, ") || !strings.HasSuffix(gotDoneWorked, " B/s)") || strings.Contains(gotDoneWorked, "~") {
+		t.Errorf("FormatTooltip when done with speed = %q, want 100%% with speed and no ETA", gotDoneWorked)
+	}
+	rpZeroBytesDone := ingest.RunProgress{FilesDone: 10, FilesTotal: 10, BytesDone: 0, BytesTotal: 0, BytesWorked: 0, StartedAt: startedAt}
+	if gotZeroBytesDone, wantZeroBytesDone := FormatTooltip(Status{Busy: true, BusyCard: "/Volumes/CANON R5", RunProgress: &rpZeroBytesDone}), "Ingesting CANON R5: 10/10 files \u2014 0 B / 0 B (100%)"; gotZeroBytesDone != wantZeroBytesDone {
+		t.Errorf("FormatTooltip when zero-byte card done = %q, want %q", gotZeroBytesDone, wantZeroBytesDone)
 	}
 	rpEmpty := ingest.RunProgress{FilesDone: 0, FilesTotal: 0, BytesDone: 0, BytesTotal: 0, BytesWorked: 0, StartedAt: startedAt}
-	if gotEmpty := FormatTooltip(Status{Busy: true, BusyCard: "/Volumes/CANON R5", RunProgress: &rpEmpty}); !strings.Contains(gotEmpty, "0/0 files") {
-		t.Errorf("FormatTooltip when empty got %q, want 0/0 files", gotEmpty)
+	if gotEmpty, wantEmpty := FormatTooltip(Status{Busy: true, BusyCard: "/Volumes/CANON R5", RunProgress: &rpEmpty}), "Ingesting CANON R5: 0/0 files \u2014 0 B / 0 B (0%)"; gotEmpty != wantEmpty {
+		t.Errorf("FormatTooltip when empty = %q, want %q", gotEmpty, wantEmpty)
 	}
 }
 

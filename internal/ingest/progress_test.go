@@ -478,17 +478,44 @@ func TestRunProgressEdgeCasesAndConcurrency(t *testing.T) {
 	})
 	rt.emitInitial()
 	rt.startFile("/card/a.jpg", 3)
+	tokA := rt.currentToken()
 	var wg sync.WaitGroup
 	for i := 0; i < 4; i++ {
 		wg.Add(1)
 		go func(pass int) {
 			defer wg.Done()
-			rt.onPassBytes(pass%3, 500) // larger than counted 100 bytes
+			rt.onPassBytes(tokA, pass%3, 500) // larger than counted 100 bytes
 		}(i)
 	}
 	wg.Wait()
 	rt.finishFile()
 	assertRunProgressInvariants(t, events, 1, 100)
+
+	// A straggler sample from file A arriving after finishFile (and after file B's
+	// startFile) must not credit BytesWorked to file B.
+	var stragglerEvents []RunProgress
+	rt2 := newRunTracker(func(rp RunProgress) {
+		stragglerEvents = append(stragglerEvents, rp)
+	}, time.Now(), cardCounts{
+		files: 2,
+		bytes: 300,
+		sizes: map[string]int64{"/card/a.jpg": 100, "/card/b.jpg": 200},
+	})
+	rt2.startFile("/card/a.jpg", 3)
+	tok1 := rt2.currentToken()
+	rt2.onPassBytes(tok1, 0, 100)
+	rt2.finishFile()
+	// Between files: straggler is ignored.
+	rt2.onPassBytes(tok1, 2, 100)
+	// Next file starts, completes without reading bytes (e.g. skipped/deferred):
+	// straggler from tok1 must not mark file B as worked.
+	rt2.startFile("/card/b.jpg", 3)
+	rt2.onPassBytes(tok1, 2, 100)
+	rt2.finishFile()
+	last := stragglerEvents[len(stragglerEvents)-1]
+	if last.BytesWorked != 100 || last.BytesDone != 300 {
+		t.Fatalf("straggler sample leaked into next file: got BytesDone=%d BytesWorked=%d, want (300, 100)", last.BytesDone, last.BytesWorked)
+	}
 }
 
 func assertRunProgressInvariants(t *testing.T, events []RunProgress, wantFiles int, wantBytes int64) {

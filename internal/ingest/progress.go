@@ -52,6 +52,7 @@ type RunProgress struct {
 // use: upload readers may be read on a different goroutine than the ingest
 // walk.
 type runTracker struct {
+	emitMu               sync.Mutex
 	mu                   sync.Mutex
 	emit                 func(RunProgress)
 	startedAt            time.Time
@@ -64,6 +65,8 @@ type runTracker struct {
 	bytesDone            int64
 	bytesWorked          int64
 
+	fileSeq      uint64
+	fileActive   bool
 	fileSize     int64
 	filePasses   int
 	fileWorked   bool
@@ -115,6 +118,9 @@ func (t *runTracker) emitInitial() {
 	if t == nil {
 		return
 	}
+	t.emitMu.Lock()
+	defer t.emitMu.Unlock()
+
 	t.mu.Lock()
 	snap := t.snapshotLocked()
 	t.mu.Unlock()
@@ -129,6 +135,8 @@ func (t *runTracker) startFile(path string, passes int) {
 		passes = 1
 	}
 	t.mu.Lock()
+	t.fileSeq++
+	t.fileActive = true
 	t.fileSize = t.sizes[path]
 	t.filePasses = passes
 	t.fileWorked = false
@@ -136,11 +144,30 @@ func (t *runTracker) startFile(path string, passes int) {
 	t.mu.Unlock()
 }
 
-func (t *runTracker) onPassBytes(passIdx int, n int64) {
+func (t *runTracker) currentToken() uint64 {
+	if t == nil {
+		return 0
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if !t.fileActive {
+		return 0
+	}
+	return t.fileSeq
+}
+
+func (t *runTracker) onPassBytes(fileToken uint64, passIdx int, n int64) {
 	if t == nil {
 		return
 	}
+	t.emitMu.Lock()
+	defer t.emitMu.Unlock()
+
 	t.mu.Lock()
+	if !t.fileActive || fileToken == 0 || fileToken != t.fileSeq {
+		t.mu.Unlock()
+		return
+	}
 	if n > 0 {
 		t.fileWorked = true
 	}
@@ -174,6 +201,9 @@ func (t *runTracker) finishFile() {
 	if t == nil {
 		return
 	}
+	t.emitMu.Lock()
+	defer t.emitMu.Unlock()
+
 	t.mu.Lock()
 	if t.filesDone < t.filesTotal {
 		t.filesDone++
@@ -188,6 +218,7 @@ func (t *runTracker) finishFile() {
 			t.completedBytesWorked = t.bytesTotal
 		}
 	}
+	t.fileActive = false
 	t.fileInFlight = 0
 	t.fileWorked = false
 	t.fileSize = 0

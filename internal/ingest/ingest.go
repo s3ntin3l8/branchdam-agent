@@ -151,11 +151,12 @@ func (e *Engine) progressOptsPass(ctx context.Context, path string, phase Progre
 	if e.Progress == nil && rt == nil {
 		return opts
 	}
+	fileToken := rt.currentToken()
 	return append(opts, WithProgress(func(n int64) {
 		if e.Progress != nil {
 			e.Progress(ProgressEvent{Path: path, Phase: phase, BytesDone: n, TotalBytes: total})
 		}
-		rt.onPassBytes(passIdx, n)
+		rt.onPassBytes(fileToken, passIdx, n)
 	}))
 }
 

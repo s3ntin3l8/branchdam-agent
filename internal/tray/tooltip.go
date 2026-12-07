@@ -93,6 +93,8 @@ func FormatIngestProgress(cardPath string, p *ingest.ProgressEvent, rp *ingest.R
 			if pct < 0 {
 				pct = 0
 			}
+		} else if rp.FilesTotal > 0 && rp.FilesDone >= rp.FilesTotal {
+			pct = 100
 		}
 
 		var speedStr, etaStr string
