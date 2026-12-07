@@ -227,3 +227,19 @@ func TestUploadSendsEncoderCameraModel(t *testing.T) {
 		})
 	}
 }
+
+// A tag value reaches the X-Camera-Model header, where a control character
+// would fail the request.
+func TestUploadCameraModelIsHeaderSafe(t *testing.T) {
+	for in, want := range map[string]string{
+		"NEO2":                  "NEO2",
+		"Osmo Action 4":         "Osmo Action 4",
+		"a/b\\c..d":             "a_b_c_d",
+		"a\r\nX-Evil: 1":        "a__X-Evil: 1",
+		"a\tb\x00c\x7fd\u0085e": "a_b_c_d_e",
+	} {
+		if got := uploadCameraModel(in); got != want {
+			t.Errorf("uploadCameraModel(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

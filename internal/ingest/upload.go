@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync/atomic"
+	"unicode"
 
 	"github.com/s3ntin3l8/branchdam-agent/internal/branchdam"
 	"github.com/s3ntin3l8/branchdam-agent/internal/config"
@@ -164,6 +165,18 @@ func (m *cardMaster) templateVars() TemplateVars {
 // camera model.
 var uploadCameraModelReplacer = strings.NewReplacer("..", "_", "/", "_", "\\", "_")
 
+// uploadCameraModel makes a tag value safe to send: besides what the
+// endpoint rejects, a control character would fail the whole request as an
+// invalid X-Camera-Model header.
+func uploadCameraModel(model string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return '_'
+		}
+		return r
+	}, uploadCameraModelReplacer.Replace(model))
+}
+
 // uploadItem is one file's upload-mode input.
 type uploadItem struct {
 	srcPath          string
@@ -214,7 +227,7 @@ func (e *Engine) ingestFileUpload(ctx context.Context, srcPath string, pass *upl
 	}
 	var cameraModel string
 	if exif != nil {
-		cameraModel = uploadCameraModelReplacer.Replace(exif.CameraModel)
+		cameraModel = uploadCameraModel(exif.CameraModel)
 	}
 
 	vars := buildTemplateVars(exif, srcPath, srcInfo.ModTime())
