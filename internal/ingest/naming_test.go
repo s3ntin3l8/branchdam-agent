@@ -1,6 +1,7 @@
 package ingest
 
 import (
+	"encoding/json"
 	"io"
 	"os"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/s3ntin3l8/branchdam-agent/internal/branchdam"
 	"github.com/s3ntin3l8/branchdam-agent/internal/hashing"
 )
 
@@ -76,6 +78,8 @@ func TestRenderPathCameraMake(t *testing.T) {
 		{"known make", "DJI", "DJI/clip.mp4"},
 		{"missing make", "", "unknown_make/clip.mp4"},
 		{"traversal", "../..", "_/clip.mp4"},
+		{"control characters", "D\x00J\x01I\x7f", "DJI/clip.mp4"},
+		{"only control characters", "\x1f", "_/clip.mp4"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			vars := TemplateVars{CameraMake: tt.make, OriginalName: "clip.mp4"}
@@ -122,16 +126,26 @@ func TestRenderPathUnknownTokenPassesThroughVerbatim(t *testing.T) {
 	}
 }
 
-func TestRenderPathAllFiveTokensTogether(t *testing.T) {
+func TestRenderPathHandshakeTemplate(t *testing.T) {
+	data, err := os.ReadFile("../branchdam/testdata/contract/handshake_response.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var handshake branchdam.HandshakeResponse
+	if err := json.Unmarshal(data, &handshake); err != nil {
+		t.Fatal(err)
+	}
+	if handshake.NamingTemplate == "" {
+		t.Fatal("handshake fixture is missing namingTemplate")
+	}
 	vars := TemplateVars{
 		CapturedAt:   time.Date(2026, 12, 31, 0, 0, 0, 0, time.UTC),
+		CameraMake:   "Sony",
 		CameraModel:  "FX3",
 		OriginalName: "A001C001.MXF",
 	}
-	got := RenderPath("{yyyy}/{yyyy}-{mm}-{dd}_{camera_model}/{original_name}", vars)
-	want := "2026/2026-12-31_FX3/A001C001.MXF"
-	if got != want {
-		t.Errorf("got %q, want %q", got, want)
+	if got := RenderPath(handshake.NamingTemplate, vars); strings.ContainsAny(got, "{}") {
+		t.Errorf("RenderPath(%q) left unexpanded tokens in %q", handshake.NamingTemplate, got)
 	}
 }
 

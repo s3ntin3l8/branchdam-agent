@@ -83,9 +83,20 @@ func SuffixedFilename(original, suffix string) string {
 	return original[:dot] + suffix + original[dot:]
 }
 
-// sanitizeSegment replaces path separators and other characters that would
-// either escape the destination root or produce an invalid path component
-// on Windows (the plan's stated second target platform) with "_", then runs
+var segmentReplacer = func() *strings.Replacer {
+	pairs := []string{
+		"/", "_", "\\", "_", ":", "_", "*", "_", "?", "_",
+		"\"", "_", "<", "_", ">", "_", "|", "_", "\x7f", "",
+	}
+	for control := byte(0); control < 0x20; control++ {
+		pairs = append(pairs, string(control), "")
+	}
+	return strings.NewReplacer(pairs...)
+}()
+
+// sanitizeSegment strips ASCII control characters and replaces path separators
+// and other characters that could escape the destination root or produce an
+// invalid Windows path component with "_", then runs
 // filepath.Clean on the result and rejects any segment that would resolve
 // to ".", "..", or that still contains a literal ".." substring by
 // returning a literal "_" instead. The Clean + reject pass is what
@@ -98,11 +109,7 @@ func sanitizeSegment(s string) string {
 	if s == "" {
 		return s
 	}
-	replacer := strings.NewReplacer(
-		"/", "_", "\\", "_", ":", "_", "*", "_", "?", "_",
-		"\"", "_", "<", "_", ">", "_", "|", "_",
-	)
-	cleaned := filepath.Clean(replacer.Replace(s))
+	cleaned := filepath.Clean(segmentReplacer.Replace(s))
 	// filepath.Clean only resolves ".." in path context (with separators).
 	// After the slash-replacement above, any ".." that remains is a
 	// literal substring inside an otherwise-safe segment, so reject it
