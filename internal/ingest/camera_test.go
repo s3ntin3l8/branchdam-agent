@@ -72,6 +72,9 @@ func TestExifReadsDJIEncoderWithRealExiftool(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Exif: %v", err)
 	}
+	if res.CameraMake != "DJI" {
+		t.Errorf("CameraMake = %q, want DJI", res.CameraMake)
+	}
 	if res.CameraModel != "NEO2" {
 		t.Errorf("CameraModel = %q, want NEO2", res.CameraModel)
 	}
@@ -104,7 +107,11 @@ var cardModes = []struct {
 			if f.Err != nil {
 				t.Fatalf("%s: %v", f.SourcePath, f.Err)
 			}
-			paths[filepath.Base(f.SourcePath)] = relTo(t, e.Ingest.LocalEditRoot, f.LocalPath)
+			localRel := relTo(t, e.Ingest.LocalEditRoot, f.LocalPath)
+			if archiveRel := relTo(t, e.Ingest.ArchiveRoot, f.ArchivePath); archiveRel != localRel {
+				t.Errorf("%s: archive path %q differs from local path %q", f.SourcePath, archiveRel, localRel)
+			}
+			paths[filepath.Base(f.SourcePath)] = localRel
 		}
 		return paths
 	}},
@@ -140,11 +147,12 @@ func relTo(t *testing.T, root, path string) string {
 
 func TestSidecarLandsWithItsMaster(t *testing.T) {
 	cases := []struct {
-		name, master, sidecar, exif, dir string
+		name, master, sidecar, exif, template, dir string
 	}{
-		{"camera from exiftool", "DJI_0001.MP4", "DJI_0001.SRT", neo2Row, "2026/2026-03-10_NEO2/"},
-		{"no exiftool", "DJI_0001.MP4", "DJI_0001.SRT", "", "2026/2026-03-10_unknown_camera/"},
-		{"sidecar sorts first", "IMG_0001.mov", "IMG_0001.XMP", neo2Row, "2026/2026-03-10_NEO2/"},
+		{"camera from exiftool", "DJI_0001.MP4", "DJI_0001.SRT", neo2Row, DefaultPathTemplate, "2026/2026-03-10_NEO2/"},
+		{"no exiftool", "DJI_0001.MP4", "DJI_0001.SRT", "", DefaultPathTemplate, "2026/2026-03-10_unknown_camera/"},
+		{"sidecar sorts first", "IMG_0001.mov", "IMG_0001.XMP", neo2Row, DefaultPathTemplate, "2026/2026-03-10_NEO2/"},
+		{"camera make from encoder", "DJI_0001.MP4", "DJI_0001.SRT", neo2Row, "{camera_make}/{original_name}", "DJI/"},
 	}
 	for _, mode := range cardModes {
 		for _, c := range cases {
@@ -152,6 +160,7 @@ func TestSidecarLandsWithItsMaster(t *testing.T) {
 				card := t.TempDir()
 				writeMasterAndSidecar(t, card, c.master, c.sidecar)
 				got := mode.ingest(t, card, func(e *Engine) {
+					e.Ingest.PathTemplate = c.template
 					if c.exif != "" {
 						useFakeExiftool(t, e, c.exif)
 					}
@@ -222,6 +231,43 @@ func TestUploadSendsEncoderCameraModel(t *testing.T) {
 				want := "2026/" + c.want + "/" + filepath.Base(f.SourcePath)
 				if f.Err != nil || relTo(t, local, f.LocalPath) != want {
 					t.Errorf("%s: LocalPath = %q, err %v; want %q", f.SourcePath, f.LocalPath, f.Err, want)
+				}
+			}
+		})
+	}
+}
+
+func TestUploadPlacesLocalCopiesUnderCameraMake(t *testing.T) {
+	for _, deferred := range []bool{false, true} {
+		name := "without server relativePath"
+		if deferred {
+			name = "deferred"
+		}
+		t.Run(name, func(t *testing.T) {
+			card, local := t.TempDir(), t.TempDir()
+			const master, sidecar = "DJI_0001.MP4", "DJI_0001.SRT"
+			writeMasterAndSidecar(t, card, master, sidecar)
+			u := &recordingUploader{relPath: func(branchdam.UploadOptions) string { return "" }}
+			e := newUploadEngine(u, local)
+			e.Ingest.PathTemplate = "{camera_make}/{original_name}"
+			e.Ingest.PauseUploadOnMetered = deferred
+			e.IsMetered = func() (bool, error) { return deferred, nil }
+			useFakeExiftool(t, e, neo2Row)
+
+			res, err := e.IngestCard(context.Background(), card)
+			if err != nil {
+				t.Fatalf("IngestCard: %v", err)
+			}
+			if len(res.Files) != 2 {
+				t.Fatalf("ingest results = %d, want 2", len(res.Files))
+			}
+			for _, f := range res.Files {
+				want := filepath.Join(local, "DJI", filepath.Base(f.SourcePath))
+				if f.Err != nil || f.LocalPath != want || f.Deferred != deferred {
+					t.Errorf("%s: LocalPath = %q, Deferred = %v, err = %v; want %q, Deferred = %v", f.SourcePath, f.LocalPath, f.Deferred, f.Err, want, deferred)
+				}
+				if _, err := os.Stat(want); err != nil {
+					t.Error(err)
 				}
 			}
 		})
