@@ -268,6 +268,44 @@ func (u UpdateStatus) Note() string {
 	}
 }
 
+// RunProgress extends ingest.RunProgress with the 1-based card position
+// within a multi-card batch (1 of 1 for a single-card ingest).
+type RunProgress struct {
+	ingest.RunProgress
+	CardIndex int `json:"cardIndex"`
+	CardCount int `json:"cardCount"`
+}
+
+// CardPosition identifies which card of a batch is being ingested (1-based).
+type CardPosition struct {
+	Index int
+	Count int
+}
+
+type cardPositionKey struct{}
+
+// WithCardPosition returns a context carrying the 1-based card position
+// (index of count) for Runner.triggerIngest. Values with index < 1,
+// count < 1, or index > count fall back to 1 of 1 when read.
+func WithCardPosition(ctx context.Context, index, count int) context.Context {
+	return context.WithValue(ctx, cardPositionKey{}, CardPosition{Index: index, Count: count})
+}
+
+func cardPositionFrom(ctx context.Context) CardPosition {
+	if ctx != nil {
+		if pos, ok := ctx.Value(cardPositionKey{}).(CardPosition); ok && pos.Index >= 1 && pos.Count >= 1 && pos.Index <= pos.Count {
+			return pos
+		}
+	}
+	return CardPosition{Index: 1, Count: 1}
+}
+
+// CardPositionOf returns the card position attached by WithCardPosition, or
+// 1 of 1 when unset or invalid -- for a fake Actions or Ingester in tests.
+func CardPositionOf(ctx context.Context) CardPosition {
+	return cardPositionFrom(ctx)
+}
+
 // Status is the full snapshot the embedded status page and the tray menu
 // both render from. QueueStatus replaced the M2-era QueueStatusStub in
 // issue #32 -- see that type's own doc comment for the
@@ -298,8 +336,8 @@ type Status struct {
 	IngestProgress *ingest.ProgressEvent `json:"ingestProgress,omitempty"`
 	// RunProgress is the overall run-level progress from an in-flight
 	// ingest (files done/total, source bytes done/total, worked bytes, start
-	// time), or nil when idle.
-	RunProgress *ingest.RunProgress `json:"runProgress,omitempty"`
+	// time, and 1-based card position), or nil when idle.
+	RunProgress *RunProgress `json:"runProgress,omitempty"`
 	// IngestCancelRequested is true once Runner.CancelIngest has asked the
 	// in-flight ingest to stop; it is still finishing its current file.
 	IngestCancelRequested bool `json:"ingestCancelRequested,omitempty"`
@@ -503,7 +541,7 @@ type Runner struct {
 	lastProgress atomic.Pointer[ingest.ProgressEvent]
 	// lastRunProgress records the most recent overall-run progress snapshot
 	// from an in-flight ingest; cleared at start and end of each run.
-	lastRunProgress atomic.Pointer[ingest.RunProgress]
+	lastRunProgress atomic.Pointer[RunProgress]
 
 	// queueReader/drainer/pruner are nil-able (issue #32): nil means "not
 	// configured" (no offline.queueDbPath, or prune.enabled is false),
@@ -676,7 +714,7 @@ func NewRunner(ingester Ingester, watchDirs []string, scratchDir string) *Runner
 		hookState:        map[HookID]*HookState{},
 		ejectFn:          eject.Eject,
 	}
-	r.wireProgress(ingester)
+	r.wireProgress(ingester, CardPosition{Index: 1, Count: 1})
 	return r
 }
 
@@ -785,7 +823,7 @@ func (r *Runner) offerCardsHeldDuringPause() {
 			if r.paused.Load() && r.holdPausedInserts(ingest.Diff{Inserted: offer[i:]}) {
 				return
 			}
-			r.TriggerDetectedIngest(ctx, v)
+			r.TriggerDetectedIngest(WithCardPosition(ctx, i+1, len(offer)), v)
 			r.mu.Lock()
 			cb := r.onCardIngested
 			r.mu.Unlock()
@@ -1096,7 +1134,7 @@ func (r *Runner) triggerIngest(ctx context.Context, cardPath string, isDetection
 		r.mu.Unlock()
 		stop()
 	}()
-	r.wireProgress(ingester)
+	r.wireProgress(ingester, cardPositionFrom(ctx))
 
 	// A stopped walk returns its partial result alongside the error, so
 	// the files are counted whether or not err is set (every other error
@@ -2125,8 +2163,8 @@ func (r *Runner) ReconfigureDetector(ctx context.Context, roots []string) {
 			if r.holdPausedInserts(diff) {
 				return
 			}
-			for _, path := range diff.Inserted {
-				r.TriggerDetectedIngest(dctx, path)
+			for i, path := range diff.Inserted {
+				r.TriggerDetectedIngest(WithCardPosition(dctx, i+1, len(diff.Inserted)), path)
 				r.mu.Lock()
 				cb := r.onCardIngested
 				r.mu.Unlock()
@@ -2320,7 +2358,7 @@ func (r *Runner) applyPendingReconfigAndUnlock() {
 	old := r.ingester
 	rootsChanged := !slices.Equal(r.watchDirs, p.watchDirs)
 	r.ingester = p.ingester
-	r.wireProgress(p.ingester)
+	r.wireProgress(p.ingester, CardPosition{Index: 1, Count: 1})
 	r.scratchDir = p.scratchDir
 	if m := p.modes; m != nil {
 		r.archiveRoot = m.Root
@@ -2379,14 +2417,18 @@ func (r *Runner) CloseIngester() {
 
 // wireProgress connects the Runner's progress callbacks to the underlying
 // Engine if ingester is an *ingest.Engine.
-func (r *Runner) wireProgress(ingester Ingester) {
+func (r *Runner) wireProgress(ingester Ingester, pos CardPosition) {
 	if eng, ok := ingester.(*ingest.Engine); ok && eng != nil {
 		eng.Progress = func(e ingest.ProgressEvent) {
 			ev := e
 			r.lastProgress.Store(&ev)
 		}
 		eng.RunProgress = func(p ingest.RunProgress) {
-			rp := p
+			rp := RunProgress{
+				RunProgress: p,
+				CardIndex:   pos.Index,
+				CardCount:   pos.Count,
+			}
 			r.lastRunProgress.Store(&rp)
 		}
 	}
@@ -2400,7 +2442,7 @@ func (r *Runner) SetProgress(ev *ingest.ProgressEvent) {
 
 // SetRunProgress records an overall-run ingest progress snapshot (used by
 // tests and progress observers).
-func (r *Runner) SetRunProgress(rp *ingest.RunProgress) {
+func (r *Runner) SetRunProgress(rp *RunProgress) {
 	r.lastRunProgress.Store(rp)
 }
 
@@ -2622,7 +2664,7 @@ func (r *Runner) Status(selfUpdate UpdateStatus) Status {
 	r.mu.Unlock()
 
 	var prog *ingest.ProgressEvent
-	var runProg *ingest.RunProgress
+	var runProg *RunProgress
 	if busy {
 		prog = r.lastProgress.Load()
 		runProg = r.lastRunProgress.Load()

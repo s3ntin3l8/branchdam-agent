@@ -1158,7 +1158,7 @@ func (s *StatusServer) handleActionIngestStart(w http.ResponseWriter, r *http.Re
 			// CancelIngest can't reach it (and an update's restart would
 			// drop it). The window shows the batch as finished and the
 			// operator can start it again.
-			sum := s.Actions.TriggerIngestNoWait(ctx, p)
+			sum := s.Actions.TriggerIngestNoWait(WithCardPosition(ctx, i+1, len(paths)), p)
 			if errors.Is(sum.Err, ErrGateBusy) {
 				// TriggerIngestNoWait has already notified the operator.
 				log.Printf("tray: ingest-start: batch stopped, %d of %d volumes not ingested: %v", len(paths)-i, len(paths), ErrGateBusy)

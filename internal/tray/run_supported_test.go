@@ -49,9 +49,11 @@ func TestSummarizeBusyShowsRunProgressFiles(t *testing.T) {
 	st := Status{
 		Busy:     true,
 		BusyCard: "/Volumes/CARD",
-		RunProgress: &ingest.RunProgress{
-			FilesDone:  3,
-			FilesTotal: 10,
+		RunProgress: &RunProgress{
+			RunProgress: ingest.RunProgress{
+				FilesDone:  3,
+				FilesTotal: 10,
+			},
 		},
 	}
 	if got := summarize(st); got != "ingesting /Volumes/CARD (3/10 files)..." {

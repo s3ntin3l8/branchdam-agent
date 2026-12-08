@@ -3159,13 +3159,17 @@ func TestRunnerIngestProgressRecordedAndCleared(t *testing.T) {
 		BytesDone:  2469606195,
 		TotalBytes: 8697308774,
 	}
-	rp := ingest.RunProgress{
-		FilesDone:   2,
-		FilesTotal:  5,
-		BytesDone:   2469606195,
-		BytesTotal:  8697308774,
-		BytesWorked: 2469606195,
-		StartedAt:   time.Now().Add(-5 * time.Second),
+	rp := RunProgress{
+		RunProgress: ingest.RunProgress{
+			FilesDone:   2,
+			FilesTotal:  5,
+			BytesDone:   2469606195,
+			BytesTotal:  8697308774,
+			BytesWorked: 2469606195,
+			StartedAt:   time.Now().Add(-5 * time.Second),
+		},
+		CardIndex: 1,
+		CardCount: 1,
 	}
 	r.SetProgress(&ev)
 	r.SetRunProgress(&rp)
@@ -3245,7 +3249,7 @@ func TestRunnerRealEngineRunProgressRecordedAndCleared(t *testing.T) {
 		<-done
 		t.Fatal("expected Status().RunProgress non-nil during real engine ingest")
 	}
-	if st.RunProgress.FilesTotal != 1 || st.RunProgress.BytesTotal != int64(len("payload-bytes")) {
+	if st.RunProgress.FilesTotal != 1 || st.RunProgress.BytesTotal != int64(len("payload-bytes")) || st.RunProgress.CardIndex != 1 || st.RunProgress.CardCount != 1 {
 		t.Errorf("unexpected in-flight RunProgress: %+v", st.RunProgress)
 	}
 
@@ -3283,13 +3287,15 @@ func TestFormatTooltipBusyWithProgress(t *testing.T) {
 		BytesDone:  50 * 1024 * 1024,
 		TotalBytes: 100 * 1024 * 1024,
 	}
-	rp := ingest.RunProgress{
-		FilesDone:   3,
-		FilesTotal:  10,
-		BytesDone:   500 * 1024 * 1024,  // 500 MB (several files in)
-		BytesTotal:  1000 * 1024 * 1024, // 1000 MB
-		BytesWorked: 500 * 1024 * 1024,  // 500 MB in 10s -> ~50 MB/s, ETA ~10s
-		StartedAt:   startedAt,
+	rp := RunProgress{
+		RunProgress: ingest.RunProgress{
+			FilesDone:   3,
+			FilesTotal:  10,
+			BytesDone:   500 * 1024 * 1024,  // 500 MB (several files in)
+			BytesTotal:  1000 * 1024 * 1024, // 1000 MB
+			BytesWorked: 500 * 1024 * 1024,  // 500 MB in 10s -> ~50 MB/s, ETA ~10s
+			StartedAt:   startedAt,
+		},
 	}
 	st := Status{
 		Busy:           true,
@@ -3332,20 +3338,20 @@ func TestFormatTooltipBusyWithProgress(t *testing.T) {
 	}
 
 	// BytesDone == BytesTotal and BytesTotal == 0 -> no negative ETA, exact rendering, and 100% when all zero-byte files are done.
-	rpDone := ingest.RunProgress{FilesDone: 1, FilesTotal: 1, BytesDone: 100, BytesTotal: 100, BytesWorked: 0, StartedAt: startedAt}
+	rpDone := RunProgress{RunProgress: ingest.RunProgress{FilesDone: 1, FilesTotal: 1, BytesDone: 100, BytesTotal: 100, BytesWorked: 0, StartedAt: startedAt}}
 	if gotDone, wantDone := FormatTooltip(Status{Busy: true, BusyCard: "/Volumes/CANON R5", RunProgress: &rpDone}), "Ingesting CANON R5: 1/1 files \u2014 100 B / 100 B (100%)"; gotDone != wantDone {
 		t.Errorf("FormatTooltip when done = %q, want %q", gotDone, wantDone)
 	}
-	rpDoneWorked := ingest.RunProgress{FilesDone: 1, FilesTotal: 1, BytesDone: 100, BytesTotal: 100, BytesWorked: 100, StartedAt: startedAt}
+	rpDoneWorked := RunProgress{RunProgress: ingest.RunProgress{FilesDone: 1, FilesTotal: 1, BytesDone: 100, BytesTotal: 100, BytesWorked: 100, StartedAt: startedAt}}
 	gotDoneWorked := FormatTooltip(Status{Busy: true, BusyCard: "/Volumes/CANON R5", RunProgress: &rpDoneWorked})
 	if !strings.HasPrefix(gotDoneWorked, "Ingesting CANON R5: 1/1 files \u2014 100 B / 100 B (100%, ") || !strings.HasSuffix(gotDoneWorked, " B/s)") || strings.Contains(gotDoneWorked, "~") {
 		t.Errorf("FormatTooltip when done with speed = %q, want 100%% with speed and no ETA", gotDoneWorked)
 	}
-	rpZeroBytesDone := ingest.RunProgress{FilesDone: 10, FilesTotal: 10, BytesDone: 0, BytesTotal: 0, BytesWorked: 0, StartedAt: startedAt}
+	rpZeroBytesDone := RunProgress{RunProgress: ingest.RunProgress{FilesDone: 10, FilesTotal: 10, BytesDone: 0, BytesTotal: 0, BytesWorked: 0, StartedAt: startedAt}}
 	if gotZeroBytesDone, wantZeroBytesDone := FormatTooltip(Status{Busy: true, BusyCard: "/Volumes/CANON R5", RunProgress: &rpZeroBytesDone}), "Ingesting CANON R5: 10/10 files \u2014 0 B / 0 B (100%)"; gotZeroBytesDone != wantZeroBytesDone {
 		t.Errorf("FormatTooltip when zero-byte card done = %q, want %q", gotZeroBytesDone, wantZeroBytesDone)
 	}
-	rpEmpty := ingest.RunProgress{FilesDone: 0, FilesTotal: 0, BytesDone: 0, BytesTotal: 0, BytesWorked: 0, StartedAt: startedAt}
+	rpEmpty := RunProgress{RunProgress: ingest.RunProgress{FilesDone: 0, FilesTotal: 0, BytesDone: 0, BytesTotal: 0, BytesWorked: 0, StartedAt: startedAt}}
 	if gotEmpty, wantEmpty := FormatTooltip(Status{Busy: true, BusyCard: "/Volumes/CANON R5", RunProgress: &rpEmpty}), "Ingesting CANON R5: 0/0 files \u2014 0 B / 0 B (0%)"; gotEmpty != wantEmpty {
 		t.Errorf("FormatTooltip when empty = %q, want %q", gotEmpty, wantEmpty)
 	}
@@ -4155,4 +4161,76 @@ func TestStatusConfigRevisionAdvancesOnEveryConfigApply(t *testing.T) {
 	if again := r.Status(UpdateStatus{}).ConfigRevision; again != second {
 		t.Errorf("ConfigRevision changed without a config apply: %d -> %d", second, again)
 	}
+}
+
+func TestWithCardPositionDefaultsAndBounds(t *testing.T) {
+	if got := CardPositionOf(context.Background()); got != (CardPosition{Index: 1, Count: 1}) {
+		t.Errorf("unset CardPositionOf = %+v, want {1 1}", got)
+	}
+	for _, tc := range []struct {
+		index, count int
+	}{
+		{0, 2},
+		{1, 0},
+		{-1, 2},
+		{3, 2},
+	} {
+		ctx := WithCardPosition(context.Background(), tc.index, tc.count)
+		if got := CardPositionOf(ctx); got != (CardPosition{Index: 1, Count: 1}) {
+			t.Errorf("WithCardPosition(%d, %d) -> %+v, want {1 1}", tc.index, tc.count, got)
+		}
+	}
+	ctx := WithCardPosition(context.Background(), 2, 3)
+	if got := CardPositionOf(ctx); got != (CardPosition{Index: 2, Count: 3}) {
+		t.Errorf("WithCardPosition(2, 3) -> %+v, want {2 3}", got)
+	}
+}
+
+func TestDetectedTwoVolumesReportsCardPosition(t *testing.T) {
+	client := &batchGatedNodeClient{
+		inFlight: []chan struct{}{make(chan struct{}), make(chan struct{})},
+		release:  []chan struct{}{make(chan struct{}), make(chan struct{})},
+	}
+	engine, cardRoot, local := newBatchTestEngine(t, client, 2, false)
+	r := NewRunner(engine, []string{cardRoot}, local)
+	r.SetDetectorInterval(200 * time.Millisecond)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	r.ReconfigureDetector(ctx, []string{cardRoot})
+	defer r.StopDetector()
+	// Let Watch take its initial empty snapshot before creating both cards
+	// inside the 200ms poll window so both land in one Diff.Inserted batch.
+	time.Sleep(20 * time.Millisecond)
+
+	for _, name := range []string{"card1", "card2"} {
+		card := filepath.Join(cardRoot, name)
+		if err := os.MkdirAll(card, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(card, "IMG_0001.jpg"), []byte("photo-"+name), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	assertBatchCardPositions(t, r, client)
+}
+
+func TestResumedTwoVolumesReportsCardPosition(t *testing.T) {
+	client := &batchGatedNodeClient{
+		inFlight: []chan struct{}{make(chan struct{}), make(chan struct{})},
+		release:  []chan struct{}{make(chan struct{}), make(chan struct{})},
+	}
+	engine, cardRoot, local := newBatchTestEngine(t, client, 2, true)
+	r := NewRunner(engine, []string{cardRoot}, local)
+	r.SetPaused(true)
+	r.holdPausedInserts(ingest.Diff{
+		Inserted: []string{
+			filepath.Join(cardRoot, "card1"),
+			filepath.Join(cardRoot, "card2"),
+		},
+	})
+
+	r.SetPaused(false)
+	assertBatchCardPositions(t, r, client)
 }

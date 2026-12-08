@@ -384,13 +384,23 @@ function renderIngest(status) {
     if (status.ingestCancelRequested) {
       html += `<p>${pill("stopping after the current file", "warn")}</p>`;
     }
+    const rp = status.runProgress;
     const p = status.ingestProgress;
+    const rows = [];
+    if (rp && rp.bytesTotal > 0) {
+      if (rp.cardCount > 1) {
+        rows.push(["Card", `${rp.cardIndex} of ${rp.cardCount}`]);
+      }
+      rows.push(["Files", `${rp.filesDone ?? 0} / ${rp.filesTotal ?? 0}`]);
+      rows.push(["Overall", `${fmtBytes(rp.bytesDone)} / ${fmtBytes(rp.bytesTotal)}`]);
+    }
     if (p) {
-      html += table([
-        ["File", p.path],
-        ["Phase", p.phase],
-        ["Progress", p.totalBytes ? `${fmtBytes(p.bytesDone)} / ${fmtBytes(p.totalBytes)}` : fmtBytes(p.bytesDone)],
-      ]);
+      rows.push(["File", p.path]);
+      rows.push(["Phase", p.phase]);
+      rows.push(["Progress", p.totalBytes ? `${fmtBytes(p.bytesDone)} / ${fmtBytes(p.totalBytes)}` : fmtBytes(p.bytesDone)]);
+    }
+    if (rows.length) {
+      html += table(rows);
     }
   } else {
     const last = status.lastIngest;
@@ -1216,6 +1226,41 @@ function integrationIssues(iv, settings) {
   return issues;
 }
 
+function ingestTile(status) {
+  if (status.busy) {
+    const p = status.ingestProgress;
+    const rp = status.runProgress;
+    if (rp && rp.bytesTotal > 0) {
+      const subParts = [];
+      if (rp.cardCount > 1) subParts.push(`card ${rp.cardIndex} of ${rp.cardCount}`);
+      if (status.busyCard) subParts.push(status.busyCard);
+      return {
+        title: "Ingest",
+        main: `Importing ${rp.filesDone ?? 0}/${rp.filesTotal ?? 0}`,
+        sub: subParts.join(" · "),
+        progress: { value: rp.bytesDone, max: rp.bytesTotal },
+      };
+    }
+    return {
+      title: "Ingest",
+      main: "Importing…",
+      sub: status.busyCard ?? "",
+      progress: p?.totalBytes ? { value: p.bytesDone, max: p.totalBytes } : null,
+    };
+  }
+  if (status.lastIngest) {
+    const li = status.lastIngest;
+    return {
+      title: "Ingest",
+      main: `${li.submitted ?? 0} imported`,
+      sub: [li.resumed ? `${li.resumed} resumed` : null, li.skipped ? `${li.skipped} skipped` : null, li.failed ? `${li.failed} failed` : null, li.queued ? `${li.queued} queued for upload` : null, li.deferred ? `${li.deferred} deferred` : null, fmtTime(li.startedAt)]
+        .filter(Boolean)
+        .join(" · "),
+    };
+  }
+  return { title: "Ingest", main: dot("No ingest yet", "neutral") };
+}
+
 function renderOverview(status, settings) {
   const setupEl = byId("overview-setup");
   setupEl.innerHTML = "";
@@ -1355,26 +1400,7 @@ function renderOverview(status, settings) {
     });
   }
 
-  if (status.busy) {
-    const p = status.ingestProgress;
-    tiles.push({
-      title: "Ingest",
-      main: "Importing…",
-      sub: status.busyCard ?? "",
-      progress: p?.totalBytes ? { value: p.bytesDone, max: p.totalBytes } : null,
-    });
-  } else if (status.lastIngest) {
-    const li = status.lastIngest;
-    tiles.push({
-      title: "Ingest",
-      main: `${li.submitted ?? 0} imported`,
-      sub: [li.resumed ? `${li.resumed} resumed` : null, li.skipped ? `${li.skipped} skipped` : null, li.failed ? `${li.failed} failed` : null, li.queued ? `${li.queued} queued for upload` : null, li.deferred ? `${li.deferred} deferred` : null, fmtTime(li.startedAt)]
-        .filter(Boolean)
-        .join(" · "),
-    });
-  } else {
-    tiles.push({ title: "Ingest", main: dot("No ingest yet", "neutral") });
-  }
+  tiles.push(ingestTile(status));
 
   const q = status.queueStatus;
   if (q?.Configured) {
