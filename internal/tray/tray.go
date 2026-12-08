@@ -300,12 +300,6 @@ func cardPositionFrom(ctx context.Context) CardPosition {
 	return CardPosition{Index: 1, Count: 1}
 }
 
-// CardPositionOf returns the card position attached by WithCardPosition, or
-// 1 of 1 when unset or invalid -- for a fake Actions or Ingester in tests.
-func CardPositionOf(ctx context.Context) CardPosition {
-	return cardPositionFrom(ctx)
-}
-
 // Status is the full snapshot the embedded status page and the tray menu
 // both render from. QueueStatus replaced the M2-era QueueStatusStub in
 // issue #32 -- see that type's own doc comment for the
@@ -949,6 +943,18 @@ func (r *Runner) IngestNowVolumes() []string {
 			"volume", agentlog.Sanitize(v))
 	}
 	return kept
+}
+
+// ingestNowVolumes ingests each volume in vols in order, tagging each with
+// its 1-based batch position and stopping if an ingest is canceled.
+func (r *Runner) ingestNowVolumes(ctx context.Context, vols []string) {
+	for i, vol := range vols {
+		// A cancel (the window's "Cancel ingest") stops the whole batch, not
+		// just the volume it landed on.
+		if r.TriggerIngest(WithCardPosition(ctx, i+1, len(vols)), vol).Canceled {
+			break
+		}
+	}
 }
 
 // ingestNowEmptyMessage is the notification "Ingest now" shows when

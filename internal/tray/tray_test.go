@@ -4164,8 +4164,8 @@ func TestStatusConfigRevisionAdvancesOnEveryConfigApply(t *testing.T) {
 }
 
 func TestWithCardPositionDefaultsAndBounds(t *testing.T) {
-	if got := CardPositionOf(context.Background()); got != (CardPosition{Index: 1, Count: 1}) {
-		t.Errorf("unset CardPositionOf = %+v, want {1 1}", got)
+	if got := cardPositionFrom(context.Background()); got != (CardPosition{Index: 1, Count: 1}) {
+		t.Errorf("unset cardPositionFrom = %+v, want {1 1}", got)
 	}
 	for _, tc := range []struct {
 		index, count int
@@ -4176,12 +4176,12 @@ func TestWithCardPositionDefaultsAndBounds(t *testing.T) {
 		{3, 2},
 	} {
 		ctx := WithCardPosition(context.Background(), tc.index, tc.count)
-		if got := CardPositionOf(ctx); got != (CardPosition{Index: 1, Count: 1}) {
+		if got := cardPositionFrom(ctx); got != (CardPosition{Index: 1, Count: 1}) {
 			t.Errorf("WithCardPosition(%d, %d) -> %+v, want {1 1}", tc.index, tc.count, got)
 		}
 	}
 	ctx := WithCardPosition(context.Background(), 2, 3)
-	if got := CardPositionOf(ctx); got != (CardPosition{Index: 2, Count: 3}) {
+	if got := cardPositionFrom(ctx); got != (CardPosition{Index: 2, Count: 3}) {
 		t.Errorf("WithCardPosition(2, 3) -> %+v, want {2 3}", got)
 	}
 }
@@ -4233,4 +4233,24 @@ func TestResumedTwoVolumesReportsCardPosition(t *testing.T) {
 
 	r.SetPaused(false)
 	assertBatchCardPositions(t, r, client)
+}
+
+func TestIngestNowTwoVolumesReportsCardPosition(t *testing.T) {
+	client := &batchGatedNodeClient{
+		inFlight: []chan struct{}{make(chan struct{}), make(chan struct{})},
+		release:  []chan struct{}{make(chan struct{}), make(chan struct{})},
+	}
+	engine, cardRoot, local := newBatchTestEngine(t, client, 2, true)
+	r := NewRunner(engine, []string{cardRoot}, local)
+	vols := r.IngestNowVolumes()
+	if len(vols) != 2 {
+		t.Fatalf("IngestNowVolumes() = %v, want 2 volumes", vols)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		r.ingestNowVolumes(context.Background(), vols)
+	}()
+	assertBatchCardPositions(t, r, client)
+	<-done
 }
