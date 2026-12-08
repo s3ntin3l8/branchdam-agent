@@ -1,5 +1,23 @@
 # Changelog
 
+## [1.22.0](https://github.com/s3ntin3l8/branchdam-agent/compare/v1.21.0...v1.22.0) (2026-12-08)
+
+
+### Features
+
+* **ingest:** support the {camera_make} naming token ([5eaffa7](https://github.com/s3ntin3l8/branchdam-agent/commit/5eaffa7656cc3f0d1568d45f6a3948a31f8f69bf))
+* **ingest:** support the time, media type and lens naming tokens ([08ed5b2](https://github.com/s3ntin3l8/branchdam-agent/commit/08ed5b202d17e8a194c229c0893397812a1f9750))
+* **ui:** overall ingest progress and correct tooltip ETA ([e74d5fb](https://github.com/s3ntin3l8/branchdam-agent/commit/e74d5fb008ddbdc179abfca1f16bb2409c0ffcdd))
+* **ui:** show overall ingest progress and card position in the window ([a900871](https://github.com/s3ntin3l8/branchdam-agent/commit/a900871b863b1c5ed72c9177f6a8608587059f5d))
+
+
+### Bug Fixes
+
+* **ingest:** handle macOS duplicate names such as "x.SRT 2" ([9c8e7a5](https://github.com/s3ntin3l8/branchdam-agent/commit/9c8e7a5ad7cc8ec96a847092baf621bf80f77bff))
+* **ingest:** read camera make and model from the QuickTime Encoder tag ([3041892](https://github.com/s3ntin3l8/branchdam-agent/commit/3041892ee4b9fed08cf82455c042c7d07b329b6d))
+* **ingest:** stem-match _edit_N and macOS duplicate suffixes ([526e6fb](https://github.com/s3ntin3l8/branchdam-agent/commit/526e6fb18064636d32a474a7ba541efcff09278b))
+* **ingest:** upload each sidecar with its master, also on cancel ([28498d4](https://github.com/s3ntin3l8/branchdam-agent/commit/28498d4e8472ad4fd198282c52128866ca946048))
+
 ## [1.21.0](https://github.com/s3ntin3l8/branchdam-agent/compare/v1.20.0...v1.21.0) (2026-12-06)
 
 
