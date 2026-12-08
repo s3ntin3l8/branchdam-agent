@@ -5,18 +5,14 @@ import (
 	"strings"
 )
 
-// videoExts/imageExts are copied verbatim from branchDAM's
-// internal/pipeline/result.go (commit c570690) -- the closed extension sets
-// that gate FFProbe/pHash attempts during a server-side scan. Parity here
-// matters for the same reason as everywhere else in this package: an agent
-// that attempted pHash on a different file-type set than the server would
-// produce a phash where the server has none (or vice versa), which the
-// parity test would catch as a mismatch on files it was never meant to
-// disagree on.
+// videoExts/imageExts match branchDAM's extension sets for the
+// {media_type} naming token. Ingest also uses these sets for metadata
+// handling and to recognize Finder's duplicate names.
 var videoExts = map[string]bool{
 	"mp4": true, "mov": true, "m4v": true, "mkv": true, "avi": true,
 	"webm": true, "wmv": true, "mts": true, "m2ts": true, "ts": true,
 	"3gp": true, "flv": true, "mpg": true, "mpeg": true, "lrf": true,
+	"braw": true, "r3d": true, "crm": true, "ari": true, "mxf": true,
 }
 
 var imageExts = map[string]bool{

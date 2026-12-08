@@ -279,7 +279,11 @@ func (e *Engine) ingestFileOffline(ctx context.Context, srcPath string, master *
 			fr.LocalPath = existing.LocalPath
 			if !fr.IsSidecar {
 				self = &cardMaster{loadVars: func() TemplateVars {
-					return buildTemplateVars(e.readExif(ctx, srcPath), srcPath, srcInfo.ModTime())
+					vars := buildTemplateVars(e.readExif(ctx, srcPath), srcPath, srcInfo.ModTime())
+					if rel, err := filepath.Rel(e.Ingest.LocalEditRoot, existing.LocalPath); err == nil && filepath.IsLocal(rel) && rel != "." {
+						vars.destinationDir = filepath.Dir(rel)
+					}
+					return vars
 				}}
 			}
 			fr.Skipped = fr.IsSidecar
@@ -324,6 +328,9 @@ func (e *Engine) ingestFileOffline(ctx context.Context, srcPath string, master *
 	}
 
 	relPath := resolution.RelPath
+	if self != nil {
+		self.vars.destinationDir = filepath.Dir(relPath)
+	}
 	archivePath := filepath.Join(e.Ingest.ArchiveRoot, relPath)
 	localPath := filepath.Join(e.Ingest.LocalEditRoot, relPath)
 	fr.LocalPath = localPath

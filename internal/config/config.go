@@ -528,9 +528,10 @@ type IngestConfig struct {
 	LocalEditRoot string `yaml:"localEditRoot"`
 	// PathTemplate is the relative-path template both ArchiveRoot and
 	// LocalEditRoot derive a destination path from, so the local copy
-	// mirrors the archive subtree by construction. Supports
-	// {yyyy}/{mm}/{dd}/{camera_make}/{camera_model}/{original_name} placeholders -- see
-	// internal/ingest's naming.go. Defaults to
+	// mirrors the archive subtree by construction. UTC date and time use
+	// {yyyy}, {mm}, {dd}, {hh}, {min}, and {ss}. Other placeholders are
+	// {camera_make}, {camera_model}, {media_type}, {lens_model},
+	// {original_name}, {stem}, and {ext}. Defaults to
 	// "{yyyy}/{yyyy}-{mm}-{dd}_{camera_model}/{original_name}" when empty.
 	PathTemplate string `yaml:"pathTemplate"`
 	// CardRoots are the parent directories polled for newly mounted

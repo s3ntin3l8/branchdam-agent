@@ -58,6 +58,64 @@ func TestRenderPathDateTokensZeroPadded(t *testing.T) {
 	}
 }
 
+func TestRenderPathCaptureTimeUTC(t *testing.T) {
+	localCapture := time.Date(2026, 1, 1, 0, 4, 5, 0, time.FixedZone("UTC+2", 2*60*60))
+	mtime := time.Date(2026, 3, 5, 11, 6, 7, 0, time.FixedZone("UTC+2", 2*60*60))
+	for _, tt := range []struct {
+		name string
+		exif *ExifResult
+		want string
+	}{
+		{"capture metadata crosses midnight", &ExifResult{CapturedAt: &localCapture}, "2025-12-31/22-04-05/clip.mp4"},
+		{"file modification time fallback", &ExifResult{}, "2026-03-05/09-06-07/clip.mp4"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			vars := buildTemplateVars(tt.exif, "clip.mp4", mtime)
+			if got := RenderPath("{yyyy}-{mm}-{dd}/{hh}-{min}-{ss}/{original_name}", vars); got != tt.want {
+				t.Errorf("RenderPath() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestRenderPathMediaType(t *testing.T) {
+	for _, tt := range []struct {
+		mediaType, extensions string
+	}{
+		{"video", "mp4 mov m4v mkv avi webm wmv mts m2ts ts 3gp flv mpg mpeg lrf braw r3d crm ari mxf"},
+		{"photo", "jpg jpeg png gif webp tif tiff bmp heic heif arw cr2 cr3 nef dng raf rw2 orf pef srw"},
+		{"other", "srt xmp txt"},
+	} {
+		for _, ext := range strings.Fields(tt.extensions) {
+			name := "file." + strings.ToUpper(ext)
+			vars := buildTemplateVars(nil, name, time.Time{})
+			if got := RenderPath("{media_type}/{original_name}", vars); got != tt.mediaType+"/"+name {
+				t.Errorf("%s: RenderPath() = %q, want media type %q", name, got, tt.mediaType)
+			}
+		}
+	}
+	if got := RenderPath("{media_type}", TemplateVars{}); got != "other" {
+		t.Errorf("RenderPath() with empty media type = %q, want other", got)
+	}
+}
+
+func TestRenderPathLensModel(t *testing.T) {
+	for _, tt := range []struct {
+		name, lens, want string
+	}{
+		{"known lens", "FE 24-70mm F2.8 GM", "FE 24-70mm F2.8 GM/clip.mp4"},
+		{"missing lens", "", "unknown_lens/clip.mp4"},
+		{"hostile path", "../..\\lens\x00", "_/clip.mp4"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			vars := buildTemplateVars(&ExifResult{LensModel: tt.lens}, "clip.mp4", time.Time{})
+			if got := RenderPath("{lens_model}/{original_name}", vars); got != tt.want {
+				t.Errorf("RenderPath() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestRenderPathCameraModelUnknownFallback(t *testing.T) {
 	vars := TemplateVars{
 		CapturedAt:   time.Date(2026, 7, 15, 0, 0, 0, 0, time.UTC),

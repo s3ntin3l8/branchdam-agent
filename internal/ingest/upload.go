@@ -133,8 +133,7 @@ type cardMaster struct {
 	srcPath          string
 	cameraModel      string
 	captureTimestamp int64
-	// vars is the master's own template input, so a sidecar renders the
-	// same directory (camera model, capture date) as its master.
+	// vars supplies the master's directory tokens when naming a sidecar.
 	vars TemplateVars
 	// loadVars, when set, produces vars on first use: a resumed offline
 	// master reads no metadata unless a sidecar still needs it.
