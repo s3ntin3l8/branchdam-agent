@@ -31,7 +31,10 @@ func useFakeExiftool(t *testing.T, e *Engine, output string) {
 	e.Exiftool = &Exiftool{path: os.Args[0]}
 }
 
-const neo2Row = `[{"QuickTime:Encoder":"DJI NEO2"}]`
+const (
+	neo2Row     = `[{"QuickTime:Encoder":"DJI NEO2"}]`
+	neo2LensRow = `[{"QuickTime:Encoder":"DJI NEO2","EXIF:LensModel":"24mm f/2.8"}]`
+)
 
 func TestCameraMakeModel(t *testing.T) {
 	cases := []struct {
@@ -84,8 +87,8 @@ func TestExifReadsDJIEncoderWithRealExiftool(t *testing.T) {
 // days, so they share a directory only if the sidecar takes the master's.
 func writeMasterAndSidecar(t *testing.T, card, master, sidecar string) {
 	t.Helper()
-	writeUploadCardFile(t, card, master, "video "+master, time.Date(2026, 3, 10, 12, 0, 0, 0, time.Local))
-	writeUploadCardFile(t, card, sidecar, "sidecar "+sidecar, time.Date(2026, 3, 20, 12, 0, 0, 0, time.Local))
+	writeUploadCardFile(t, card, master, "video "+master, time.Date(2026, 3, 10, 12, 0, 0, 0, time.UTC))
+	writeUploadCardFile(t, card, sidecar, "sidecar "+sidecar, time.Date(2026, 3, 20, 12, 0, 0, 0, time.UTC))
 }
 
 // cardModes runs a card through copy-to-archive and offline mode and returns
@@ -153,6 +156,7 @@ func TestSidecarLandsWithItsMaster(t *testing.T) {
 		{"no exiftool", "DJI_0001.MP4", "DJI_0001.SRT", "", DefaultPathTemplate, "2026/2026-03-10_unknown_camera/"},
 		{"sidecar sorts first", "IMG_0001.mov", "IMG_0001.XMP", neo2Row, DefaultPathTemplate, "2026/2026-03-10_NEO2/"},
 		{"camera make from encoder", "DJI_0001.MP4", "DJI_0001.SRT", neo2Row, "{camera_make}/{original_name}", "DJI/"},
+		{"media type and lens", "DJI_0001.MP4", "DJI_0001.SRT", neo2LensRow, "{media_type}/{lens_model}/{ext}/{original_name}", "video/24mm f_2.8/MP4/"},
 	}
 	for _, mode := range cardModes {
 		for _, c := range cases {
@@ -175,20 +179,22 @@ func TestSidecarLandsWithItsMaster(t *testing.T) {
 	}
 }
 
-// A run interrupted between a master and its sidecar resumes the master from
-// queue.db; the sidecar must still render from the master's metadata.
+// A run interrupted between a master and its sidecar resumes the master
+// from queue.db. The sidecar follows the recorded directory even if the
+// same template would render it differently after an agent upgrade.
 func TestOfflineResumedMasterStillPlacesNewSidecar(t *testing.T) {
 	card, local := t.TempDir(), t.TempDir()
 	e := newOfflineTestEngine(t, &fakeClient{}, t.TempDir(), local, "/storage/tier0", openStoreT(t))
-	e.Ingest.PathTemplate = DefaultPathTemplate
+	e.Ingest.PathTemplate = "2026-03-10_NEO2/{original_name}"
 	n := 0
 	e.NewNodeUUID = func() (string, error) { n++; return fmt.Sprintf("node-%d", n), nil }
-	useFakeExiftool(t, e, neo2Row)
-	writeUploadCardFile(t, card, "DJI_0001.MP4", "video", time.Date(2026, 3, 10, 12, 0, 0, 0, time.Local))
+	useFakeExiftool(t, e, neo2LensRow)
+	writeUploadCardFile(t, card, "DJI_0001.MP4", "video", time.Date(2026, 3, 10, 12, 0, 0, 0, time.UTC))
 	if _, err := e.IngestCardOffline(context.Background(), card); err != nil {
 		t.Fatalf("first run: %v", err)
 	}
-	writeUploadCardFile(t, card, "DJI_0001.SRT", "telemetry", time.Date(2026, 3, 20, 12, 0, 0, 0, time.Local))
+	e.Ingest.PathTemplate = "{yyyy}-{mm}-{dd}_{camera_model}/{media_type}/{lens_model}/{original_name}"
+	writeUploadCardFile(t, card, "DJI_0001.SRT", "telemetry", time.Date(2026, 3, 20, 12, 0, 0, 0, time.UTC))
 	res, err := e.IngestCardOffline(context.Background(), card)
 	if err != nil {
 		t.Fatalf("second run: %v", err)
@@ -196,7 +202,7 @@ func TestOfflineResumedMasterStillPlacesNewSidecar(t *testing.T) {
 	if len(res.Files) != 2 || !res.Files[0].AlreadyQueued || res.Files[1].Err != nil {
 		t.Fatalf("unexpected results: %+v", res.Files)
 	}
-	if got, want := relTo(t, local, res.Files[1].LocalPath), "2026/2026-03-10_NEO2/DJI_0001.SRT"; got != want {
+	if got, want := relTo(t, local, res.Files[1].LocalPath), "2026-03-10_NEO2/DJI_0001.SRT"; got != want {
 		t.Errorf("sidecar placed at %q, want %q", got, want)
 	}
 }

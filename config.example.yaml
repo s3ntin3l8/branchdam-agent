@@ -58,8 +58,12 @@ ingest:
   # NAS mode only: the mounted NAS folder that receives the archive copy.
   archiveRoot: "D:\\Photos\\Archive"
   localEditRoot: "D:\\Photos\\Edit"
-  # {yyyy}/{mm}/{dd}/{camera_make}/{camera_model}/{original_name} placeholders.
-  # The camera make falls back to "unknown_make". Both
+  # Capture date and time placeholders {yyyy}, {mm}, {dd}, {hh}, {min}, and
+  # {ss} use UTC. The template also supports {camera_make}, {camera_model},
+  # {media_type}, {lens_model}, {original_name}, {stem}, and {ext}.
+  # Media type is "video", "photo", or "other".
+  # Missing camera make, camera model, and lens model use "unknown_make",
+  # "unknown_camera", and "unknown_lens", respectively. Both
   # archiveRoot and localEditRoot derive their destination path from this
   # SAME template, which is what makes the local copy mirror the archive
   # subtree by construction.

@@ -416,6 +416,9 @@ func (e *Engine) ingestFile(ctx context.Context, srcPath string, master *cardMas
 	}
 
 	relPath := resolution.RelPath
+	if self != nil {
+		self.vars.destinationDir = filepath.Dir(relPath)
+	}
 	archivePath := filepath.Join(e.Ingest.ArchiveRoot, relPath)
 	localPath := filepath.Join(e.Ingest.LocalEditRoot, relPath)
 	fr.ArchivePath = archivePath

@@ -26,12 +26,23 @@ type TemplateVars struct {
 	CapturedAt   time.Time // falls back to the source file's mtime when no capturedAt was extracted
 	CameraMake   string    // falls back to "unknown_make" when empty
 	CameraModel  string    // falls back to "unknown_camera" when empty (EXIF absent, or no exiftool)
+	MediaType    string    // "video", "photo", or "other"
+	LensModel    string    // falls back to "unknown_lens" when empty
 	OriginalName string    // the source file's logical base name
+
+	// A master's resolved relative directory, reused when naming a sidecar.
+	destinationDir string
 }
 
 func buildTemplateVars(exif *ExifResult, srcPath string, modTime time.Time) TemplateVars {
 	name, _ := logicalCardName(srcPath)
-	vars := TemplateVars{OriginalName: name}
+	vars := TemplateVars{OriginalName: name, MediaType: "other"}
+	switch ext := extNoDot(name); {
+	case isVideoExt(ext):
+		vars.MediaType = "video"
+	case isImageExt(ext):
+		vars.MediaType = "photo"
+	}
 	if exif != nil && exif.CapturedAt != nil {
 		vars.CapturedAt = *exif.CapturedAt
 	} else {
@@ -40,22 +51,20 @@ func buildTemplateVars(exif *ExifResult, srcPath string, modTime time.Time) Temp
 	if exif != nil {
 		vars.CameraMake = exif.CameraMake
 		vars.CameraModel = exif.CameraModel
+		vars.LensModel = exif.LensModel
 	}
 	return vars
 }
 
 // sidecarTemplateVars is a sidecar's template input in every ingest mode:
-// its own name, with its master's camera make, model, and capture time (the
-// master's mtime when it has none), so both render into one directory. A
-// sidecar without a master renders from its own mtime.
+// its own name, with its master's metadata, media type, and resolved
+// directory when available. A sidecar without a master uses its own mtime.
 func sidecarTemplateVars(srcPath string, modTime time.Time, master *cardMaster) TemplateVars {
-	vars := buildTemplateVars(nil, srcPath, modTime)
-	if master != nil {
-		mv := master.templateVars()
-		vars.CameraMake = mv.CameraMake
-		vars.CameraModel = mv.CameraModel
-		vars.CapturedAt = mv.CapturedAt
+	if master == nil {
+		return buildTemplateVars(nil, srcPath, modTime)
 	}
+	vars := master.templateVars()
+	vars.OriginalName, _ = logicalCardName(srcPath)
 	return vars
 }
 
@@ -136,7 +145,8 @@ func sanitizeSegment(s string) string {
 // "never containing .." guarantee is enforced by sanitizeSegment, which
 // runs filepath.Clean on each token and falls back to "_" when the
 // cleaned segment would be ".", "..", or would still contain a literal
-// ".." substring (issue #99).
+// ".." substring (issue #99). When destinationDir is set, the rendered
+// basename is placed in that directory so sidecars follow their master.
 func RenderPath(tpl string, vars TemplateVars) string {
 	if tpl == "" {
 		tpl = DefaultPathTemplate
@@ -149,19 +159,37 @@ func RenderPath(tpl string, vars TemplateVars) string {
 	if cameraModel == "" {
 		cameraModel = "unknown_camera"
 	}
+	mediaType := vars.MediaType
+	if mediaType == "" {
+		mediaType = "other"
+	}
+	lensModel := strings.TrimSpace(vars.LensModel)
+	if lensModel == "" {
+		lensModel = "unknown_lens"
+	}
+	capturedAt := vars.CapturedAt.UTC()
 	stem, ext := splitBase(vars.OriginalName)
 
 	replacer := strings.NewReplacer(
-		"{yyyy}", vars.CapturedAt.Format("2006"),
-		"{mm}", vars.CapturedAt.Format("01"),
-		"{dd}", vars.CapturedAt.Format("02"),
+		"{yyyy}", capturedAt.Format("2006"),
+		"{mm}", capturedAt.Format("01"),
+		"{dd}", capturedAt.Format("02"),
+		"{hh}", capturedAt.Format("15"),
+		"{min}", capturedAt.Format("04"),
+		"{ss}", capturedAt.Format("05"),
 		"{camera_make}", sanitizeSegment(cameraMake),
 		"{camera_model}", sanitizeSegment(cameraModel),
+		"{media_type}", sanitizeSegment(mediaType),
+		"{lens_model}", sanitizeSegment(lensModel),
 		"{original_name}", sanitizeSegment(vars.OriginalName),
 		"{stem}", sanitizeSegment(stem),
 		"{ext}", sanitizeSegment(ext),
 	)
-	return replacer.Replace(tpl)
+	rendered := replacer.Replace(tpl)
+	if vars.destinationDir != "" {
+		return filepath.ToSlash(filepath.Join(vars.destinationDir, filepath.Base(rendered)))
+	}
+	return rendered
 }
 
 // DestinationResolution holds the resolved relative path, the suffix used,
