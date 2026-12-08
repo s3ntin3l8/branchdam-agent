@@ -104,7 +104,9 @@ func TestRenderPathLensModel(t *testing.T) {
 		name, lens, want string
 	}{
 		{"known lens", "FE 24-70mm F2.8 GM", "FE 24-70mm F2.8 GM/clip.mp4"},
+		{"padded lens", " FE 24-70mm F2.8 GM\t", "FE 24-70mm F2.8 GM/clip.mp4"},
 		{"missing lens", "", "unknown_lens/clip.mp4"},
+		{"whitespace-only lens", " \t ", "unknown_lens/clip.mp4"},
 		{"hostile path", "../..\\lens\x00", "_/clip.mp4"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

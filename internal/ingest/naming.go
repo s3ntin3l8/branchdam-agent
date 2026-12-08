@@ -145,7 +145,8 @@ func sanitizeSegment(s string) string {
 // "never containing .." guarantee is enforced by sanitizeSegment, which
 // runs filepath.Clean on each token and falls back to "_" when the
 // cleaned segment would be ".", "..", or would still contain a literal
-// ".." substring (issue #99).
+// ".." substring (issue #99). When destinationDir is set, the rendered
+// basename is placed in that directory so sidecars follow their master.
 func RenderPath(tpl string, vars TemplateVars) string {
 	if tpl == "" {
 		tpl = DefaultPathTemplate
@@ -162,7 +163,7 @@ func RenderPath(tpl string, vars TemplateVars) string {
 	if mediaType == "" {
 		mediaType = "other"
 	}
-	lensModel := vars.LensModel
+	lensModel := strings.TrimSpace(vars.LensModel)
 	if lensModel == "" {
 		lensModel = "unknown_lens"
 	}
