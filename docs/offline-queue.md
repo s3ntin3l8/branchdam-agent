@@ -195,6 +195,14 @@ archive directory is fsynced after the rename so the new name survives a power c
 local copy's rename into place gets the same directory fsync. A failed `Chtimes` or directory fsync
 is logged at WARN and does not fail the step: the bytes are in place and verified.
 
+A Finder duplicate with a known extension followed by a space and digits, such as
+`X.SRT 2`, uses the logical name `X 2.SRT` for destination naming and sidecar matching.
+The extension keeps its original case. The real card path still identifies the source
+for reads, `SourcePath`, `sourcePathHash`, and queue lookups by `SourcePath`.
+Ingest marks these files as `Duplicate`, along with numbered copies such as `X 2.MP4`
+when `X.MP4` also exists in the same directory (case-insensitive). The flag is
+informational only and has no effect on ingest outcomes or auto-ejection.
+
 ## Row garbage collection
 
 `Drain` sweeps `queue.db` for rows nothing needs any more, at most once a day per process

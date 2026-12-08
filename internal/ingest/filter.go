@@ -166,7 +166,11 @@ func walkCard(ctx context.Context, root string, allowed []string, ingest func(pa
 	}
 	var names map[string]bool
 	if !info.IsDir() {
-		entries, _ := os.ReadDir(filepath.Dir(root))
+		dir := filepath.Dir(root)
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			slog.Warn("ingest: cannot list source directory for duplicate detection", "path", dir, "err", err)
+		}
 		names = cardFileNames(entries)
 	}
 	if err := visit(root, info.IsDir(), nil, names); err != nil {
