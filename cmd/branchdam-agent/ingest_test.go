@@ -460,14 +460,14 @@ func TestRunIngestUploadStreaming(t *testing.T) {
 func TestPrintOfflineIngestReportBucketsResumes(t *testing.T) {
 	ok := ingest.OfflineCardResult{Files: []ingest.OfflineFileResult{
 		{SourcePath: "/card/a.jpg", LocalPath: "/edit/a.jpg", NodeUUID: "n1", Queued: true},
-		{SourcePath: "/card/b.jpg", LocalPath: "/edit/b.jpg", NodeUUID: "n2", Queued: true, AlreadyQueued: true},
+		{SourcePath: "/card/b.jpg", LocalPath: "/edit/b.jpg", NodeUUID: "n2", Queued: true, AlreadyQueued: true, Duplicate: true},
 	}}
 	var buf bytes.Buffer
 	if code := printOfflineIngestReport(&buf, "/card", ok, time.Second); code != 0 {
 		t.Fatalf("exit code = %d, want 0\n%s", code, buf.String())
 	}
 	out := buf.String()
-	for _, want := range []string{"[QUEUED] /card/a.jpg", "[RESUMED] /card/b.jpg", "1 queued, 1 resumed, 0 skipped, 0 failed", "safe to eject"} {
+	for _, want := range []string{"[QUEUED] /card/a.jpg", "[RESUMED] /card/b.jpg [duplicate filename]", "1 queued, 1 resumed, 0 skipped, 0 failed", "safe to eject"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("report missing %q:\n%s", want, out)
 		}
@@ -493,14 +493,14 @@ func TestPrintOfflineIngestReportBucketsResumes(t *testing.T) {
 func TestPrintIngestReportWithholdsEjectOnMeteredDeferral(t *testing.T) {
 	result := ingest.CardResult{Files: []ingest.FileResult{
 		{SourcePath: "/card/a.jpg"},
-		{SourcePath: "/card/b.jpg", Skipped: true, Deferred: true, SkipReason: "upload skipped on metered connection -- re-insert card to retry"},
+		{SourcePath: "/card/b.jpg", Skipped: true, Deferred: true, Duplicate: true, SkipReason: "upload skipped on metered connection -- re-insert card to retry"},
 	}}
 	var buf bytes.Buffer
 	if printIngestReport(&buf, "/card", result, time.Second) {
 		t.Fatalf("printIngestReport returned ok=true with a deferred upload:\n%s", buf.String())
 	}
 	out := buf.String()
-	for _, want := range []string{"[DEFERRED] /card/b.jpg", "1 submitted, 0 skipped, 1 deferred, 0 failed", "NOT safe to eject -- uploads deferred"} {
+	for _, want := range []string{"[DEFERRED] /card/b.jpg [duplicate filename]", "1 submitted, 0 skipped, 1 deferred, 0 failed", "NOT safe to eject -- uploads deferred"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("report missing %q:\n%s", want, out)
 		}

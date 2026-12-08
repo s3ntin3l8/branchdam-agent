@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -181,7 +182,7 @@ func TestExifExtractsPromotedColumnsAndSidecarWins(t *testing.T) {
 
 	// Now add a sidecar with a different XMP:OriginalDocumentID and confirm
 	// the sidecar's value wins.
-	sidecar := sidecarPath(jpegPath)
+	sidecar := strings.TrimSuffix(jpegPath, filepath.Ext(jpegPath)) + ".xmp"
 	if err := os.WriteFile(sidecar, []byte(minimalXMP), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -246,4 +247,15 @@ func encodeTinyJPEG(w io.Writer) error {
 		}
 	}
 	return jpeg.Encode(w, img, &jpeg.Options{Quality: 90})
+}
+
+func TestSidecarPathFinderDuplicate(t *testing.T) {
+	dir := t.TempDir()
+	mangled := writeUploadCardFile(t, dir, "X.XMP 2", "<xmp/>", time.Time{})
+	original := writeUploadCardFile(t, dir, "X.xmp", "<xmp/>", time.Time{})
+	for master, want := range map[string]string{"X 2.JPG": mangled, "X.JPG 2": mangled, "X.JPG": original} {
+		if got, ok := sidecarPath(filepath.Join(dir, master)); !ok || got != want {
+			t.Errorf("sidecarPath(%s) = %q, %t; want %q", master, got, ok, want)
+		}
+	}
 }

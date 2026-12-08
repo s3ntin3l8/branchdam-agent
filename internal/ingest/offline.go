@@ -26,6 +26,7 @@ import (
 // see the Queued field and internal/ingest/drain.go's Drain.
 type OfflineFileResult struct {
 	SourcePath       string
+	Duplicate        bool // Finder copy identified by its card name
 	LocalPath        string
 	IsSidecar        bool
 	Skipped          bool
@@ -164,15 +165,17 @@ func (e *Engine) IngestCardOffline(ctx context.Context, cardRoot string) (Offlin
 
 	stemSuffix := make(map[string]string)
 	var result OfflineCardResult
-	err := walkCard(ctx, cardRoot, e.Ingest.AllowedExtensions, func(path string, master *cardMaster, _ bool) *cardMaster {
+	err := walkCard(ctx, cardRoot, e.Ingest.AllowedExtensions, func(path string, master *cardMaster, _, duplicate bool) *cardMaster {
 		rt.startFile(path, 2)
 		fr, self := e.ingestFileOffline(ctx, path, master, stemSuffix, &dedup, archiveReachable, rt)
 		rt.finishFile()
+		fr.Duplicate = duplicate
 		result.Files = append(result.Files, fr)
 		return self
-	}, func(path, skipReason string, err error) {
+	}, func(path, skipReason string, err error, duplicate bool) {
 		result.Files = append(result.Files, OfflineFileResult{
 			SourcePath: path,
+			Duplicate:  duplicate,
 			Skipped:    skipReason != "",
 			SkipReason: skipReason,
 			Err:        err,
@@ -250,7 +253,7 @@ func (e *Engine) IngestCardOffline(ctx context.Context, cardRoot string) (Offlin
 func (e *Engine) ingestFileOffline(ctx context.Context, srcPath string, master *cardMaster, stemSuffix map[string]string, dedup *dedupState, archiveReachable bool, rt *runTracker) (fr OfflineFileResult, self *cardMaster) {
 	fr = OfflineFileResult{SourcePath: srcPath}
 
-	ext := extNoDot(srcPath)
+	ext := cardFileExt(srcPath)
 	fr.IsSidecar = isSidecarExt(ext)
 
 	srcInfo, err := os.Stat(srcPath)
@@ -304,7 +307,7 @@ func (e *Engine) ingestFileOffline(ctx context.Context, srcPath string, master *
 		self = &cardMaster{vars: vars}
 	}
 
-	stem, _ := splitBase(filepath.Base(srcPath))
+	stem, _ := splitBase(vars.OriginalName)
 	stemKey := filepath.Join(filepath.Dir(srcPath), stem)
 	knownSuffix := ""
 	if stemSuffix != nil {

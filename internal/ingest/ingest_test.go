@@ -1780,3 +1780,72 @@ func TestIngestCardModeFromLoadedConfig(t *testing.T) {
 		})
 	}
 }
+
+func TestCopyFinderSidecarAndGPS(t *testing.T) {
+	for _, mode := range []string{"online", "offline"} {
+		t.Run(mode, func(t *testing.T) {
+			card, local, archive := t.TempDir(), t.TempDir(), t.TempDir()
+			capture := time.Date(2026, 8, 11, 0, 0, 0, 0, time.UTC)
+			master := writeUploadCardFile(t, card, "X 2.MP4", "video bytes", capture)
+			sidecar := writeUploadCardFile(t, card, "X.SRT 2", sampleSRTWithFix, capture.AddDate(0, 0, 1))
+			client := &fakeClient{}
+			e := newTestEngine(t, client, archive, local)
+			e.Ingest.PathTemplate = DefaultPathTemplate
+			wantDir := filepath.Join("2026", "2026-08-11_unknown_camera")
+
+			if mode == "online" {
+				res, err := e.IngestCard(t.Context(), card)
+				if err != nil || len(res.Files) != 2 {
+					t.Fatalf("IngestCard: %+v, %v", res, err)
+				}
+				video, srt := res.Files[0], res.Files[1]
+				if video.Err != nil || video.SourcePath != master || video.GPSSource != "srt" || video.Duplicate {
+					t.Errorf("video result: %+v", video)
+				}
+				if srt.Err != nil || srt.SourcePath != sidecar || !srt.IsSidecar || !srt.Duplicate {
+					t.Errorf("sidecar result: %+v", srt)
+				}
+				assertFinderFile(t, filepath.Join(archive, wantDir, "X 2.MP4"), "video bytes")
+				assertFinderFile(t, filepath.Join(archive, wantDir, "X 2.SRT"), sampleSRTWithFix)
+			} else {
+				e.Queue = openStoreT(t)
+				e.Tier0ContainerRoot = "/storage/staging/agent-1"
+				n := 0
+				e.NewNodeUUID = func() (string, error) { n++; return fmt.Sprintf("node-%d", n), nil }
+
+				for _, resumed := range []bool{false, true} {
+					res, err := e.IngestCardOffline(t.Context(), card)
+					if err != nil || len(res.Files) != 2 {
+						t.Fatalf("IngestCardOffline: %+v, %v", res, err)
+					}
+					video, srt := res.Files[0], res.Files[1]
+					if video.Err != nil || video.SourcePath != master || !video.Queued || video.Duplicate || video.AlreadyQueued != resumed {
+						t.Errorf("video result: %+v", video)
+					}
+					if srt.Err != nil || srt.SourcePath != sidecar || !srt.Queued || !srt.IsSidecar || !srt.Duplicate || srt.AlreadyQueued != resumed {
+						t.Errorf("sidecar result: %+v", srt)
+					}
+					row, found, err := e.Queue.BySourcePath(t.Context(), sidecar)
+					if err != nil || !found || row.FileExt != "srt" || row.LocalPath != filepath.Join(local, wantDir, "X 2.SRT") {
+						t.Errorf("sidecar queue row: %+v, %t, %v", row, found, err)
+					}
+					assertFinderCardFiles(t, card, map[string]string{"X 2.MP4": "video bytes", "X.SRT 2": sampleSRTWithFix})
+				}
+			}
+
+			if len(client.calls) != 1 {
+				t.Fatalf("registered %d files, want only the video", len(client.calls))
+			}
+			payload := client.calls[0]
+			if payload.GPSLatitude == nil || *payload.GPSLatitude != 30.335120 || payload.GPSLongitude == nil || *payload.GPSLongitude != -81.655480 {
+				t.Errorf("expected the video to get GPS from its sidecar, got %+v", payload)
+			}
+			if payload.FileExt != "mp4" || payload.SourcePathHash == nil || *payload.SourcePathHash != sourcePathHash(master) {
+				t.Errorf("video payload has the wrong extension or source hash: %+v", payload)
+			}
+			assertFinderFile(t, filepath.Join(local, wantDir, "X 2.MP4"), "video bytes")
+			assertFinderFile(t, filepath.Join(local, wantDir, "X 2.SRT"), sampleSRTWithFix)
+			assertFinderCardFiles(t, card, map[string]string{"X 2.MP4": "video bytes", "X.SRT 2": sampleSRTWithFix})
+		})
+	}
+}

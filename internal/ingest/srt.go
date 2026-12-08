@@ -3,29 +3,16 @@ package ingest
 import (
 	"errors"
 	"os"
-	"path/filepath"
-	"strings"
 
 	"github.com/s3ntin3l8/branchdam-agent/internal/djisrt"
 )
 
 // findSRTSidecar looks for a same-stem ".srt"/".SRT" sidecar next to a video
-// file at videoPath -- a raw filename-stem lookup (same directory, same
-// name up to the last extension, case varied), deliberately NOT run through
-// internal/naming.Stem, matching the same reasoning as this package's own
-// sidecarPath (an on-disk lookup, not a graph-identity comparison). DJI
+// file at videoPath using the card's logical names. DJI
 // firmware has been observed to write both ".SRT" and ".srt" depending on
 // model/generation, so both are tried.
 func findSRTSidecar(videoPath string) (string, bool) {
-	base := strings.TrimSuffix(videoPath, filepath.Ext(videoPath))
-	for _, ext := range []string{".srt", ".SRT", ".Srt"} {
-		candidate := base + ext
-		info, err := os.Lstat(candidate)
-		if err == nil && info.Mode().IsRegular() {
-			return candidate, true
-		}
-	}
-	return "", false
+	return findCardSidecar(videoPath, ".srt", ".SRT", ".Srt")
 }
 
 // srtGPS parses srtPath's first GPS fix via internal/djisrt.ParseFirstPoint

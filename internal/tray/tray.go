@@ -68,6 +68,8 @@ type IngestSummary struct {
 	Resumed int `json:"resumed"`
 	Skipped int `json:"skipped"`
 	Failed  int `json:"failed"`
+	// Duplicates counts Finder copy names across all outcomes.
+	Duplicates int `json:"duplicates"`
 	// Deferred counts files whose local copy landed but whose upload was
 	// held back on a metered connection (ingest.FileResult.Deferred) --
 	// they still exist only on the card and the local edit SSD, so the
@@ -1162,6 +1164,9 @@ func (r *Runner) triggerIngest(ctx context.Context, cardPath string, isDetection
 			summary.Canceled = errors.Is(err, ingest.ErrCanceled)
 		}
 		for _, f := range result.Files {
+			if f.Duplicate {
+				summary.Duplicates++
+			}
 			switch {
 			case f.Err != nil:
 				summary.Failed++
@@ -1193,6 +1198,9 @@ func (r *Runner) triggerIngest(ctx context.Context, cardPath string, isDetection
 		// connection cannot hold anything back here and OfflineFileResult
 		// has no Deferred flag.
 		for _, f := range result.Files {
+			if f.Duplicate {
+				summary.Duplicates++
+			}
 			switch f.Outcome() {
 			case ingest.OfflineOutcomeFailed:
 				summary.Failed++

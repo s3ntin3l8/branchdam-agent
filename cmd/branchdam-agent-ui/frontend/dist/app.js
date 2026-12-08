@@ -413,6 +413,7 @@ function renderIngest(status) {
         ["Submitted / Skipped / Failed", `${last.submitted ?? 0} / ${last.skipped ?? 0} / ${last.failed ?? 0}`],
       ];
       if (last.resumed) rows.push(["Resumed from earlier run", `${last.resumed ?? 0}`]);
+      if (last.duplicates) rows.push(["Duplicate filenames", last.duplicates]);
       // One row per hold reason (ingest.HoldReason): a metered connection
       // or an unreachable server. queuedUnreachable/deferredUnreachable are
       // the unreachable part of each count; the rest is metered.

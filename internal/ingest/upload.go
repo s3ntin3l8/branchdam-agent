@@ -236,7 +236,7 @@ func (e *Engine) ingestFileUpload(ctx context.Context, srcPath string, pass *upl
 	fr = e.uploadFile(ctx, fr, uploadItem{
 		srcPath:          srcPath,
 		info:             srcInfo,
-		uploadName:       filepath.Base(srcPath),
+		uploadName:       vars.OriginalName,
 		cameraModel:      cameraModel,
 		captureTimestamp: captureTimestamp,
 		vars:             vars,
@@ -268,13 +268,14 @@ func (e *Engine) uploadSidecar(ctx context.Context, srcPath string, pass *upload
 		fr.Err = fmt.Errorf("stat source: %w", err)
 		return fr
 	}
+	vars := buildTemplateVars(nil, srcPath, srcInfo.ModTime())
 	it := uploadItem{
 		srcPath:          srcPath,
 		info:             srcInfo,
 		isSidecar:        true,
-		uploadName:       filepath.Base(srcPath),
+		uploadName:       vars.OriginalName,
 		captureTimestamp: srcInfo.ModTime().Unix(),
-		vars:             buildTemplateVars(nil, srcPath, srcInfo.ModTime()),
+		vars:             vars,
 		pass:             pass,
 		rt:               rt,
 	}
@@ -447,28 +448,14 @@ func (e *Engine) deferUpload(ctx context.Context, fr FileResult, it uploadItem, 
 // deferUploadCopy is deferUpload's copy step: the verified local copy is in
 // place (or already was) and the result is Deferred, with no queue row yet.
 func (e *Engine) deferUploadCopy(ctx context.Context, fr FileResult, it uploadItem) FileResult {
-	localPath := it.deferredLocalPath
-	if localPath != "" && filesMatch(it.srcPath, localPath) {
-		// A sidecar deferred with its master: an earlier deferred pass
-		// already left these bytes beside it -- the master's own
-		// AlreadyIngested check, applied at the master's directory.
+	localPath, exists := e.resolveDeferredUploadPath(it, it.srcPath)
+	if exists {
+		// An earlier deferred pass already left these bytes here.
 		fr.LocalPath = localPath
 		fr.Skipped = true
 		fr.Deferred = true
 		fr.SkipReason = deferredReason(fr.HoldReason)
 		return fr
-	}
-	if localPath == "" {
-		res := ResolveDestination([]string{e.Ingest.LocalEditRoot}, e.Ingest.PathTemplate, it.vars, it.srcPath, "")
-		localPath = filepath.Join(e.Ingest.LocalEditRoot, res.RelPath)
-		if res.AlreadyIngested {
-			// An earlier deferred pass already left these bytes here.
-			fr.LocalPath = localPath
-			fr.Skipped = true
-			fr.Deferred = true
-			fr.SkipReason = deferredReason(fr.HoldReason)
-			return fr
-		}
 	}
 	fr.LocalPath = localPath
 
@@ -481,6 +468,25 @@ func (e *Engine) deferUploadCopy(ctx context.Context, fr FileResult, it uploadIt
 		fr.Err = err
 	}
 	return fr
+}
+
+// resolveDeferredUploadPath keeps attached sidecars beside their master
+// and gives different files that share a logical name separate copies.
+// The server still chooses the final upload paths.
+func (e *Engine) resolveDeferredUploadPath(it uploadItem, comparePath string) (string, bool) {
+	dir, tpl, vars := e.Ingest.LocalEditRoot, e.Ingest.PathTemplate, it.vars
+	if it.deferredLocalPath != "" {
+		if _, err := os.Lstat(it.deferredLocalPath); errors.Is(err, fs.ErrNotExist) {
+			return it.deferredLocalPath, false
+		}
+		if filesMatch(comparePath, it.deferredLocalPath) {
+			return it.deferredLocalPath, true
+		}
+		dir, tpl = filepath.Dir(it.deferredLocalPath), "{original_name}"
+		vars.OriginalName = filepath.Base(it.deferredLocalPath)
+	}
+	res := ResolveDestination([]string{dir}, tpl, vars, comparePath, "")
+	return filepath.Join(dir, res.RelPath), res.AlreadyIngested
 }
 
 // keepDeferredCopy places the verified temp copy at localPath (or keeps an
@@ -519,11 +525,7 @@ func (e *Engine) keepUnsentCopy(ctx context.Context, fr FileResult, it uploadIte
 		it.pass.hold = HoldUnreachable
 	}
 	fr.HoldReason = HoldUnreachable
-	localPath := it.deferredLocalPath
-	if localPath == "" {
-		res := ResolveDestination([]string{e.Ingest.LocalEditRoot}, e.Ingest.PathTemplate, it.vars, tmpPath, "")
-		localPath = filepath.Join(e.Ingest.LocalEditRoot, res.RelPath)
-	}
+	localPath, _ := e.resolveDeferredUploadPath(it, tmpPath)
 	if err := e.keepDeferredCopy(ctx, &fr, it, tmpPath, localPath); err != nil {
 		// No row will take the interrupted upload's URL: DELETE it so the
 		// partial does not hold one of the server's slots.
@@ -562,9 +564,9 @@ func (e *Engine) streamUpload(ctx context.Context, fr FileResult, it uploadItem)
 		// completion, no relativePath from check-content). The node is
 		// uploaded, so the verified copy is kept -- at the agent's own
 		// planned path.
+		localPath, _ = e.resolveDeferredUploadPath(it, tmpPath)
 		slog.Warn("upload: the server reported no relativePath; placing the local copy at the agent's own path",
-			"path", it.srcPath, "node", upResp.NodeUUID, "local", plannedLocal)
-		localPath = plannedLocal
+			"path", it.srcPath, "node", upResp.NodeUUID, "local", localPath)
 	} else {
 		rel, err := safeRelativePath(upResp.RelativePath)
 		if err != nil {

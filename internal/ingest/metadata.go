@@ -6,9 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"os/exec"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -54,16 +52,9 @@ func exiftoolArgs(path string) []string {
 	return []string{"-j", "-n", "-G", path}
 }
 
-const sidecarExt = ".xmp"
-
-// sidecarPath mirrors branchDAM's probe.sidecarPath exactly: same
-// directory, same stem (path's own last extension stripped, case
-// preserved), ".xmp" extension. Deliberately not run through
-// internal/naming.Stem -- see probe.go's doc comment, ported verbatim in
-// spirit here: this is an on-disk sidecar lookup, not a graph-identity
-// comparison.
-func sidecarPath(path string) string {
-	return strings.TrimSuffix(path, filepath.Ext(path)) + sidecarExt
+// sidecarPath looks for an XMP sidecar with the same logical stem.
+func sidecarPath(path string) (string, bool) {
+	return findCardSidecar(path, ".xmp")
 }
 
 var sidecarBookkeepingPrefixes = []string{"File:", "ExifTool:"}
@@ -342,13 +333,12 @@ func (e *Engine) readExif(ctx context.Context, path string) *ExifResult {
 // exiftool), and a second exiftool invocation through the exact same
 // never-writes argv.
 func (e *Exiftool) readSidecarRow(ctx context.Context, path string) (map[string]any, bool) {
-	if strings.EqualFold(filepath.Ext(path), sidecarExt) {
+	if cardFileExt(path) == "xmp" {
 		return nil, false
 	}
 
-	sidecar := sidecarPath(path)
-	info, err := os.Lstat(sidecar)
-	if err != nil || !info.Mode().IsRegular() {
+	sidecar, ok := sidecarPath(path)
+	if !ok {
 		return nil, false
 	}
 

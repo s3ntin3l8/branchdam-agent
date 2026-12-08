@@ -1009,3 +1009,69 @@ func TestMeteredReinsertReusesAFailedRow(t *testing.T) {
 		}
 	})
 }
+
+func TestFinderSidecarCollisionThroughUploadAndDrain(t *testing.T) {
+	for _, metered := range []bool{false, true} {
+		t.Run(fmt.Sprintf("metered=%t", metered), func(t *testing.T) {
+			card, local := t.TempDir(), t.TempDir()
+			contents := map[string]string{
+				"X 2.MP4": "master",
+				"X 2.SRT": "normal sidecar",
+				"X.SRT 2": "different mangled sidecar",
+			}
+			for name, content := range contents {
+				writeUploadCardFile(t, card, name, content, time.Time{})
+			}
+			sidecars := 0
+			serverPath := func(o branchdam.UploadOptions) string {
+				if o.Filename == "X 2.SRT" {
+					sidecars++
+					if sidecars == 2 {
+						return "2026/X 2_1.SRT"
+					}
+				}
+				return "2026/" + o.Filename
+			}
+			u := &recordingUploader{relPath: serverPath}
+			e := newUploadEngine(u, local)
+			if metered {
+				e = meteredQueueEngine(t, local, openStoreT(t))
+			}
+
+			files := ingestOne(t, e, card)
+			if len(files) != 3 {
+				t.Fatalf("got %d files, want 3", len(files))
+			}
+			for _, f := range files {
+				if f.Err != nil || f.Queued != metered {
+					t.Fatalf("unexpected result: %+v", f)
+				}
+				assertFinderFile(t, f.LocalPath, contents[filepath.Base(f.SourcePath)])
+			}
+			if files[1].LocalPath == files[2].LocalPath || !files[2].Duplicate {
+				t.Fatalf("sidecar collision: %+v", files)
+			}
+			assertFinderCardFiles(t, card, contents)
+
+			if metered {
+				for _, f := range files {
+					row := rowByNode(t, e.Queue, f.UploadQueueID)
+					if row.SourcePath != f.SourcePath || row.SourcePathHash != sourcePathHash(f.SourcePath) {
+						t.Errorf("row lost real source path: %+v", row)
+					}
+				}
+				client := &drainUploadClient{relPath: serverPath}
+				stats, err := Drain(t.Context(), client, e.Queue, "agent-1", nil)
+				if err != nil || stats.UploadsDone != 3 {
+					t.Fatalf("drain: %+v, %v", stats, err)
+				}
+			}
+			if sidecars != 2 {
+				t.Errorf("server received %d uploads named X 2.SRT, want 2", sidecars)
+			}
+			assertFinderFile(t, filepath.Join(local, "2026", "X 2.SRT"), contents["X 2.SRT"])
+			assertFinderFile(t, filepath.Join(local, "2026", "X 2_1.SRT"), contents["X.SRT 2"])
+			assertFinderCardFiles(t, card, contents)
+		})
+	}
+}
