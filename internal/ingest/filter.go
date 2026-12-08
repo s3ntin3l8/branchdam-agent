@@ -90,6 +90,9 @@ func walkEntryError(root, path string, err error) (entryErr, fatal error) {
 	return fmt.Errorf("walk card: %w", err), nil
 }
 
+// readSourceSiblingsFn lets tests simulate a listing failure for a single-file ingest.
+var readSourceSiblingsFn = os.ReadDir
+
 // walkCard reads each directory once in lexical order. The listing also
 // supplies the sidecar matches, so a sidecar can follow its master even if
 // it sorts earlier or the operator requests a stop during the master.
@@ -166,8 +169,9 @@ func walkCard(ctx context.Context, root string, allowed []string, ingest func(pa
 	}
 	var names map[string]bool
 	if !info.IsDir() {
-		entries, err := os.ReadDir(filepath.Dir(root))
+		entries, err := readSourceSiblingsFn(filepath.Dir(root))
 		if err != nil {
+			// The filesystem error can contain the source path.
 			slog.Warn("ingest: cannot list source directory for duplicate detection")
 		}
 		names = cardFileNames(entries)

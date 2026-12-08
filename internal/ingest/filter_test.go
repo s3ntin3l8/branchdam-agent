@@ -1,8 +1,57 @@
 package ingest
 
 import (
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
 )
+
+func TestWalkCardWarnsWhenSourceSiblingListingFails(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "X 2.MP4")
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	original := readSourceSiblingsFn
+	t.Cleanup(func() { readSourceSiblingsFn = original })
+	readSourceSiblingsFn = func(parent string) ([]os.DirEntry, error) {
+		if parent != dir {
+			t.Fatalf("listed %q, want %q", parent, dir)
+		}
+		return nil, &os.PathError{Op: "readdir", Path: parent, Err: os.ErrPermission}
+	}
+	log := captureSlog(t)
+
+	var ingested string
+	err := walkCard(t.Context(), path, nil,
+		func(path string, _ *cardMaster, _, duplicate bool) *cardMaster {
+			ingested = path
+			if duplicate {
+				t.Error("flagged a duplicate without evidence of an original")
+			}
+			return nil
+		},
+		func(path, reason string, err error, _ bool) {
+			t.Errorf("unexpected report for %q: reason=%q, err=%v", path, reason, err)
+		},
+	)
+	if err != nil || ingested != path {
+		t.Fatalf("walkCard ingested %q, err=%v, want %q and no error", ingested, err, path)
+	}
+
+	var record struct {
+		Level   string `json:"level"`
+		Message string `json:"msg"`
+	}
+	if err := json.Unmarshal(log.Bytes(), &record); err != nil {
+		t.Fatalf("expected one warning, got %q: %v", log.String(), err)
+	}
+	if record.Level != "WARN" || record.Message != "ingest: cannot list source directory for duplicate detection" {
+		t.Errorf("unexpected warning: %+v", record)
+	}
+}
 
 // TestShouldSkipByName pins the OS-metadata skip list. The walk applies
 // this BEFORE the AllowedExtensions check, so every name match
