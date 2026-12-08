@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/s3ntin3l8/branchdam-agent/internal/ingest"
 )
@@ -50,6 +51,7 @@ func TestListenIsTheSingleInstanceGuard(t *testing.T) {
 }
 
 func TestHandleStatusJSON(t *testing.T) {
+	startedAt := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
 	s := &StatusServer{
 		Version: "1.2.3",
 		StatusFunc: func() Status {
@@ -61,6 +63,14 @@ func TestHandleStatusJSON(t *testing.T) {
 					Phase:      ingest.ProgressPhaseCopying,
 					BytesDone:  2469606195,
 					TotalBytes: 8697308774,
+				},
+				RunProgress: &ingest.RunProgress{
+					FilesDone:   3,
+					FilesTotal:  10,
+					BytesDone:   5000,
+					BytesTotal:  10000,
+					BytesWorked: 4000,
+					StartedAt:   startedAt,
 				},
 			}
 		},
@@ -82,6 +92,7 @@ func TestHandleStatusJSON(t *testing.T) {
 			Busy           bool                  `json:"busy"`
 			BusyCard       string                `json:"busyCard"`
 			IngestProgress *ingest.ProgressEvent `json:"ingestProgress"`
+			RunProgress    *ingest.RunProgress   `json:"runProgress"`
 		} `json:"status"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &data); err != nil {
@@ -98,6 +109,19 @@ func TestHandleStatusJSON(t *testing.T) {
 	}
 	if data.Status.IngestProgress.BytesDone != 2469606195 || data.Status.IngestProgress.TotalBytes != 8697308774 {
 		t.Errorf("unexpected IngestProgress bytes: %+v", data.Status.IngestProgress)
+	}
+	if data.Status.RunProgress == nil {
+		t.Fatal("expected runProgress in status JSON")
+	}
+	rp := data.Status.RunProgress
+	if rp.FilesDone != 3 || rp.FilesTotal != 10 || rp.BytesDone != 5000 || rp.BytesTotal != 10000 || rp.BytesWorked != 4000 || !rp.StartedAt.Equal(startedAt) {
+		t.Errorf("unexpected RunProgress: %+v", rp)
+	}
+	raw := rec.Body.String()
+	for _, key := range []string{`"runProgress"`, `"filesDone"`, `"filesTotal"`, `"bytesDone"`, `"bytesTotal"`, `"bytesWorked"`, `"startedAt"`} {
+		if !strings.Contains(raw, key) {
+			t.Errorf("status JSON missing key %s: %s", key, raw)
+		}
 	}
 }
 

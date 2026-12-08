@@ -137,6 +137,19 @@ func (e *Engine) IngestCardOffline(ctx context.Context, cardRoot string) (Offlin
 		return OfflineCardResult{}, fmt.Errorf("ingest: IngestCardOffline requires a non-nil Engine.Queue")
 	}
 
+	var rt *runTracker
+	if e.RunProgress != nil {
+		counts, err := countCard(ctx, cardRoot, e.Ingest.AllowedExtensions)
+		if err != nil {
+			if stopped := walkStopped(ctx, cardRoot, err); stopped != nil {
+				return OfflineCardResult{}, stopped
+			}
+		} else {
+			rt = newRunTracker(e.RunProgress, e.now(), counts)
+			rt.emitInitial()
+		}
+	}
+
 	// Per-pass content-dedup state: cleared for every card, since the
 	// server may become reachable (or be upgraded) between cards.
 	var dedup dedupState
@@ -152,7 +165,9 @@ func (e *Engine) IngestCardOffline(ctx context.Context, cardRoot string) (Offlin
 	stemSuffix := make(map[string]string)
 	var result OfflineCardResult
 	err := walkCard(ctx, cardRoot, e.Ingest.AllowedExtensions, func(path string, master *cardMaster, _ bool) *cardMaster {
-		fr, self := e.ingestFileOffline(ctx, path, master, stemSuffix, &dedup, archiveReachable)
+		rt.startFile(path, 2)
+		fr, self := e.ingestFileOffline(ctx, path, master, stemSuffix, &dedup, archiveReachable, rt)
+		rt.finishFile()
 		result.Files = append(result.Files, fr)
 		return self
 	}, func(path, skipReason string, err error) {
@@ -232,7 +247,7 @@ func (e *Engine) IngestCardOffline(ctx context.Context, cardRoot string) (Offlin
 // queue row, mirroring IngestCard's sidecar handling.
 //
 // master and self are as in ingestFile.
-func (e *Engine) ingestFileOffline(ctx context.Context, srcPath string, master *cardMaster, stemSuffix map[string]string, dedup *dedupState, archiveReachable bool) (fr OfflineFileResult, self *cardMaster) {
+func (e *Engine) ingestFileOffline(ctx context.Context, srcPath string, master *cardMaster, stemSuffix map[string]string, dedup *dedupState, archiveReachable bool, rt *runTracker) (fr OfflineFileResult, self *cardMaster) {
 	fr = OfflineFileResult{SourcePath: srcPath}
 
 	ext := extNoDot(srcPath)
@@ -343,7 +358,7 @@ func (e *Engine) ingestFileOffline(ctx context.Context, srcPath string, master *
 		return true
 	}
 
-	writeRes, err := WriteLocal(srcPath, tmpLocal, e.progressOpts(ctx, localPath, ProgressPhaseCopying, srcInfo.Size())...)
+	writeRes, err := WriteLocal(srcPath, tmpLocal, e.progressOptsPass(ctx, localPath, ProgressPhaseCopying, srcInfo.Size(), rt, 0)...)
 	if err != nil {
 		fr.Err = fmt.Errorf("write local copy: %w", err)
 		return fr, self
@@ -368,7 +383,7 @@ func (e *Engine) ingestFileOffline(ctx context.Context, srcPath string, master *
 	// (The rename into place below keeps the mtime.)
 	preserveMtimeAt(srcPath, tmpLocal, srcInfo.ModTime())
 
-	localVerify, err := Verify(tmpLocal, writeRes.FullHash, e.progressOpts(ctx, localPath, ProgressPhaseVerifying, writeRes.SizeBytes)...)
+	localVerify, err := Verify(tmpLocal, writeRes.FullHash, e.progressOptsPass(ctx, localPath, ProgressPhaseVerifying, writeRes.SizeBytes, rt, 1)...)
 	if err != nil {
 		fr.Err = fmt.Errorf("verify local copy: %w", err)
 		return fr, self

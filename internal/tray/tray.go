@@ -296,6 +296,10 @@ type Status struct {
 	// IngestProgress is the most recent progress sample from an in-flight
 	// ingest (DualWrite/WriteLocal/Verify), or nil when idle.
 	IngestProgress *ingest.ProgressEvent `json:"ingestProgress,omitempty"`
+	// RunProgress is the overall run-level progress from an in-flight
+	// ingest (files done/total, source bytes done/total, worked bytes, start
+	// time), or nil when idle.
+	RunProgress *ingest.RunProgress `json:"runProgress,omitempty"`
 	// IngestCancelRequested is true once Runner.CancelIngest has asked the
 	// in-flight ingest to stop; it is still finishing its current file.
 	IngestCancelRequested bool `json:"ingestCancelRequested,omitempty"`
@@ -497,6 +501,9 @@ type Runner struct {
 	// lastProgress records the most recent progress sample from an in-flight
 	// IngestCard call (DualWrite/WriteLocal/Verify). Cleared when idle.
 	lastProgress atomic.Pointer[ingest.ProgressEvent]
+	// lastRunProgress records the most recent overall-run progress snapshot
+	// from an in-flight ingest; cleared at start and end of each run.
+	lastRunProgress atomic.Pointer[ingest.RunProgress]
 
 	// queueReader/drainer/pruner are nil-able (issue #32): nil means "not
 	// configured" (no offline.queueDbPath, or prune.enabled is false),
@@ -1065,9 +1072,11 @@ func (r *Runner) triggerIngest(ctx context.Context, cardPath string, isDetection
 	summary.StartedAt = time.Now()
 
 	r.lastProgress.Store(nil)
+	r.lastRunProgress.Store(nil)
 	r.setBusy(true, cardPath)
 	defer func() {
 		r.lastProgress.Store(nil)
+		r.lastRunProgress.Store(nil)
 		r.setBusy(false, "")
 	}()
 
@@ -1267,6 +1276,7 @@ func (r *Runner) setBusy(busy bool, cardPath string) {
 		r.busySince = time.Now()
 	} else {
 		r.lastProgress.Store(nil)
+		r.lastRunProgress.Store(nil)
 		// Reset busySince to the zero value when the ingest finishes so
 		// Status().BusySince returns a "never" sentinel rather than a
 		// stale timestamp from the last completed ingest. The zero
@@ -2367,13 +2377,17 @@ func (r *Runner) CloseIngester() {
 	}
 }
 
-// wireProgress connects the Runner's progress callback to the underlying
+// wireProgress connects the Runner's progress callbacks to the underlying
 // Engine if ingester is an *ingest.Engine.
 func (r *Runner) wireProgress(ingester Ingester) {
 	if eng, ok := ingester.(*ingest.Engine); ok && eng != nil {
 		eng.Progress = func(e ingest.ProgressEvent) {
 			ev := e
 			r.lastProgress.Store(&ev)
+		}
+		eng.RunProgress = func(p ingest.RunProgress) {
+			rp := p
+			r.lastRunProgress.Store(&rp)
 		}
 	}
 }
@@ -2382,6 +2396,12 @@ func (r *Runner) wireProgress(ingester Ingester) {
 // observers).
 func (r *Runner) SetProgress(ev *ingest.ProgressEvent) {
 	r.lastProgress.Store(ev)
+}
+
+// SetRunProgress records an overall-run ingest progress snapshot (used by
+// tests and progress observers).
+func (r *Runner) SetRunProgress(rp *ingest.RunProgress) {
+	r.lastRunProgress.Store(rp)
 }
 
 // statusQueueReadTimeout bounds Status()'s QueueReader.Counts call -- see
@@ -2602,8 +2622,10 @@ func (r *Runner) Status(selfUpdate UpdateStatus) Status {
 	r.mu.Unlock()
 
 	var prog *ingest.ProgressEvent
+	var runProg *ingest.RunProgress
 	if busy {
 		prog = r.lastProgress.Load()
+		runProg = r.lastRunProgress.Load()
 	}
 
 	scratchUsage := r.scratchUsageSnapshot(scratchDir)
@@ -2644,6 +2666,7 @@ func (r *Runner) Status(selfUpdate UpdateStatus) Status {
 		BusyCard:         busyCard,
 		BusySince:        busySince,
 		IngestProgress:   prog,
+		RunProgress:      runProg,
 		HandshakeOK:      lastDrain != nil && lastDrain.HandshakeOK,
 		LastHandshakeAt:  lastHandshakeAt,
 		HasDrained:       lastDrain != nil,

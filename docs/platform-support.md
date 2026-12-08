@@ -157,12 +157,7 @@ list editor for `ingest.autoImportPaths` -- see `docs/tray-settings-inventory.md
 The embedded status page used to also render an "Integrations" section (per-integration
 enabled/dry-run config state joined by ID against the last sync summary) and a "DaVinci Resolve
 render hook" section (issue #60/#61) -- both HTML-page-only sections, since removed alongside the
-whole browsable page. See "Status page" below for what replaced it. Live per-file ingest progress
-(per-file path, bytes done / total, phase, and elapsed time) is already
-shipped by #85: it renders in the tray tooltip while a card is being
-ingested and in the Wails window under the same busy-card header. See
-`internal/ingest/progress.go`'s `ProgressEvent` and `internal/tray/tooltip.go`'s
-`FormatIngestProgress`.
+whole browsable page. See "Status page" below for what replaced it. Live ingest progress (overall `x/y files`, bytes done/total, percentage, speed from worked bytes, and ETA in the tooltip via `RunProgress`, plus per-file path, bytes done / total, and phase in `ProgressEvent`) is shipped by #85 and updated for overall run progress by #427: it renders in the tray tooltip and menu status line while a card is being ingested, and the Wails window renders the per-file `ProgressEvent` under the busy-card header. See `internal/ingest/progress.go`'s `RunProgress`/`ProgressEvent`, `internal/tray/tooltip.go`'s `FormatIngestProgress`, and `internal/tray/run_supported.go`'s `summarize`.
 
 ## Integrations menu (removed in v1.9.0)
 
@@ -1012,12 +1007,7 @@ A live-refresh via TUF is the proper long-term answer but is out of scope here.
 - **Tray queue status has no live rate/ETA or in-progress-transfer readout (issue #32, closed
   by #85 for ingest; drain ETA still pending).** The Wails window and tray tooltip show a real
   `internal/queue.Store.Counts` snapshot (pending, permanently failed, done) plus the last
-  completed drain/prune pass's summary. Live per-file ingest progress (path, bytes done / total,
-  phase, elapsed time) is shipped by #85: `internal/ingest/progress.go`'s `ProgressEvent` is
-  emitted by `DualWrite`, `WriteLocal`, `Verify`, `CopyToArchive`, and `Drain`'s archive copy,
-  rendered in the tray tooltip via `internal/tray/tooltip.go`'s `FormatIngestProgress` and in
-  the Wails window's Ingest section (`TestHandleStatusJSON`,
-  `TestRunnerIngestProgressRecordedAndCleared`). What remains open: a bytes/sec rate / ETA for
+  completed drain/prune pass's summary. Live ingest progress (per-file path, bytes done / total, phase, plus overall run progress `RunProgress` with `x/y files`, source bytes done/total, worked bytes, and start time) is shipped by #85 and #427: in `internal/ingest/progress.go`, `RunProgress` is emitted through `Engine.RunProgress` by `IngestCard`/`IngestCardOffline`, while `ProgressEvent` is fed by `WithProgress` from `DualWrite`/`WriteLocal`/`Verify`/`CopyToArchive`/`Drain` (surfaced via `Engine.Progress` and `WithDrainProgress`), rendered in the tray tooltip via `internal/tray/tooltip.go`'s `FormatIngestProgress`, in the tray menu status line via `summarize`, and exposed in status JSON (`TestHandleStatusJSON`, `TestRunnerIngestProgressRecordedAndCleared`). What remains open: a bytes/sec rate / ETA for
   drain's archive copy (the bytes/sec signal exists per-file but is not yet aggregated across
   the concurrent copy + verify pipeline). `offline.drainIntervalSecs`/`prune.intervalMinutes`
   are also config-file-only for now -- not yet exposed in the window's settings form. Note also
@@ -1313,11 +1303,12 @@ appropriate:
     starts AND no dialog appears; toggle off, confirm the card inserted while paused (still
     mounted) is now offered through the same dialog / allow-list, without a re-insert, and that
     a card already handled before the pause is not offered again).
-13. **Live ingest progress in tooltip + Wails window (#85):** insert a card,
+13. **Live ingest progress in tooltip + Wails window (#85, #427):** insert a card,
     open the tray menu -- confirm the tooltip updates within one tick with
-    the per-file line rendered by `FormatIngestProgress` (filename, bytes
-    done / total, percentage, speed, ETA); the Wails window renders the same
-    data plus the `phase` field under the busy-card header. Confirm the
+    the overall progress line rendered by `FormatIngestProgress` (`x/y files`,
+    bytes done / total, percentage, speed, ETA, placed before the filename) and
+    the tray menu status line shows `x/y files`; the Wails window renders
+    `ProgressEvent` (including `phase`) under the busy-card header. Confirm the
     tooltip clears (reverts to the default "branchDAM agent" string) within
     one tick of ingest completion. With "Pause upload on metered connection" on and a metered
     network, the tooltip carries an "upload paused (metered connection)" suffix rather than

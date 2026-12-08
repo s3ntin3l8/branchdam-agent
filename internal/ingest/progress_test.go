@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 )
@@ -240,5 +241,315 @@ func assertMonotonicProgress(t *testing.T, samples []int64, wantFinal int64) {
 	}
 	if got := samples[len(samples)-1]; got != wantFinal {
 		t.Errorf("final sample = %d, want %d", got, wantFinal)
+	}
+}
+
+func TestRunProgressModesAndFilters(t *testing.T) {
+	modes := []struct {
+		name         string
+		uploadStream bool
+		offline      bool
+	}{
+		{name: "copy-to-archive"},
+		{name: "upload", uploadStream: true},
+		{name: "offline", offline: true},
+	}
+
+	for _, tc := range modes {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			card := filepath.Join(dir, "card")
+			archiveRoot := filepath.Join(dir, "archive")
+			localRoot := filepath.Join(dir, "local")
+
+			img1 := []byte("image-one-payload-bytes-0123456789")
+			img2 := []byte("image-two-payload-bytes-abcdef")
+			xmp1 := []byte("<xmp>sidecar</xmp>")
+			writeProgressTestFile(t, filepath.Join(card, "DCIM", "IMG_0001.JPG"), img1)
+			writeProgressTestFile(t, filepath.Join(card, "DCIM", "IMG_0001.JPG.xmp"), xmp1)
+			writeProgressTestFile(t, filepath.Join(card, "DCIM", "IMG_0002.JPG"), img2)
+			writeProgressTestFile(t, filepath.Join(card, "DCIM", ".DS_Store"), []byte("os-junk"))
+			writeProgressTestFile(t, filepath.Join(card, ".Trashes", "deleted.jpg"), []byte("trashed-bytes"))
+			writeProgressTestFile(t, filepath.Join(card, "DCIM", "notes.txt"), []byte("filtered-out"))
+
+			wantFiles := 3
+			wantBytes := int64(len(img1) + len(xmp1) + len(img2))
+
+			var e *Engine
+			if tc.uploadStream {
+				client := &fakeUploaderClient{}
+				e = newTestEngine(t, client, archiveRoot, localRoot)
+				e.Uploader = client
+				e.Ingest.UploadStream = new(true)
+			} else {
+				client := &fakeClient{}
+				e = newTestEngine(t, client, archiveRoot, localRoot)
+				e.Ingest.UploadStream = new(false)
+			}
+			e.Ingest.AllowedExtensions = []string{"jpg", "xmp"}
+			if tc.offline {
+				e.Queue = openStoreT(t)
+				e.Tier0ContainerRoot = "/tier0"
+			}
+
+			var mu sync.Mutex
+			var events []RunProgress
+			e.RunProgress = func(rp RunProgress) {
+				mu.Lock()
+				events = append(events, rp)
+				mu.Unlock()
+			}
+
+			if tc.offline {
+				if _, err := e.IngestCardOffline(context.Background(), card); err != nil {
+					t.Fatalf("IngestCardOffline: %v", err)
+				}
+			} else {
+				if _, err := e.IngestCard(context.Background(), card); err != nil {
+					t.Fatalf("IngestCard: %v", err)
+				}
+			}
+
+			if len(events) == 0 {
+				t.Fatal("expected RunProgress events")
+			}
+			assertRunProgressInvariants(t, events, wantFiles, wantBytes)
+			last := events[len(events)-1]
+			if last.BytesWorked != wantBytes {
+				t.Errorf("final BytesWorked = %d, want %d", last.BytesWorked, wantBytes)
+			}
+		})
+	}
+}
+
+func TestRunProgressSingleMultiPassFileCountsBytesOnce(t *testing.T) {
+	for _, upload := range []bool{false, true} {
+		name := "copy-to-archive"
+		if upload {
+			name = "upload"
+		}
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			card := filepath.Join(dir, "card")
+			data := make([]byte, 256*1024)
+			writeProgressTestFile(t, filepath.Join(card, "DCIM", "CLIP_0001.MOV"), data)
+
+			client := &fakeUploaderClient{}
+			e := newTestEngine(t, client, filepath.Join(dir, "archive"), filepath.Join(dir, "local"))
+			e.Uploader = client
+			e.Ingest.UploadStream = new(upload)
+
+			var events []RunProgress
+			e.RunProgress = func(rp RunProgress) {
+				events = append(events, rp)
+			}
+			if _, err := e.IngestCard(context.Background(), card); err != nil {
+				t.Fatalf("IngestCard: %v", err)
+			}
+			assertRunProgressInvariants(t, events, 1, int64(len(data)))
+		})
+	}
+}
+
+func TestRunProgressOfflineRerunBytesWorkedZero(t *testing.T) {
+	dir := t.TempDir()
+	card := filepath.Join(dir, "card")
+	data := []byte("offline-rerun-payload")
+	writeProgressTestFile(t, filepath.Join(card, "DCIM", "IMG_0001.JPG"), data)
+
+	store := openStoreT(t)
+	e := newTestEngine(t, &fakeClient{}, filepath.Join(dir, "archive"), filepath.Join(dir, "local"))
+	e.Queue = store
+	e.Tier0ContainerRoot = "/tier0"
+
+	if _, err := e.IngestCardOffline(context.Background(), card); err != nil {
+		t.Fatalf("first IngestCardOffline: %v", err)
+	}
+
+	var events []RunProgress
+	e.RunProgress = func(rp RunProgress) {
+		events = append(events, rp)
+	}
+	if _, err := e.IngestCardOffline(context.Background(), card); err != nil {
+		t.Fatalf("second IngestCardOffline: %v", err)
+	}
+	assertRunProgressInvariants(t, events, 1, int64(len(data)))
+	last := events[len(events)-1]
+	if last.BytesWorked != 0 {
+		t.Errorf("second offline run BytesWorked = %d, want 0", last.BytesWorked)
+	}
+}
+
+func TestRunProgressCancelAtFileBoundaryAndPreWalk(t *testing.T) {
+	t.Run("stop after first file", func(t *testing.T) {
+		dir := t.TempDir()
+		card := filepath.Join(dir, "card")
+		writeProgressTestFile(t, filepath.Join(card, "DCIM", "IMG_0001.JPG"), []byte("file-1"))
+		writeProgressTestFile(t, filepath.Join(card, "DCIM", "IMG_0002.JPG"), []byte("file-2"))
+
+		ctx, stop := WithFileBoundaryCancel(context.Background())
+		defer stop()
+
+		e := newTestEngine(t, &fakeClient{}, filepath.Join(dir, "archive"), filepath.Join(dir, "local"))
+		var events []RunProgress
+		e.RunProgress = func(rp RunProgress) {
+			events = append(events, rp)
+			if rp.FilesDone == 1 {
+				stop()
+			}
+		}
+
+		_, err := e.IngestCard(ctx, card)
+		if err == nil {
+			t.Fatal("expected ErrCanceled")
+		}
+		if len(events) == 0 {
+			t.Fatal("expected RunProgress events")
+		}
+		last := events[len(events)-1]
+		if last.FilesDone >= last.FilesTotal {
+			t.Errorf("expected FilesDone < FilesTotal on stop, got %d/%d", last.FilesDone, last.FilesTotal)
+		}
+	})
+
+	t.Run("stop before pre-walk copies nothing", func(t *testing.T) {
+		dir := t.TempDir()
+		card := filepath.Join(dir, "card")
+		writeProgressTestFile(t, filepath.Join(card, "DCIM", "IMG_0001.JPG"), []byte("file-1"))
+
+		ctx, stop := WithFileBoundaryCancel(context.Background())
+		stop()
+
+		e := newTestEngine(t, &fakeClient{}, filepath.Join(dir, "archive"), filepath.Join(dir, "local"))
+		var events []RunProgress
+		e.RunProgress = func(rp RunProgress) {
+			events = append(events, rp)
+		}
+
+		res, err := e.IngestCard(ctx, card)
+		if err == nil {
+			t.Fatal("expected ErrCanceled")
+		}
+		if len(res.Files) != 0 {
+			t.Errorf("expected no files copied on pre-walk stop, got %d", len(res.Files))
+		}
+		if len(events) != 0 {
+			t.Errorf("expected no RunProgress events on pre-walk stop, got %d", len(events))
+		}
+	})
+}
+
+func TestRunProgressEdgeCasesAndConcurrency(t *testing.T) {
+	// Empty card and zero-byte file: no panic, no division by zero.
+	dir := t.TempDir()
+	emptyCard := filepath.Join(dir, "empty")
+	if err := os.MkdirAll(emptyCard, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	e := newTestEngine(t, &fakeClient{}, filepath.Join(dir, "archive"), filepath.Join(dir, "local"))
+	var emptyEvents []RunProgress
+	e.RunProgress = func(rp RunProgress) { emptyEvents = append(emptyEvents, rp) }
+	if _, err := e.IngestCard(context.Background(), emptyCard); err != nil {
+		t.Fatalf("empty card: %v", err)
+	}
+	assertRunProgressInvariants(t, emptyEvents, 0, 0)
+
+	zeroCard := filepath.Join(dir, "zero")
+	writeProgressTestFile(t, filepath.Join(zeroCard, "DCIM", "EMPTY.JPG"), nil)
+	var zeroEvents []RunProgress
+	e.RunProgress = func(rp RunProgress) { zeroEvents = append(zeroEvents, rp) }
+	if _, err := e.IngestCard(context.Background(), zeroCard); err != nil {
+		t.Fatalf("zero-byte card: %v", err)
+	}
+	assertRunProgressInvariants(t, zeroEvents, 1, 0)
+
+	// File growing between pre-walk and walk: BytesDone clamped to BytesTotal,
+	// concurrent onPassBytes calls are race-free.
+	var mu sync.Mutex
+	var events []RunProgress
+	rt := newRunTracker(func(rp RunProgress) {
+		mu.Lock()
+		events = append(events, rp)
+		mu.Unlock()
+	}, time.Now(), cardCounts{
+		files: 1,
+		bytes: 100,
+		sizes: map[string]int64{"/card/a.jpg": 100},
+	})
+	rt.emitInitial()
+	rt.startFile("/card/a.jpg", 3)
+	tokA := rt.currentToken()
+	var wg sync.WaitGroup
+	for i := 0; i < 4; i++ {
+		wg.Add(1)
+		go func(pass int) {
+			defer wg.Done()
+			rt.onPassBytes(tokA, pass%3, 500) // larger than counted 100 bytes
+		}(i)
+	}
+	wg.Wait()
+	rt.finishFile()
+	assertRunProgressInvariants(t, events, 1, 100)
+
+	// A straggler sample from file A arriving after finishFile (and after file B's
+	// startFile) must not credit BytesWorked to file B.
+	var stragglerEvents []RunProgress
+	rt2 := newRunTracker(func(rp RunProgress) {
+		stragglerEvents = append(stragglerEvents, rp)
+	}, time.Now(), cardCounts{
+		files: 2,
+		bytes: 300,
+		sizes: map[string]int64{"/card/a.jpg": 100, "/card/b.jpg": 200},
+	})
+	rt2.startFile("/card/a.jpg", 3)
+	tok1 := rt2.currentToken()
+	rt2.onPassBytes(tok1, 0, 100)
+	rt2.finishFile()
+	// Between files: straggler is ignored.
+	rt2.onPassBytes(tok1, 2, 100)
+	// Next file starts, completes without reading bytes (e.g. skipped/deferred):
+	// straggler from tok1 must not mark file B as worked.
+	rt2.startFile("/card/b.jpg", 3)
+	rt2.onPassBytes(tok1, 2, 100)
+	rt2.finishFile()
+	last := stragglerEvents[len(stragglerEvents)-1]
+	if last.BytesWorked != 100 || last.BytesDone != 300 {
+		t.Fatalf("straggler sample leaked into next file: got BytesDone=%d BytesWorked=%d, want (300, 100)", last.BytesDone, last.BytesWorked)
+	}
+}
+
+func assertRunProgressInvariants(t *testing.T, events []RunProgress, wantFiles int, wantBytes int64) {
+	t.Helper()
+	if len(events) == 0 {
+		t.Fatal("expected at least one RunProgress event")
+	}
+	var prevFiles int
+	var prevBytes, prevWorked int64
+	for i, ev := range events {
+		if ev.FilesTotal != wantFiles || ev.BytesTotal != wantBytes {
+			t.Fatalf("event %d totals = (%d, %d), want (%d, %d)", i, ev.FilesTotal, ev.BytesTotal, wantFiles, wantBytes)
+		}
+		if ev.FilesDone < prevFiles || ev.BytesDone < prevBytes || ev.BytesWorked < prevWorked {
+			t.Fatalf("event %d went backwards: %+v < prev (%d, %d, %d)", i, ev, prevFiles, prevBytes, prevWorked)
+		}
+		if ev.FilesDone > ev.FilesTotal || ev.BytesDone > ev.BytesTotal || ev.BytesWorked > ev.BytesTotal {
+			t.Fatalf("event %d exceeded totals: %+v", i, ev)
+		}
+		prevFiles, prevBytes, prevWorked = ev.FilesDone, ev.BytesDone, ev.BytesWorked
+	}
+	last := events[len(events)-1]
+	if last.FilesDone != wantFiles || last.BytesDone != wantBytes {
+		t.Errorf("final RunProgress = (%d/%d files, %d/%d bytes), want (%d/%d files, %d/%d bytes)",
+			last.FilesDone, last.FilesTotal, last.BytesDone, last.BytesTotal, wantFiles, wantFiles, wantBytes, wantBytes)
+	}
+}
+
+func writeProgressTestFile(t *testing.T, path string, data []byte) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, data, 0o644); err != nil {
+		t.Fatal(err)
 	}
 }

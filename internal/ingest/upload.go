@@ -206,11 +206,13 @@ type uploadItem struct {
 	// pass is the IngestCard pass the item belongs to (its tus latch); nil
 	// means no latch.
 	pass *uploadPass
+	// rt is the overall-run progress tracker for this IngestCard pass.
+	rt *runTracker
 }
 
 // ingestFileUpload handles one non-sidecar file in uploadStream mode and
 // returns its outcome for the sidecars that follow it.
-func (e *Engine) ingestFileUpload(ctx context.Context, srcPath string, pass *uploadPass) (FileResult, *cardMaster) {
+func (e *Engine) ingestFileUpload(ctx context.Context, srcPath string, pass *uploadPass, rt *runTracker) (FileResult, *cardMaster) {
 	fr := FileResult{SourcePath: srcPath}
 	srcInfo, err := os.Stat(srcPath)
 	if err != nil {
@@ -239,6 +241,7 @@ func (e *Engine) ingestFileUpload(ctx context.Context, srcPath string, pass *upl
 		captureTimestamp: captureTimestamp,
 		vars:             vars,
 		pass:             pass,
+		rt:               rt,
 	})
 
 	m := &cardMaster{
@@ -258,7 +261,7 @@ func (e *Engine) ingestFileUpload(ctx context.Context, srcPath string, pass *upl
 	return fr, m
 }
 
-func (e *Engine) uploadSidecar(ctx context.Context, srcPath string, pass *uploadPass, master *cardMaster, byName bool) FileResult {
+func (e *Engine) uploadSidecar(ctx context.Context, srcPath string, pass *uploadPass, master *cardMaster, byName bool, rt *runTracker) FileResult {
 	fr := FileResult{SourcePath: srcPath, IsSidecar: true}
 	srcInfo, err := os.Stat(srcPath)
 	if err != nil {
@@ -273,6 +276,7 @@ func (e *Engine) uploadSidecar(ctx context.Context, srcPath string, pass *upload
 		captureTimestamp: srcInfo.ModTime().Unix(),
 		vars:             buildTemplateVars(nil, srcPath, srcInfo.ModTime()),
 		pass:             pass,
+		rt:               rt,
 	}
 
 	if master != nil {
@@ -359,12 +363,12 @@ func (e *Engine) uploadFile(ctx context.Context, fr FileResult, it uploadItem) F
 // and cache-defeating-verifies it. On any error tmpPath is gone.
 func (e *Engine) stageLocalCopy(ctx context.Context, fr *FileResult, it uploadItem, tmpPath string) error {
 	_ = os.Remove(tmpPath)
-	writeRes, err := WriteLocal(it.srcPath, tmpPath, e.progressOpts(ctx, it.srcPath, ProgressPhaseCopying, it.info.Size())...)
+	writeRes, err := WriteLocal(it.srcPath, tmpPath, e.progressOptsPass(ctx, it.srcPath, ProgressPhaseCopying, it.info.Size(), it.rt, 0)...)
 	if err != nil {
 		return fmt.Errorf("write local copy: %w", err)
 	}
 	fr.Write = writeRes
-	localVerify, err := Verify(tmpPath, writeRes.FullHash, e.progressOpts(ctx, it.srcPath, ProgressPhaseVerifying, writeRes.SizeBytes)...)
+	localVerify, err := Verify(tmpPath, writeRes.FullHash, e.progressOptsPass(ctx, it.srcPath, ProgressPhaseVerifying, writeRes.SizeBytes, it.rt, 1)...)
 	if err != nil {
 		_ = os.Remove(tmpPath)
 		return fmt.Errorf("verify local copy: %w", err)
@@ -734,8 +738,8 @@ func (e *Engine) uploadLocalCopy(ctx context.Context, p string, w WriteResult, i
 		// queue time (queueDeferredUpload), so Drain never re-reads it.
 		StorageLocationID: e.Ingest.UploadTargetLocationID,
 	}
-	onBytes := applyWriteOptions(e.progressOpts(ctx, it.srcPath, ProgressPhaseUploading, w.SizeBytes)).onBytes
-	onVerify := applyWriteOptions(e.progressOpts(ctx, it.srcPath, ProgressPhaseVerifying, w.SizeBytes)).onBytes
+	onBytes := applyWriteOptions(e.progressOptsPass(ctx, it.srcPath, ProgressPhaseUploading, w.SizeBytes, it.rt, 2)).onBytes
+	onVerify := applyWriteOptions(e.progressOptsPass(ctx, it.srcPath, ProgressPhaseVerifying, w.SizeBytes, it.rt, 2)).onBytes
 
 	var (
 		resp *branchdam.UploadResponse

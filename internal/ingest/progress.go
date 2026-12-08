@@ -3,6 +3,8 @@ package ingest
 import (
 	"context"
 	"io"
+	"sync"
+	"time"
 )
 
 // ProgressPhase distinguishes a copy from a verify byte-progress sample.
@@ -30,6 +32,204 @@ type ProgressEvent struct {
 	Phase      ProgressPhase `json:"phase"`
 	BytesDone  int64         `json:"bytesDone"`
 	TotalBytes int64         `json:"totalBytes"`
+}
+
+// RunProgress is one overall-run progress snapshot across an entire
+// IngestCard or IngestCardOffline call, emitted by Engine.RunProgress.
+// Bytes are source-file bytes counted once per file regardless of how many
+// passes (copy, verify, upload) the mode takes.
+type RunProgress struct {
+	FilesDone   int       `json:"filesDone"`
+	FilesTotal  int       `json:"filesTotal"`
+	BytesDone   int64     `json:"bytesDone"`
+	BytesTotal  int64     `json:"bytesTotal"`
+	BytesWorked int64     `json:"bytesWorked"`
+	StartedAt   time.Time `json:"startedAt"`
+}
+
+// runTracker aggregates per-file pass progress into monotonic RunProgress
+// snapshots for one IngestCard/IngestCardOffline call. Safe for concurrent
+// use: upload readers may be read on a different goroutine than the ingest
+// walk.
+type runTracker struct {
+	emitMu               sync.Mutex
+	mu                   sync.Mutex
+	emit                 func(RunProgress)
+	startedAt            time.Time
+	filesTotal           int
+	bytesTotal           int64
+	sizes                map[string]int64
+	filesDone            int
+	completedBytesDone   int64
+	completedBytesWorked int64
+	bytesDone            int64
+	bytesWorked          int64
+
+	fileSeq      uint64
+	fileActive   bool
+	fileSize     int64
+	filePasses   int
+	fileWorked   bool
+	fileInFlight int64
+}
+
+func newRunTracker(emit func(RunProgress), startedAt time.Time, counts cardCounts) *runTracker {
+	if emit == nil {
+		return nil
+	}
+	return &runTracker{
+		emit:       emit,
+		startedAt:  startedAt,
+		filesTotal: counts.files,
+		bytesTotal: counts.bytes,
+		sizes:      counts.sizes,
+	}
+}
+
+func (t *runTracker) snapshotLocked() RunProgress {
+	bd := t.completedBytesDone + t.fileInFlight
+	if bd > t.bytesTotal {
+		bd = t.bytesTotal
+	}
+	if bd > t.bytesDone {
+		t.bytesDone = bd
+	}
+	bw := t.completedBytesWorked
+	if t.fileWorked {
+		bw += t.fileInFlight
+	}
+	if bw > t.bytesTotal {
+		bw = t.bytesTotal
+	}
+	if bw > t.bytesWorked {
+		t.bytesWorked = bw
+	}
+	return RunProgress{
+		FilesDone:   t.filesDone,
+		FilesTotal:  t.filesTotal,
+		BytesDone:   t.bytesDone,
+		BytesTotal:  t.bytesTotal,
+		BytesWorked: t.bytesWorked,
+		StartedAt:   t.startedAt,
+	}
+}
+
+func (t *runTracker) emitInitial() {
+	if t == nil {
+		return
+	}
+	t.emitMu.Lock()
+	defer t.emitMu.Unlock()
+
+	t.mu.Lock()
+	snap := t.snapshotLocked()
+	t.mu.Unlock()
+	t.emit(snap)
+}
+
+func (t *runTracker) startFile(path string, passes int) {
+	if t == nil {
+		return
+	}
+	if passes < 1 {
+		passes = 1
+	}
+	t.mu.Lock()
+	t.fileSeq++
+	t.fileActive = true
+	t.fileSize = t.sizes[path]
+	t.filePasses = passes
+	t.fileWorked = false
+	t.fileInFlight = 0
+	t.mu.Unlock()
+}
+
+// currentToken returns the active file's sequence token, or 0 when t is nil or
+// no file is between startFile and finishFile. Callers must snapshot this token
+// within the startFile/finishFile window for the same file; onPassBytes drops
+// samples with a 0 or stale token, so a 0 token deliberately disables run-byte
+// accounting (e.g. when rt is nil or outside an active file).
+func (t *runTracker) currentToken() uint64 {
+	if t == nil {
+		return 0
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if !t.fileActive {
+		return 0
+	}
+	return t.fileSeq
+}
+
+func (t *runTracker) onPassBytes(fileToken uint64, passIdx int, n int64) {
+	if t == nil {
+		return
+	}
+	t.emitMu.Lock()
+	defer t.emitMu.Unlock()
+
+	t.mu.Lock()
+	if !t.fileActive || fileToken == 0 || fileToken != t.fileSeq {
+		t.mu.Unlock()
+		return
+	}
+	if n > 0 {
+		t.fileWorked = true
+	}
+	if t.fileSize > 0 && t.filePasses > 0 {
+		if passIdx < 0 {
+			passIdx = 0
+		}
+		if passIdx >= t.filePasses {
+			passIdx = t.filePasses - 1
+		}
+		if n < 0 {
+			n = 0
+		}
+		if n > t.fileSize {
+			n = t.fileSize
+		}
+		inFlight := (int64(passIdx)*t.fileSize + n) / int64(t.filePasses)
+		if inFlight > t.fileSize {
+			inFlight = t.fileSize
+		}
+		if inFlight > t.fileInFlight {
+			t.fileInFlight = inFlight
+		}
+	}
+	snap := t.snapshotLocked()
+	t.mu.Unlock()
+	t.emit(snap)
+}
+
+func (t *runTracker) finishFile() {
+	if t == nil {
+		return
+	}
+	t.emitMu.Lock()
+	defer t.emitMu.Unlock()
+
+	t.mu.Lock()
+	if t.filesDone < t.filesTotal {
+		t.filesDone++
+	}
+	t.completedBytesDone += t.fileSize
+	if t.completedBytesDone > t.bytesTotal {
+		t.completedBytesDone = t.bytesTotal
+	}
+	if t.fileWorked {
+		t.completedBytesWorked += t.fileSize
+		if t.completedBytesWorked > t.bytesTotal {
+			t.completedBytesWorked = t.bytesTotal
+		}
+	}
+	t.fileActive = false
+	t.fileInFlight = 0
+	t.fileWorked = false
+	t.fileSize = 0
+	snap := t.snapshotLocked()
+	t.mu.Unlock()
+	t.emit(snap)
 }
 
 // WriteOption configures optional behavior on DualWrite/WriteLocal/

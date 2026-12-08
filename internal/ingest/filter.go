@@ -182,6 +182,79 @@ func cardFileSkipReason(path string, allowed []string) string {
 	return ""
 }
 
+type cardCounts struct {
+	files int
+	bytes int64
+	sizes map[string]int64
+}
+
+// countCard pre-walks root using the same directory and file filters as
+// walkCard (shouldSkipDir, cardFileSkipReason), counting non-skipped files
+// (including sidecars) and their source sizes without opening any file.
+// Honours stopRequested; unreadable entries are ignored so the real walk
+// can report them.
+func countCard(ctx context.Context, root string, allowed []string) (cardCounts, error) {
+	counts := cardCounts{sizes: make(map[string]int64)}
+	if err := stopRequested(ctx); err != nil {
+		return counts, err
+	}
+	info, err := os.Lstat(root)
+	if err != nil {
+		if stop := stopRequested(ctx); stop != nil {
+			return counts, stop
+		}
+		return counts, nil
+	}
+	var visit func(path string, isDir bool, entry os.DirEntry) error
+	visit = func(path string, isDir bool, entry os.DirEntry) error {
+		if err := stopRequested(ctx); err != nil {
+			return err
+		}
+		if isDir {
+			if skip, _ := shouldSkipDir(root, path); skip {
+				return nil
+			}
+			entries, err := os.ReadDir(path)
+			if err != nil {
+				if stop := stopRequested(ctx); stop != nil {
+					return stop
+				}
+				return nil
+			}
+			for _, e := range entries {
+				if err := visit(filepath.Join(path, e.Name()), e.IsDir(), e); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+		if cardFileSkipReason(path, allowed) != "" {
+			return nil
+		}
+		var fi os.FileInfo
+		if entry != nil && entry.Type()&os.ModeSymlink == 0 {
+			fi, err = entry.Info()
+		} else {
+			fi, err = os.Stat(path)
+		}
+		if err != nil {
+			return nil
+		}
+		sz := fi.Size()
+		if sz < 0 {
+			sz = 0
+		}
+		counts.files++
+		counts.bytes += sz
+		counts.sizes[path] = sz
+		return nil
+	}
+	if err := visit(root, info.IsDir(), nil); err != nil {
+		return counts, err
+	}
+	return counts, nil
+}
+
 type sidecarMatch struct {
 	name   string
 	byName bool
