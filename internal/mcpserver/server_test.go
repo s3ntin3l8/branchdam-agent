@@ -401,6 +401,12 @@ func num(v any) int {
 		return int(n)
 	case float64:
 		return int(n)
+	case json.Number:
+		i, err := n.Int64()
+		if err != nil {
+			return -1
+		}
+		return int(i)
 	default:
 		return -1
 	}
