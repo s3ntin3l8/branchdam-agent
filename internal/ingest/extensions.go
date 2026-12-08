@@ -48,3 +48,39 @@ func extNoDot(path string) string {
 func isSidecarExt(ext string) bool {
 	return ext == "xmp" || ext == "srt"
 }
+
+func isKnownExt(ext string) bool {
+	return videoExts[ext] || imageExts[ext] || isSidecarExt(ext)
+}
+
+// splitCopySuffix recognizes Finder's space followed by ASCII digits.
+func splitCopySuffix(name string) (base, digits string, ok bool) {
+	i := strings.LastIndexByte(name, ' ')
+	if i < 0 || i == len(name)-1 {
+		return name, "", false
+	}
+	base, digits = name[:i], name[i+1:]
+	for _, digit := range digits {
+		if digit < '0' || digit > '9' {
+			return name, "", false
+		}
+	}
+	return base, digits, true
+}
+
+// logicalCardName returns the basename used for ingest. Finder can put
+// the copy number after the extension; move it before a known extension,
+// preserving its case. The real path still identifies the source file.
+func logicalCardName(path string) (name string, mangled bool) {
+	name = filepath.Base(path)
+	ext := filepath.Ext(name)
+	if originalExt, digits, ok := splitCopySuffix(strings.TrimPrefix(ext, ".")); ok && isKnownExt(strings.ToLower(originalExt)) {
+		return strings.TrimSuffix(name, ext) + " " + digits + "." + originalExt, true
+	}
+	return name, false
+}
+
+func cardFileExt(path string) string {
+	name, _ := logicalCardName(path)
+	return extNoDot(name)
+}

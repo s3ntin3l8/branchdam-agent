@@ -52,16 +52,16 @@ func (f *fakeIngester) IngestCardOffline(_ context.Context, cardRoot string) (in
 
 func TestTriggerIngestCountsOutcomes(t *testing.T) {
 	fi := &fakeIngester{result: ingest.CardResult{Files: []ingest.FileResult{
-		{SourcePath: "a.jpg"},
-		{SourcePath: "b.xmp", Skipped: true},
+		{SourcePath: "a 2.jpg", Duplicate: true},
+		{SourcePath: "b.xmp 2", Skipped: true, Duplicate: true},
 		{SourcePath: "c.jpg", Err: errors.New("boom")},
 	}}}
 	r := NewRunner(fi, []string{"/media/card"}, "/scratch")
 
 	summary := r.TriggerIngest(context.Background(), "/media/card")
 
-	if summary.Submitted != 1 || summary.Skipped != 1 || summary.Failed != 1 {
-		t.Fatalf("got %+v, want 1/1/1", summary)
+	if summary.Submitted != 1 || summary.Skipped != 1 || summary.Failed != 1 || summary.Duplicates != 2 {
+		t.Fatalf("got %+v, want 1/1/1 with two duplicate names", summary)
 	}
 	if summary.OK() {
 		t.Error("expected OK()=false when a file failed")
@@ -71,8 +71,12 @@ func TestTriggerIngestCountsOutcomes(t *testing.T) {
 	}
 
 	st := r.Status(UpdateStatus{})
-	if st.LastIngest == nil || st.LastIngest.Failed != 1 {
+	if st.LastIngest == nil || st.LastIngest.Failed != 1 || st.LastIngest.Duplicates != 2 {
 		t.Fatalf("expected Status() to reflect the last TriggerIngest call, got %+v", st.LastIngest)
+	}
+	wire, err := json.Marshal(st.LastIngest)
+	if err != nil || !strings.Contains(string(wire), `"duplicates":2`) {
+		t.Errorf("last ingest JSON = %s, %v; want duplicates=2", wire, err)
 	}
 }
 
@@ -94,7 +98,7 @@ func TestTriggerIngestOfflineFallbackWhenArchiveUnreachable(t *testing.T) {
 		offlineResult: ingest.OfflineCardResult{
 			Files: []ingest.OfflineFileResult{
 				{SourcePath: "a.jpg", LocalPath: "/scratch/a.jpg", Queued: true},
-				{SourcePath: "b.xmp", Skipped: true},
+				{SourcePath: "b.xmp 2", Skipped: true, Duplicate: true},
 			},
 		},
 	}
@@ -111,8 +115,8 @@ func TestTriggerIngestOfflineFallbackWhenArchiveUnreachable(t *testing.T) {
 	if !summary.Offline {
 		t.Error("expected summary.Offline=true when falling back to offline ingest")
 	}
-	if summary.Submitted != 1 || summary.Skipped != 1 || summary.Failed != 0 {
-		t.Fatalf("got summary %+v, want 1 submitted, 1 skipped, 0 failed", summary)
+	if summary.Submitted != 1 || summary.Skipped != 1 || summary.Failed != 0 || summary.Duplicates != 1 {
+		t.Fatalf("got summary %+v, want 1 submitted, 1 skipped, 0 failed, 1 duplicate name", summary)
 	}
 	if !summary.OK() {
 		t.Error("expected summary.OK()=true when offline files queued cleanly")

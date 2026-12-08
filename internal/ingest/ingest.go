@@ -194,6 +194,7 @@ func NewEngine(client nodeCreator, agentID string, ingestCfg config.IngestConfig
 // FileResult is one card file's outcome.
 type FileResult struct {
 	SourcePath       string
+	Duplicate        bool // Finder copy identified by its card name
 	ArchivePath      string
 	LocalPath        string
 	IsSidecar        bool // .xmp/.srt -- copied to both destinations, no event submitted
@@ -318,24 +319,26 @@ func (e *Engine) IngestCard(ctx context.Context, cardRoot string) (CardResult, e
 	if e.Ingest.EffectiveUploadStream() {
 		upload = &uploadPass{hold: uploadHoldFrom(ctx)}
 	}
-	err := walkCard(ctx, cardRoot, e.Ingest.AllowedExtensions, func(path string, master *cardMaster, byName bool) *cardMaster {
+	err := walkCard(ctx, cardRoot, e.Ingest.AllowedExtensions, func(path string, master *cardMaster, byName, duplicate bool) *cardMaster {
 		var fr FileResult
 		var self *cardMaster
 		rt.startFile(path, 3)
 		switch {
 		case upload == nil:
 			fr, self = e.ingestFile(ctx, path, master, stemSuffix, &dedup, rt)
-		case isSidecarExt(extNoDot(path)):
+		case isSidecarExt(cardFileExt(path)):
 			fr = e.uploadSidecar(ctx, path, upload, master, byName, rt)
 		default:
 			fr, self = e.ingestFileUpload(ctx, path, upload, rt)
 		}
 		rt.finishFile()
+		fr.Duplicate = duplicate
 		result.Files = append(result.Files, fr)
 		return self
-	}, func(path, skipReason string, err error) {
+	}, func(path, skipReason string, err error, duplicate bool) {
 		result.Files = append(result.Files, FileResult{
 			SourcePath: path,
+			Duplicate:  duplicate,
 			Skipped:    skipReason != "",
 			SkipReason: skipReason,
 			Err:        err,
@@ -372,7 +375,7 @@ func (e *Engine) IngestCard(ctx context.Context, cardRoot string) (CardResult, e
 func (e *Engine) ingestFile(ctx context.Context, srcPath string, master *cardMaster, stemSuffix map[string]string, dedup *dedupState, rt *runTracker) (fr FileResult, self *cardMaster) {
 	fr = FileResult{SourcePath: srcPath}
 
-	ext := extNoDot(srcPath)
+	ext := cardFileExt(srcPath)
 	fr.IsSidecar = isSidecarExt(ext)
 
 	srcInfo, err := os.Stat(srcPath)
@@ -399,7 +402,7 @@ func (e *Engine) ingestFile(ctx context.Context, srcPath string, master *cardMas
 	}
 	fr.Exif = exif
 
-	stem, _ := splitBase(filepath.Base(srcPath))
+	stem, _ := splitBase(vars.OriginalName)
 	stemKey := filepath.Join(filepath.Dir(srcPath), stem)
 	knownSuffix := ""
 	if stemSuffix != nil {
@@ -548,7 +551,7 @@ const alreadyIngestedReason = "already ingested (identical file exists at destin
 // what lets a cancelled ingest be finished later instead of forgotten.
 func (e *Engine) registerNode(ctx context.Context, fr *FileResult, srcInfo os.FileInfo, exif *ExifResult, containerPath string, w WriteResult) {
 	srcPath, archivePath, localPath := fr.SourcePath, fr.ArchivePath, fr.LocalPath
-	ext := extNoDot(srcPath)
+	ext := cardFileExt(srcPath)
 
 	// pHash is computed against the just-written LOCAL copy, not the
 	// source: content is guaranteed byte-identical to the source (that is

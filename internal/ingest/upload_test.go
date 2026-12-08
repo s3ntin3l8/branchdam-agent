@@ -1039,3 +1039,139 @@ func (noTus) TusPatch(context.Context, string, io.Reader, int64, int64, branchda
 }
 
 func (noTus) TusDelete(context.Context, string) error { return errNoTusFake }
+
+func TestLogicalCardName(t *testing.T) {
+	for _, tc := range []struct {
+		input, name string
+		mangled     bool
+	}{
+		{"X.SRT 2", "X 2.SRT", true},
+		{"X.mp4 10", "X 10.mp4", true},
+		{"X 2.SRT", "X 2.SRT", false},
+		{"notes.txt 2", "notes.txt 2", false},
+		{"a.my file", "a.my file", false},
+		{"README", "README", false},
+		{"X.JPG 002", "X 002.JPG", true},
+		{"X.SRT 2 extra", "X.SRT 2 extra", false},
+	} {
+		name, mangled := logicalCardName(filepath.Join("DCIM", tc.input))
+		if name != tc.name || mangled != tc.mangled {
+			t.Errorf("logicalCardName(%q) = %q, %t; want %q, %t", tc.input, name, mangled, tc.name, tc.mangled)
+		}
+	}
+}
+
+func TestUploadFinderDuplicates(t *testing.T) {
+	type file struct {
+		source, upload string
+		duplicate      bool
+		captureIndex   int
+	}
+	for _, tc := range []struct {
+		name    string
+		files   []file // existing walk order; an empty upload was filtered
+		allowed []string
+		status  string
+	}{
+		{
+			name: "pairs with copy, keeping the copy first",
+			files: []file{
+				{"X 2.MP4", "X 2.MP4", true, 0},
+				{"X.SRT 2", "X 2.SRT", true, 0},
+				{"X.MP4", "X.MP4", false, 2},
+				{"X.SRT", "X.SRT", false, 2},
+				{"notes.txt 2", "notes.txt 2", false, 4},
+			},
+		},
+		{
+			name: "orphan keeps its own capture time",
+			files: []file{
+				{"X.MP4", "X.MP4", false, 0},
+				{"X.SRT 2", "X 2.SRT", true, 1},
+			},
+		},
+		{
+			name: "duplicate detection ignores case",
+			files: []file{
+				{"X 2.MOV", "X 2.MOV", true, 0},
+				{"x.mov", "x.mov", false, 1},
+			},
+		},
+		{
+			name: "allowlist and already-held response",
+			files: []file{
+				{"X.MP4", "", false, 0},
+				{"X.SRT 2", "X 2.SRT", true, 1},
+			},
+			allowed: []string{"srt"},
+			status:  "DEDUPLICATED",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cardRoot := t.TempDir()
+			mtime := time.Date(2026, 8, 11, 12, 0, 0, 0, time.UTC)
+			contents := make(map[string]string)
+			for i, f := range tc.files {
+				contents[f.source] = "bytes of " + f.source
+				writeUploadCardFile(t, cardRoot, f.source, contents[f.source], mtime.Add(time.Duration(i)*24*time.Hour))
+			}
+			u := &recordingUploader{status: tc.status}
+			e := newUploadEngine(u, t.TempDir())
+			e.Ingest.AllowedExtensions = tc.allowed
+			res, err := e.IngestCard(t.Context(), cardRoot)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			var wantUploads, wantSources []string
+			for i, f := range tc.files {
+				wantSources = append(wantSources, f.source)
+				if f.upload != "" {
+					wantUploads = append(wantUploads, f.upload)
+				}
+				if i < len(res.Files) && res.Files[i].Duplicate != f.duplicate {
+					t.Errorf("%s: Duplicate = %t, want %t", f.source, res.Files[i].Duplicate, f.duplicate)
+				}
+			}
+			assertUploadCardOrder(t, cardRoot, res, u, wantUploads, wantSources)
+			i := 0
+			for _, f := range tc.files {
+				if f.upload == "" || i >= len(u.calls) {
+					continue
+				}
+				opts := u.calls[i]
+				wantCapture := mtime.Add(time.Duration(f.captureIndex) * 24 * time.Hour).Unix()
+				if opts.CaptureTimestamp != wantCapture {
+					t.Errorf("%s: capture timestamp = %d, want %d", f.source, opts.CaptureTimestamp, wantCapture)
+				}
+				if opts.SourcePathHash != sourcePathHash(filepath.Join(cardRoot, f.source)) || string(u.bodies[i]) != contents[f.source] {
+					t.Errorf("upload %d did not use the real source %s", i, f.source)
+				}
+				i++
+			}
+			assertFinderCardFiles(t, cardRoot, contents)
+		})
+	}
+}
+
+func assertFinderCardFiles(t *testing.T, cardRoot string, contents map[string]string) {
+	t.Helper()
+	entries, err := os.ReadDir(cardRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != len(contents) {
+		t.Errorf("card has %d entries, want %d", len(entries), len(contents))
+	}
+	for name, want := range contents {
+		assertFinderFile(t, filepath.Join(cardRoot, name), want)
+	}
+}
+
+func assertFinderFile(t *testing.T, path, want string) {
+	t.Helper()
+	got, err := os.ReadFile(path)
+	if err != nil || string(got) != want {
+		t.Errorf("%s: contents = %q, %v; want %q", path, got, err, want)
+	}
+}

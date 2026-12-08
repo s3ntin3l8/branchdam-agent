@@ -90,13 +90,16 @@ func walkEntryError(root, path string, err error) (entryErr, fatal error) {
 	return fmt.Errorf("walk card: %w", err), nil
 }
 
+// readSourceSiblingsFn lets tests simulate a listing failure during sibling lookup.
+var readSourceSiblingsFn = os.ReadDir
+
 // walkCard reads each directory once in lexical order. The listing also
 // supplies the sidecar matches, so a sidecar can follow its master even if
 // it sorts earlier or the operator requests a stop during the master.
 // ingest returns what a master hands its sidecars, if anything. Attached
 // sidecars receive that and the kind of match from the listing.
 // report records a skipped or unreadable entry without ingesting it.
-func walkCard(ctx context.Context, root string, allowed []string, ingest func(path string, master *cardMaster, byName bool) *cardMaster, report func(path, skipReason string, err error)) error {
+func walkCard(ctx context.Context, root string, allowed []string, ingest func(path string, master *cardMaster, byName, duplicate bool) *cardMaster, report func(path, skipReason string, err error, duplicate bool)) error {
 	if err := stopRequested(ctx); err != nil {
 		return err
 	}
@@ -104,15 +107,19 @@ func walkCard(ctx context.Context, root string, allowed []string, ingest func(pa
 	if err != nil {
 		return err
 	}
-	var orphans []string
-	var visit func(string, bool, []sidecarMatch) error
-	visit = func(path string, isDir bool, sidecars []sidecarMatch) error {
+	type orphan struct {
+		path      string
+		duplicate bool
+	}
+	var orphans []orphan
+	var visit func(string, bool, []sidecarMatch, map[string]bool) error
+	visit = func(path string, isDir bool, sidecars []sidecarMatch, names map[string]bool) error {
 		if err := stopRequested(ctx); err != nil {
 			return err
 		}
 		if isDir {
 			if skip, reason := shouldSkipDir(root, path); skip {
-				report(path, reason, nil)
+				report(path, reason, nil, false)
 				return nil
 			}
 			entries, err := os.ReadDir(path)
@@ -124,59 +131,124 @@ func walkCard(ctx context.Context, root string, allowed []string, ingest func(pa
 				if fatal != nil {
 					return fatal
 				}
-				report(path, "", entryErr)
+				report(path, "", entryErr, false)
 			}
 			byMaster, attached := matchSidecars(entries, allowed)
+			names := cardFileNames(entries)
 			for _, entry := range entries {
 				if attached[entry.Name()] {
 					continue // handled with its master
 				}
-				if err := visit(filepath.Join(path, entry.Name()), entry.IsDir(), byMaster[entry.Name()]); err != nil {
+				if err := visit(filepath.Join(path, entry.Name()), entry.IsDir(), byMaster[entry.Name()], names); err != nil {
 					return err
 				}
 			}
 			return nil
 		}
 
+		duplicate := isDuplicateCardName(path, names)
 		if reason := cardFileSkipReason(path, allowed); reason != "" {
-			report(path, reason, nil)
+			report(path, reason, nil, duplicate)
 			return nil
 		}
-		if isSidecarExt(extNoDot(path)) {
-			orphans = append(orphans, path)
+		if isSidecarExt(cardFileExt(path)) {
+			orphans = append(orphans, orphan{path, duplicate})
 			return nil
 		}
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		master := ingest(path, nil, false)
+		master := ingest(path, nil, false, duplicate)
 		for _, sidecar := range sidecars {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			ingest(filepath.Join(filepath.Dir(path), sidecar.name), master, sidecar.byName)
+			ingest(filepath.Join(filepath.Dir(path), sidecar.name), master, sidecar.byName, isDuplicateCardName(sidecar.name, names))
 		}
 		return nil
 	}
-	if err := visit(root, info.IsDir(), nil); err != nil {
+	var names map[string]bool
+	if !info.IsDir() {
+		entries, err := readSourceSiblingsFn(filepath.Dir(root))
+		if err != nil {
+			// The filesystem error can contain the source path.
+			slog.Warn("ingest: cannot list source directory for duplicate detection")
+		}
+		names = cardFileNames(entries)
+	}
+	if err := visit(root, info.IsDir(), nil, names); err != nil {
 		return err
 	}
-	for _, path := range orphans {
+	for _, file := range orphans {
 		if err := stopRequested(ctx); err != nil {
 			return err
 		}
-		ingest(path, nil, false)
+		ingest(file.path, nil, false, file.duplicate)
 	}
 	// Report an operator stop even on the last group so callers never
 	// auto-eject a card the operator asked to stop.
 	return operatorStopRequested(ctx)
 }
 
+func cardFileNames(entries []os.DirEntry) map[string]bool {
+	names := make(map[string]bool, len(entries))
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			names[strings.ToLower(entry.Name())] = true
+		}
+	}
+	return names
+}
+
+func isDuplicateCardName(path string, names map[string]bool) bool {
+	name, mangled := logicalCardName(path)
+	if mangled {
+		return true
+	}
+	stem, ext := splitBase(name)
+	original, _, ok := splitCopySuffix(stem)
+	return ok && isKnownExt(strings.ToLower(ext)) && names[strings.ToLower(original+"."+ext)]
+}
+
+// findCardSidecar looks up a same-directory, same-logical-stem sidecar and
+// returns its real path. Prefer the usual exact names when they exist.
+func findCardSidecar(path, extension string, variants ...string) (string, bool) {
+	name, _ := logicalCardName(path)
+	stem := strings.TrimSuffix(name, filepath.Ext(name))
+	dir := filepath.Dir(path)
+	for _, ext := range append([]string{extension}, variants...) {
+		candidate := filepath.Join(dir, stem+ext)
+		info, err := os.Lstat(candidate)
+		if err == nil && info.Mode().IsRegular() {
+			return candidate, true
+		}
+	}
+	if _, _, ok := splitCopySuffix(stem); !ok {
+		return "", false
+	}
+	entries, err := readSourceSiblingsFn(dir)
+	if err != nil {
+		// The filesystem error can contain the source path.
+		slog.Warn("ingest: cannot list source directory for sidecar lookup")
+	}
+	for _, entry := range entries {
+		if !entry.Type().IsRegular() {
+			continue
+		}
+		logical, mangled := logicalCardName(entry.Name())
+		ext := filepath.Ext(logical)
+		if mangled && strings.TrimSuffix(logical, ext) == stem && strings.EqualFold(ext, extension) {
+			return filepath.Join(dir, entry.Name()), true
+		}
+	}
+	return "", false
+}
+
 func cardFileSkipReason(path string, allowed []string) string {
 	if skip, reason := shouldSkipByName(path); skip {
 		return reason
 	}
-	if ext := extNoDot(path); shouldSkipByExtension(allowed, ext) {
+	if ext := cardFileExt(path); shouldSkipByExtension(allowed, ext) {
 		return fmt.Sprintf("extension %q not in allowedExtensions", ext)
 	}
 	return ""
@@ -264,38 +336,42 @@ type sidecarMatch struct {
 // sidecar. A full filename wins over a stem match, and proxies are only
 // fallback candidates for stem matches.
 func matchSidecars(entries []os.DirEntry, allowed []string) (byMaster map[string][]sidecarMatch, attached map[string]bool) {
-	byName := make(map[string]bool)
+	byName := make(map[string]string)
 	byStem := make(map[string]string)
 	var sidecars []string
 	for _, entry := range entries {
-		name := entry.Name()
-		if entry.IsDir() || cardFileSkipReason(name, allowed) != "" {
+		raw := entry.Name()
+		if entry.IsDir() || cardFileSkipReason(raw, allowed) != "" {
 			continue
 		}
+		name, _ := logicalCardName(raw)
 		ext := extNoDot(name)
 		if isSidecarExt(ext) {
-			sidecars = append(sidecars, name)
+			sidecars = append(sidecars, raw)
 			continue
 		}
-		byName[name] = true
+		if byName[name] == "" {
+			byName[name] = raw
+		}
 		stem, _ := splitBase(name)
 		first := byStem[stem]
-		if first == "" || extNoDot(first) == "lrf" && ext != "lrf" {
-			byStem[stem] = name
+		if first == "" || cardFileExt(first) == "lrf" && ext != "lrf" {
+			byStem[stem] = raw
 		}
 	}
 	byMaster = make(map[string][]sidecarMatch)
 	attached = make(map[string]bool)
-	for _, name := range sidecars {
+	for _, raw := range sidecars {
+		name, _ := logicalCardName(raw)
 		stem, _ := splitBase(name)
-		master := stem
-		matchedByName := byName[master]
+		master := byName[stem]
+		matchedByName := master != ""
 		if !matchedByName {
 			master = byStem[stem]
 		}
 		if master != "" {
-			byMaster[master] = append(byMaster[master], sidecarMatch{name: name, byName: matchedByName})
-			attached[name] = true
+			byMaster[master] = append(byMaster[master], sidecarMatch{name: raw, byName: matchedByName})
+			attached[raw] = true
 		}
 	}
 	return byMaster, attached

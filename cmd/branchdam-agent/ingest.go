@@ -218,22 +218,23 @@ func printOfflineIngestReport(w io.Writer, cardPath string, result ingest.Offlin
 	ok := true
 	queued, resumed, skipped, failed := 0, 0, 0, 0
 	for _, f := range result.Files {
+		source := ingestReportSource(f.SourcePath, f.Duplicate)
 		switch f.Outcome() {
 		case ingest.OfflineOutcomeFailed:
 			failed++
 			ok = false
 			if f.Err != nil {
-				_, _ = fmt.Fprintf(w, "[FAIL] %s: %v\n", f.SourcePath, f.Err)
+				_, _ = fmt.Fprintf(w, "[FAIL] %s: %v\n", source, f.Err)
 			} else {
-				_, _ = fmt.Fprintf(w, "[FAIL] %s: neither copied nor resumed from a previous run\n", f.SourcePath)
+				_, _ = fmt.Fprintf(w, "[FAIL] %s: neither copied nor resumed from a previous run\n", source)
 			}
 		case ingest.OfflineOutcomeResumed:
 			resumed++
 			_, _ = fmt.Fprintf(w, "[RESUMED] %s -> %s (nodeUuid=%s, already queued by a previous run with the same size and mtime)\n",
-				f.SourcePath, f.LocalPath, f.NodeUUID)
+				source, f.LocalPath, f.NodeUUID)
 		case ingest.OfflineOutcomeSkipped:
 			skipped++
-			_, _ = fmt.Fprintf(w, "[SKIP] %s: %s\n", f.SourcePath, f.SkipReason)
+			_, _ = fmt.Fprintf(w, "[SKIP] %s: %s\n", source, f.SkipReason)
 		case ingest.OfflineOutcomeQueued:
 			queued++
 			inline := "not yet submitted"
@@ -241,7 +242,7 @@ func printOfflineIngestReport(w io.Writer, cardPath string, result ingest.Offlin
 				inline = "submitted"
 			}
 			_, _ = fmt.Fprintf(w, "[QUEUED] %s -> %s (nodeUuid=%s, EVENT_NODE_CREATED %s, localVerify=%s)\n",
-				f.SourcePath, f.LocalPath, f.NodeUUID, inline, f.LocalVerify.Method)
+				source, f.LocalPath, f.NodeUUID, inline, f.LocalVerify.Method)
 		}
 	}
 
@@ -269,18 +270,19 @@ func printIngestReport(w io.Writer, cardPath string, result ingest.CardResult, e
 	ok := true
 	submitted, skipped, failed, deferred := 0, 0, 0, 0
 	for _, f := range result.Files {
+		source := ingestReportSource(f.SourcePath, f.Duplicate)
 		switch {
 		case f.Err != nil:
 			failed++
 			ok = false
-			_, _ = fmt.Fprintf(w, "[FAIL] %s: %v\n", f.SourcePath, f.Err)
+			_, _ = fmt.Fprintf(w, "[FAIL] %s: %v\n", source, f.Err)
 		case f.Deferred:
 			deferred++
 			ok = false
-			_, _ = fmt.Fprintf(w, "[DEFERRED] %s: %s\n", f.SourcePath, f.SkipReason)
+			_, _ = fmt.Fprintf(w, "[DEFERRED] %s: %s\n", source, f.SkipReason)
 		case f.Skipped:
 			skipped++
-			_, _ = fmt.Fprintf(w, "[SKIP] %s: %s\n", f.SourcePath, f.SkipReason)
+			_, _ = fmt.Fprintf(w, "[SKIP] %s: %s\n", source, f.SkipReason)
 		default:
 			submitted++
 			gps := ""
@@ -292,7 +294,7 @@ func printIngestReport(w io.Writer, cardPath string, result ingest.CardResult, e
 				// reached the server yet, so there is no archive path or
 				// event -- the local copy is what waits for queue-drain.
 				_, _ = fmt.Fprintf(w, "[OK]   %s -> %s (upload queued for queue-drain, localVerify=%s%s)\n",
-					f.SourcePath, f.LocalPath, f.LocalVerify.Method, gps)
+					source, f.LocalPath, f.LocalVerify.Method, gps)
 				continue
 			}
 			eventID := f.EventID
@@ -300,7 +302,7 @@ func printIngestReport(w io.Writer, cardPath string, result ingest.CardResult, e
 				eventID = "pending (queued for queue-drain)"
 			}
 			_, _ = fmt.Fprintf(w, "[OK]   %s -> %s (eventId=%s, archiveVerify=%s, localVerify=%s%s)\n",
-				f.SourcePath, f.ArchivePath, eventID, f.ArchiveVerify.Method, f.LocalVerify.Method, gps)
+				source, f.ArchivePath, eventID, f.ArchiveVerify.Method, f.LocalVerify.Method, gps)
 		}
 	}
 
@@ -315,4 +317,11 @@ func printIngestReport(w io.Writer, cardPath string, result ingest.CardResult, e
 		_, _ = fmt.Fprintln(w, "NOT safe to eject -- uploads deferred on a metered connection; re-run on an unmetered connection")
 	}
 	return ok
+}
+
+func ingestReportSource(path string, duplicate bool) string {
+	if duplicate {
+		return path + " [duplicate filename]"
+	}
+	return path
 }

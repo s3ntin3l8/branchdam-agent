@@ -215,3 +215,37 @@ assert.deepStrictEqual(zeroBytesTile.progress, { value: 512, max: 1024 });
 		t.Fatalf("node: %v\n%s", err, out)
 	}
 }
+
+func TestRenderIngestDuplicateCount(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not installed")
+	}
+	src, err := os.ReadFile(filepath.Join("frontend", "dist", "app.js"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	render := extractJSFunction(t, strings.ReplaceAll(string(src), "\r\n", "\n"), "renderIngest")
+	script := render + `
+const assert = require("node:assert/strict");
+const container = { appendChild() {} };
+const byId = () => container;
+const fmtTime = () => null;
+const table = JSON.stringify;
+const actionButtonRow = () => null;
+const inFlightActions = new Set();
+
+renderIngest({ lastIngest: { duplicates: 2 } });
+assert.deepEqual(JSON.parse(container.innerHTML).find(([label]) => label === "Duplicate filenames"),
+                 ["Duplicate filenames", 2]);
+for (const lastIngest of [{ duplicates: 0 }, {}]) {
+  renderIngest({ lastIngest });
+  assert.equal(container.innerHTML.includes("Duplicate filenames"), false);
+}
+`
+	cmd := exec.CommandContext(t.Context(), node, "-") //nolint:gosec // node is the local test runner
+	cmd.Stdin = strings.NewReader(script)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("renderIngest with Node.js: %v\n%s", err, out)
+	}
+}

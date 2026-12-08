@@ -25,11 +25,12 @@ const DefaultPathTemplate = "{yyyy}/{yyyy}-{mm}-{dd}_{camera_model}/{original_na
 type TemplateVars struct {
 	CapturedAt   time.Time // falls back to the source file's mtime when no capturedAt was extracted
 	CameraModel  string    // falls back to "unknown_camera" when empty (EXIF absent, or no exiftool)
-	OriginalName string    // the source file's base name, unchanged
+	OriginalName string    // the source file's logical base name
 }
 
 func buildTemplateVars(exif *ExifResult, srcPath string, modTime time.Time) TemplateVars {
-	vars := TemplateVars{OriginalName: filepath.Base(srcPath)}
+	name, _ := logicalCardName(srcPath)
+	vars := TemplateVars{OriginalName: name}
 	if exif != nil && exif.CapturedAt != nil {
 		vars.CapturedAt = *exif.CapturedAt
 	} else {
