@@ -2,12 +2,10 @@ package naming
 
 import "testing"
 
-// TestStem's cases are transcribed verbatim from branchDAM's own committed
-// internal/naming/naming_test.go (TestStem, commit c570690) -- that table
-// was produced by running branchDAM's actual Stem implementation, so this
-// is a copy of an already-generated golden table, not a hand-computed one.
-// Reconfirmed by running `go test ./internal/naming/...` in a checkout of
-// the branchdam repo at that commit before transcribing.
+// TestStem's cases mirror branchDAM's internal/naming/naming_test.go
+// (TestStem), originally transcribed from commit c570690 and updated to
+// match commit 4d8dc945 (branchdam#863) for the _edit_N and macOS " N"
+// suffix cases.
 func TestStem(t *testing.T) {
 	cases := map[string]string{
 		"DSC01234.ARW":        "dsc01234",
@@ -42,6 +40,7 @@ func TestStem(t *testing.T) {
 		// Numbered _edit_N role markers and macOS " N" duplicate suffixes.
 		"x_edit_1.jpg":   "x",
 		"x_edit_12.jpg":  "x",
+		"x_edit_123.jpg": "x",
 		"x 2.jpg":        "x",
 		"x copy 2.jpg":   "x",
 		"Photo 2026.jpg": "photo 2026",
@@ -54,9 +53,9 @@ func TestStem(t *testing.T) {
 	}
 }
 
-// TestSuffixKind's cases are transcribed verbatim from branchDAM's own
-// committed internal/naming/naming_test.go (TestSuffixKind, commit c570690),
-// same provenance as TestStem above.
+// TestSuffixKind's cases mirror branchDAM's internal/naming/naming_test.go
+// (TestSuffixKind), same provenance as TestStem above (base cases from
+// commit c570690, _edit_N and macOS " N" suffix cases from commit 4d8dc945).
 func TestSuffixKind(t *testing.T) {
 	cases := map[string]SuffixKind{
 		// index markers -- duplicate-index suffixes
@@ -73,6 +72,7 @@ func TestSuffixKind(t *testing.T) {
 		"IMG_0001 copy.jpg":   SuffixRole,
 		"x_edit_1.jpg":        SuffixRole,
 		"x_edit_12.jpg":       SuffixRole,
+		"x_edit_123.jpg":      SuffixRole,
 
 		// nothing stripped
 		"DSC-0001.JPG":   SuffixNone,

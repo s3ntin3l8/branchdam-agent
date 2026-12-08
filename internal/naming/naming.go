@@ -1,11 +1,14 @@
 // Package naming is a byte-for-byte port of branchDAM's own
-// internal/naming/naming.go (commit c570690, ~108 lines, two regexes --
-// see lines 47, 50, 98 of that file). Nothing under branchdam's internal/ is
-// importable cross-module, so this is a copy of the algorithm, not the file
-// verbatim (comments trimmed/adapted for this repo, logic and regexes
-// unchanged). Only Stem is exported for M0's conformance contract; Analyze
-// and Kind are carried along because Stem is defined in terms of Analyze in
-// the original and splitting them would risk drift between the two copies.
+// internal/naming/naming.go (pinned to branchDAM commit 4d8dc945,
+// "fix(graph): stem-match _edit_N and macOS duplicate suffixes", 2026-12-07,
+// branchdam#863). Nothing under branchdam's internal/ is importable
+// cross-module, so this is a copy of the stem/suffix algorithm, not the file
+// verbatim (comments trimmed/adapted for this repo). The server's splitBase
+// helper stays inline in Analyze, and SpaceIndexedBase/HasSpaceIndex serve
+// the server's edge resolver and are deliberately not ported here. Only Stem
+// is exported for M0's conformance contract; Analyze and Kind are carried
+// along because Stem is defined in terms of Analyze in the original and
+// splitting them would risk drift between the two copies.
 package naming
 
 import (
