@@ -90,7 +90,7 @@ func walkEntryError(root, path string, err error) (entryErr, fatal error) {
 	return fmt.Errorf("walk card: %w", err), nil
 }
 
-// readSourceSiblingsFn lets tests simulate a listing failure for a single-file ingest.
+// readSourceSiblingsFn lets tests simulate a listing failure during sibling lookup.
 var readSourceSiblingsFn = os.ReadDir
 
 // walkCard reads each directory once in lexical order. The listing also
@@ -226,7 +226,11 @@ func findCardSidecar(path, extension string, variants ...string) (string, bool) 
 	if _, _, ok := splitCopySuffix(stem); !ok {
 		return "", false
 	}
-	entries, _ := os.ReadDir(dir)
+	entries, err := readSourceSiblingsFn(dir)
+	if err != nil {
+		// The filesystem error can contain the source path.
+		slog.Warn("ingest: cannot list source directory for sidecar lookup")
+	}
 	for _, entry := range entries {
 		if !entry.Type().IsRegular() {
 			continue
