@@ -24,6 +24,7 @@ const DefaultPathTemplate = "{yyyy}/{yyyy}-{mm}-{dd}_{camera_model}/{original_na
 // TemplateVars are the placeholder values RenderPath substitutes.
 type TemplateVars struct {
 	CapturedAt   time.Time // falls back to the source file's mtime when no capturedAt was extracted
+	CameraMake   string    // falls back to "unknown_make" when empty
 	CameraModel  string    // falls back to "unknown_camera" when empty (EXIF absent, or no exiftool)
 	OriginalName string    // the source file's logical base name
 }
@@ -37,19 +38,21 @@ func buildTemplateVars(exif *ExifResult, srcPath string, modTime time.Time) Temp
 		vars.CapturedAt = modTime
 	}
 	if exif != nil {
+		vars.CameraMake = exif.CameraMake
 		vars.CameraModel = exif.CameraModel
 	}
 	return vars
 }
 
 // sidecarTemplateVars is a sidecar's template input in every ingest mode:
-// its own name, with its master's camera model and capture time (the
+// its own name, with its master's camera make, model, and capture time (the
 // master's mtime when it has none), so both render into one directory. A
 // sidecar without a master renders from its own mtime.
 func sidecarTemplateVars(srcPath string, modTime time.Time, master *cardMaster) TemplateVars {
 	vars := buildTemplateVars(nil, srcPath, modTime)
 	if master != nil {
 		mv := master.templateVars()
+		vars.CameraMake = mv.CameraMake
 		vars.CameraModel = mv.CameraModel
 		vars.CapturedAt = mv.CapturedAt
 	}
@@ -87,10 +90,9 @@ func SuffixedFilename(original, suffix string) string {
 // to ".", "..", or that still contains a literal ".." substring by
 // returning a literal "_" instead. The Clean + reject pass is what
 // enforces RenderPath's "never contains .." invariant (issue #99) against
-// CameraModel/OriginalName values like "../../etc" that the
+// camera tags and filenames like "../../etc" that the
 // character-only replacer would otherwise pass through. Templates are
-// config-supplied, not attacker-controlled, but CameraModel and
-// OriginalName both originate from file content/names on a removable card,
+// config-supplied, but camera tags and filenames come from a removable card,
 // which this agent does not otherwise trust.
 func sanitizeSegment(s string) string {
 	if s == "" {
@@ -132,6 +134,10 @@ func RenderPath(tpl string, vars TemplateVars) string {
 	if tpl == "" {
 		tpl = DefaultPathTemplate
 	}
+	cameraMake := vars.CameraMake
+	if cameraMake == "" {
+		cameraMake = "unknown_make"
+	}
 	cameraModel := vars.CameraModel
 	if cameraModel == "" {
 		cameraModel = "unknown_camera"
@@ -142,6 +148,7 @@ func RenderPath(tpl string, vars TemplateVars) string {
 		"{yyyy}", vars.CapturedAt.Format("2006"),
 		"{mm}", vars.CapturedAt.Format("01"),
 		"{dd}", vars.CapturedAt.Format("02"),
+		"{camera_make}", sanitizeSegment(cameraMake),
 		"{camera_model}", sanitizeSegment(cameraModel),
 		"{original_name}", sanitizeSegment(vars.OriginalName),
 		"{stem}", sanitizeSegment(stem),

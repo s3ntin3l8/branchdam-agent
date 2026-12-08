@@ -69,6 +69,23 @@ func TestRenderPathCameraModelUnknownFallback(t *testing.T) {
 	}
 }
 
+func TestRenderPathCameraMake(t *testing.T) {
+	for _, tt := range []struct {
+		name, make, want string
+	}{
+		{"known make", "DJI", "DJI/clip.mp4"},
+		{"missing make", "", "unknown_make/clip.mp4"},
+		{"traversal", "../..", "_/clip.mp4"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			vars := TemplateVars{CameraMake: tt.make, OriginalName: "clip.mp4"}
+			if got := RenderPath("{camera_make}/{original_name}", vars); got != tt.want {
+				t.Errorf("RenderPath() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestRenderPathSanitizesCameraModelAndOriginalName(t *testing.T) {
 	// Both CameraModel and OriginalName originate from card content this
 	// agent doesn't trust -- confirm every documented unsafe character is

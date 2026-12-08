@@ -529,7 +529,7 @@ type IngestConfig struct {
 	// PathTemplate is the relative-path template both ArchiveRoot and
 	// LocalEditRoot derive a destination path from, so the local copy
 	// mirrors the archive subtree by construction. Supports
-	// {yyyy}/{mm}/{dd}/{camera_model}/{original_name} placeholders -- see
+	// {yyyy}/{mm}/{dd}/{camera_make}/{camera_model}/{original_name} placeholders -- see
 	// internal/ingest's naming.go. Defaults to
 	// "{yyyy}/{yyyy}-{mm}-{dd}_{camera_model}/{original_name}" when empty.
 	PathTemplate string `yaml:"pathTemplate"`

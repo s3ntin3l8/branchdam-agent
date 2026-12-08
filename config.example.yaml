@@ -58,7 +58,8 @@ ingest:
   # NAS mode only: the mounted NAS folder that receives the archive copy.
   archiveRoot: "D:\\Photos\\Archive"
   localEditRoot: "D:\\Photos\\Edit"
-  # {yyyy}/{mm}/{dd}/{camera_model}/{original_name} placeholders. Both
+  # {yyyy}/{mm}/{dd}/{camera_make}/{camera_model}/{original_name} placeholders.
+  # The camera make falls back to "unknown_make". Both
   # archiveRoot and localEditRoot derive their destination path from this
   # SAME template, which is what makes the local copy mirror the archive
   # subtree by construction.

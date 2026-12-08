@@ -19,14 +19,15 @@ import (
 // branchDAM's internal/probe (different module).
 var ErrExiftoolUnavailable = errors.New("ingest: exiftool is not installed")
 
-// ExifResult holds exactly the promoted-column fields the conformance
-// contract requires (see the plan doc's "conformance contract" table) plus
-// GPS -- deliberately not the full exifMetadata/flattenToStrings overflow a
+// ExifResult holds the promoted-column fields the conformance contract
+// requires (see the plan doc's "conformance contract" table), GPS, and the
+// camera make for local naming. It omits the exifMetadata/flattenToStrings overflow a
 // server-side scan additionally writes to node_metadata, since
 // NodeCreatedPayload has no generic metadata map to carry that in (a stated,
 // not-closable-client-side limitation -- see issue #2's linked plan section
 // "Promoted-column parity... not full parity").
 type ExifResult struct {
+	CameraMake         string // used for path templates
 	CameraModel        string // model only, never Make+Model -- see cameraMakeModel
 	CameraSerial       string // EXIF:SerialNumber
 	LensModel          string // EXIF:LensModel
@@ -296,11 +297,10 @@ func (e *Exiftool) Exif(ctx context.Context, path string) (*ExifResult, error) {
 		mergeSidecarRow(row, sidecar)
 	}
 
-	// The make is not sent anywhere; cameraMakeModel needs it only to guard
-	// the encoder fallback.
-	_, cameraModel := cameraMakeModel(row)
+	cameraMake, cameraModel := cameraMakeModel(row)
 
 	result := &ExifResult{
+		CameraMake:         cameraMake,
 		CameraModel:        cameraModel,
 		CameraSerial:       valString(row, "EXIF:SerialNumber"),
 		LensModel:          valString(row, "EXIF:LensModel"),
