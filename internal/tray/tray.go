@@ -436,13 +436,15 @@ type Runner struct {
 	// small but real gap.
 	gateHeld atomic.Bool
 
-	// reconfigMu guards reconfigPending/reconfigWaiting: the newest
-	// Reconfigure call not yet applied (it waits for gate while an ingest
-	// or a self-update holds it), and whether a goroutine is already
-	// waiting to apply it. Never held across gate.
-	reconfigMu      sync.Mutex
-	reconfigPending *pendingReconfig
-	reconfigWaiting bool
+	// reconfigMu guards reconfigPending/reconfigWaiting/reconfigApplying: the
+	// newest Reconfigure call not yet applied (it waits for gate while an
+	// ingest or a self-update holds it), whether a goroutine is already
+	// waiting to apply it, and whether applyPendingReconfigAndUnlock is
+	// currently applying a taken entry. Never held across gate.
+	reconfigMu       sync.Mutex
+	reconfigPending  *pendingReconfig
+	reconfigWaiting  bool
+	reconfigApplying bool
 
 	// drainMu is a SEPARATE mutex from gate, deliberately -- see
 	// TriggerDrain's doc comment for why a drain pass must never be
@@ -2338,7 +2340,7 @@ func (r *Runner) reconfigure(ingester Ingester, watchDirs []string, scratchDir s
 func (r *Runner) ReconfigurePending() bool {
 	r.reconfigMu.Lock()
 	defer r.reconfigMu.Unlock()
-	return r.reconfigPending != nil
+	return r.reconfigPending != nil || r.reconfigApplying
 }
 
 // applyPendingReconfigAndUnlock applies the newest pending Reconfigure
@@ -2348,6 +2350,9 @@ func (r *Runner) applyPendingReconfigAndUnlock() {
 	r.reconfigMu.Lock()
 	p := r.reconfigPending
 	r.reconfigPending = nil
+	if p != nil {
+		r.reconfigApplying = true
+	}
 	r.reconfigMu.Unlock()
 	if p == nil {
 		r.unlockGate()
@@ -2375,6 +2380,10 @@ func (r *Runner) applyPendingReconfigAndUnlock() {
 		c.Close()
 	}
 	r.unlockGate()
+
+	r.reconfigMu.Lock()
+	r.reconfigApplying = false
+	r.reconfigMu.Unlock()
 
 	if rootsChanged || r.detectorStale() {
 		r.ReconfigureDetector(r.BaseContext(), p.watchDirs)
