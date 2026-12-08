@@ -162,6 +162,31 @@ func TestIngestCardBasicFlow(t *testing.T) {
 	}
 }
 
+func TestIngestCardFilenameStemEditSuffix(t *testing.T) {
+	dir := t.TempDir()
+	cardRoot := filepath.Join(dir, "card")
+	if err := os.MkdirAll(cardRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cardRoot, "x_edit_1.jpg"), []byte("fake-jpeg-bytes"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	client := &fakeClient{}
+	e := newTestEngine(t, client, filepath.Join(dir, "archive"), filepath.Join(dir, "local"))
+
+	if _, err := e.IngestCard(context.Background(), cardRoot); err != nil {
+		t.Fatalf("IngestCard: %v", err)
+	}
+	if len(client.calls) != 1 {
+		t.Fatalf("got %d PostNodeCreated calls, want 1", len(client.calls))
+	}
+	payload := client.calls[0]
+	if payload.FilenameStem == nil || *payload.FilenameStem != "x" {
+		t.Errorf("FilenameStem = %v, want %q", payload.FilenameStem, "x")
+	}
+}
+
 func TestIngestCardSidecarFilesAreCopiedButNotSubmitted(t *testing.T) {
 	dir := t.TempDir()
 	cardRoot := filepath.Join(dir, "card")
