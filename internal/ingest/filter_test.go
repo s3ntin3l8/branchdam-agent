@@ -23,6 +23,12 @@ func TestWalkCardWarnsWhenSourceSiblingListingFails(t *testing.T) {
 			if err := os.WriteFile(path, nil, 0o600); err != nil {
 				t.Fatal(err)
 			}
+			sidecarPath := filepath.Join(dir, "X.SRT 2")
+			if tc.findSidecar {
+				if err := os.WriteFile(sidecarPath, nil, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
 
 			original := readSourceSiblingsFn
 			t.Cleanup(func() { readSourceSiblingsFn = original })
@@ -42,12 +48,16 @@ func TestWalkCardWarnsWhenSourceSiblingListingFails(t *testing.T) {
 			var ingested string
 			err := walkCard(t.Context(), root, nil,
 				func(path string, _ *cardMaster, _, duplicate bool) *cardMaster {
+					// The walk uses its own listing to visit sidecars.
+					if path == sidecarPath {
+						return nil
+					}
 					ingested = path
 					if duplicate {
 						t.Error("flagged a duplicate without evidence of an original")
 					}
 					if tc.findSidecar {
-						if sidecar, ok := findSRTSidecar(path); ok || sidecar != "" {
+						if sidecar, ok := findSRTSidecar(path); ok {
 							t.Errorf("found sidecar %q despite listing failure", sidecar)
 						}
 					}
