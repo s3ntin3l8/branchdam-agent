@@ -64,13 +64,17 @@ func TestHandleStatusJSON(t *testing.T) {
 					BytesDone:  2469606195,
 					TotalBytes: 8697308774,
 				},
-				RunProgress: &ingest.RunProgress{
-					FilesDone:   3,
-					FilesTotal:  10,
-					BytesDone:   5000,
-					BytesTotal:  10000,
-					BytesWorked: 4000,
-					StartedAt:   startedAt,
+				RunProgress: &RunProgress{
+					RunProgress: ingest.RunProgress{
+						FilesDone:   3,
+						FilesTotal:  10,
+						BytesDone:   5000,
+						BytesTotal:  10000,
+						BytesWorked: 4000,
+						StartedAt:   startedAt,
+					},
+					CardIndex: 1,
+					CardCount: 2,
 				},
 			}
 		},
@@ -92,7 +96,7 @@ func TestHandleStatusJSON(t *testing.T) {
 			Busy           bool                  `json:"busy"`
 			BusyCard       string                `json:"busyCard"`
 			IngestProgress *ingest.ProgressEvent `json:"ingestProgress"`
-			RunProgress    *ingest.RunProgress   `json:"runProgress"`
+			RunProgress    *RunProgress          `json:"runProgress"`
 		} `json:"status"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &data); err != nil {
@@ -114,11 +118,11 @@ func TestHandleStatusJSON(t *testing.T) {
 		t.Fatal("expected runProgress in status JSON")
 	}
 	rp := data.Status.RunProgress
-	if rp.FilesDone != 3 || rp.FilesTotal != 10 || rp.BytesDone != 5000 || rp.BytesTotal != 10000 || rp.BytesWorked != 4000 || !rp.StartedAt.Equal(startedAt) {
+	if rp.FilesDone != 3 || rp.FilesTotal != 10 || rp.BytesDone != 5000 || rp.BytesTotal != 10000 || rp.BytesWorked != 4000 || !rp.StartedAt.Equal(startedAt) || rp.CardIndex != 1 || rp.CardCount != 2 {
 		t.Errorf("unexpected RunProgress: %+v", rp)
 	}
 	raw := rec.Body.String()
-	for _, key := range []string{`"runProgress"`, `"filesDone"`, `"filesTotal"`, `"bytesDone"`, `"bytesTotal"`, `"bytesWorked"`, `"startedAt"`} {
+	for _, key := range []string{`"runProgress"`, `"filesDone"`, `"filesTotal"`, `"bytesDone"`, `"bytesTotal"`, `"bytesWorked"`, `"startedAt"`, `"cardIndex"`, `"cardCount"`} {
 		if !strings.Contains(raw, key) {
 			t.Errorf("status JSON missing key %s: %s", key, raw)
 		}

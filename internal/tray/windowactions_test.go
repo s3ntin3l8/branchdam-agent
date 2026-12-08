@@ -573,3 +573,114 @@ func TestTriggerIngestNoWaitNeverBlocksOnTheGate(t *testing.T) {
 		t.Errorf("calls = %v, want one ingest once the gate is free", ing.calls)
 	}
 }
+
+// batchGatedNodeClient blocks each card's registration until its release
+// channel is closed, so tests can inspect Status().RunProgress mid-card for
+// every card in a multi-card batch.
+type batchGatedNodeClient struct {
+	mu       sync.Mutex
+	calls    int
+	inFlight []chan struct{}
+	release  []chan struct{}
+}
+
+func (c *batchGatedNodeClient) PostNodeCreatedWithUUID(_ context.Context, _ string, p branchdam.NodeCreatedPayload, _ string) (*branchdam.EventResponse, error) {
+	c.mu.Lock()
+	idx := c.calls
+	c.calls++
+	c.mu.Unlock()
+	if idx < len(c.inFlight) {
+		close(c.inFlight[idx])
+		<-c.release[idx]
+	}
+	return &branchdam.EventResponse{EventID: "evt-" + p.NodeUUID}, nil
+}
+
+func newBatchTestEngine(t *testing.T, client *batchGatedNodeClient, cardCount int, createCards bool) (*ingest.Engine, string, string) {
+	t.Helper()
+	dir := t.TempDir()
+	cardRoot := filepath.Join(dir, "cards")
+	if err := os.MkdirAll(cardRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if createCards {
+		for i := 1; i <= cardCount; i++ {
+			card := filepath.Join(cardRoot, fmt.Sprintf("card%d", i))
+			if err := os.MkdirAll(card, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(card, fmt.Sprintf("IMG_%04d.jpg", i)), []byte(fmt.Sprintf("photo-%d", i)), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	archive := filepath.Join(dir, "archive")
+	local := filepath.Join(dir, "local")
+	var n atomic.Int64
+	return &ingest.Engine{
+		Client:  client,
+		AgentID: "test-agent",
+		Ingest: config.IngestConfig{
+			ArchiveRoot:   archive,
+			LocalEditRoot: local,
+			PathTemplate:  "{original_name}",
+		},
+		Mappings: []config.PathMapping{{WorkstationPath: archive, ContainerPath: "/storage/archive"}},
+		Exiftool: &ingest.Exiftool{},
+		Now:      time.Now,
+		NewNodeUUID: func() (string, error) {
+			return fmt.Sprintf("uuid-%d", n.Add(1)), nil
+		},
+	}, cardRoot, local
+}
+
+func assertBatchCardPositions(t *testing.T, r *Runner, client *batchGatedNodeClient) {
+	t.Helper()
+	for idx := range client.inFlight {
+		select {
+		case <-client.inFlight[idx]:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("timed out waiting for card %d of %d", idx+1, len(client.inFlight))
+		}
+		st := r.Status(UpdateStatus{})
+		if st.RunProgress == nil {
+			close(client.release[idx])
+			t.Fatalf("card %d: Status().RunProgress = nil, want non-nil", idx+1)
+		}
+		if st.RunProgress.CardIndex != idx+1 || st.RunProgress.CardCount != len(client.inFlight) {
+			close(client.release[idx])
+			t.Fatalf("card %d: RunProgress position = %d of %d, want %d of %d",
+				idx+1, st.RunProgress.CardIndex, st.RunProgress.CardCount, idx+1, len(client.inFlight))
+		}
+		close(client.release[idx])
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		st := r.Status(UpdateStatus{})
+		if !st.Busy && st.RunProgress == nil {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("runner remained busy after batch finished")
+}
+
+// TestIngestStartTwoVolumesReportsCardPosition verifies that a two-volume
+// ingest-start batch reports card 1 of 2 and then 2 of 2 in Status().RunProgress.
+func TestIngestStartTwoVolumesReportsCardPosition(t *testing.T) {
+	client := &batchGatedNodeClient{
+		inFlight: []chan struct{}{make(chan struct{}), make(chan struct{})},
+		release:  []chan struct{}{make(chan struct{}), make(chan struct{})},
+	}
+	engine, cardRoot, local := newBatchTestEngine(t, client, 2, true)
+	r := NewRunner(engine, []string{cardRoot}, local)
+	s := &StatusServer{Addr: "127.0.0.1:38080", Token: "tok", Actions: r}
+	mux := http.NewServeMux()
+	s.registerAPIRoutes(mux)
+
+	code, got := postIngestStart(t, mux, "")
+	if code != http.StatusAccepted || !got.Started || len(got.CardPaths) != 2 {
+		t.Fatalf("ingest-start = %d %+v, want 202 started with 2 paths", code, got)
+	}
+	assertBatchCardPositions(t, r, client)
+}

@@ -398,13 +398,7 @@ func Run(
 				if len(vols) == 0 && notify != nil {
 					notify(ctx, "branchDAM Agent", ingestNowEmptyMessage(r.WatchDirs()))
 				}
-				for _, vol := range vols {
-					// A cancel (the window's "Cancel ingest") stops the
-					// whole batch, not just the volume it landed on.
-					if r.TriggerIngest(ctx, vol).Canceled {
-						break
-					}
-				}
+				r.ingestNowVolumes(ctx, vols)
 				ingestDoneCh <- struct{}{}
 			}
 		}()

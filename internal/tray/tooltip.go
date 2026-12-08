@@ -60,7 +60,12 @@ func FormatTooltip(st Status) string {
 		}
 		return "Ingesting..." + offlineSuffix
 	}
-	return FormatIngestProgress(st.BusyCard, st.IngestProgress, st.RunProgress) + offlineSuffix
+	var ingestRP *ingest.RunProgress
+	if st.RunProgress != nil {
+		rpCopy := st.RunProgress.RunProgress
+		ingestRP = &rpCopy
+	}
+	return FormatIngestProgress(st.BusyCard, st.IngestProgress, ingestRP) + offlineSuffix
 }
 
 // FormatIngestProgress formats a live ingest progress readout. When rp is
