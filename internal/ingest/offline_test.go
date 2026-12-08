@@ -143,6 +143,39 @@ func TestIngestCardOfflineQueuesRowBeforeSubmission(t *testing.T) {
 	}
 }
 
+func TestIngestCardOfflineFilenameStemEditSuffix(t *testing.T) {
+	dir := t.TempDir()
+	cardRoot := filepath.Join(dir, "card")
+	if err := os.MkdirAll(cardRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cardRoot, "x_edit_1.jpg"), []byte("fake-jpeg-bytes"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	store := openStoreT(t)
+	e := newOfflineTestEngine(t, failingClient{}, filepath.Join(dir, "archive"), filepath.Join(dir, "local"), "/storage/staging/agent-1", store)
+
+	res, err := e.IngestCardOffline(context.Background(), cardRoot)
+	if err != nil {
+		t.Fatalf("IngestCardOffline: %v", err)
+	}
+	if len(res.Files) != 1 {
+		t.Fatalf("got %d files, want 1", len(res.Files))
+	}
+	rec, ok, err := store.ByNodeUUID(context.Background(), res.Files[0].NodeUUID)
+	if err != nil || !ok {
+		t.Fatalf("expected a queue row for %s: ok=%v err=%v", res.Files[0].NodeUUID, ok, err)
+	}
+	var payload branchdam.NodeCreatedPayload
+	if err := json.Unmarshal([]byte(rec.NodeCreatedPayloadJSON), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload.FilenameStem == nil || *payload.FilenameStem != "x" {
+		t.Errorf("stored payload FilenameStem = %v, want %q", payload.FilenameStem, "x")
+	}
+}
+
 func TestIngestCardOfflineOpportunisticSubmitSucceeds(t *testing.T) {
 	dir := t.TempDir()
 	cardRoot := filepath.Join(dir, "card")

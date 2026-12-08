@@ -38,6 +38,14 @@ func TestStem(t *testing.T) {
 		// "-N duplicate index" pattern and collapses to a shared stem.
 		"DSC-01.JPG": "dsc",
 		"DSC-99.JPG": "dsc",
+
+		// Numbered _edit_N role markers and macOS " N" duplicate suffixes.
+		"x_edit_1.jpg":   "x",
+		"x_edit_12.jpg":  "x",
+		"x 2.jpg":        "x",
+		"x copy 2.jpg":   "x",
+		"Photo 2026.jpg": "photo 2026",
+		"IMG 1234.jpg":   "img 1234",
 	}
 	for in, want := range cases {
 		if got := Stem(in); got != want {
@@ -57,15 +65,21 @@ func TestSuffixKind(t *testing.T) {
 		"photo-12.jpg":    SuffixIndex,
 		"IMG_0001-2.jpg":  SuffixIndex,
 		"IMG_0001(1).jpg": SuffixIndex,
+		"x 2.jpg":         SuffixIndex,
+		"x copy 2.jpg":    SuffixIndex,
 
 		// role markers -- derivation-role suffixes
 		"render_v1_proxy.jpg": SuffixRole,
 		"IMG_0001 copy.jpg":   SuffixRole,
+		"x_edit_1.jpg":        SuffixRole,
+		"x_edit_12.jpg":       SuffixRole,
 
 		// nothing stripped
-		"DSC-0001.JPG":  SuffixNone,
-		"plain.jpg":     SuffixNone,
-		"photo-123.jpg": SuffixNone,
+		"DSC-0001.JPG":   SuffixNone,
+		"plain.jpg":      SuffixNone,
+		"photo-123.jpg":  SuffixNone,
+		"Photo 2026.jpg": SuffixNone,
+		"IMG 1234.jpg":   SuffixNone,
 
 		// mixed: both an index and a role marker stripped -- index
 		// ambiguity dominates regardless of which marker was adjacent to
