@@ -144,6 +144,11 @@ func (t *runTracker) startFile(path string, passes int) {
 	t.mu.Unlock()
 }
 
+// currentToken returns the active file's sequence token, or 0 when t is nil or
+// no file is between startFile and finishFile. Callers must snapshot this token
+// within the startFile/finishFile window for the same file; onPassBytes drops
+// samples with a 0 or stale token, so a 0 token deliberately disables run-byte
+// accounting (e.g. when rt is nil or outside an active file).
 func (t *runTracker) currentToken() uint64 {
 	if t == nil {
 		return 0

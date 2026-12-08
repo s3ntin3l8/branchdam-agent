@@ -146,6 +146,12 @@ func (e *Engine) progressOpts(ctx context.Context, path string, phase ProgressPh
 	return e.progressOptsPass(ctx, path, phase, total, nil, 0)
 }
 
+// progressOptsPass builds WriteOptions for a single pass (passIdx) of the
+// currently active file on rt. When rt is non-nil, it snapshots rt.currentToken()
+// at construction time, so the options must be constructed between
+// rt.startFile and rt.finishFile for that file; outside that window (or when
+// rt is nil) the token is 0, which deliberately disables run-byte accounting
+// in onPassBytes while still reporting per-file e.Progress.
 func (e *Engine) progressOptsPass(ctx context.Context, path string, phase ProgressPhase, total int64, rt *runTracker, passIdx int) []WriteOption {
 	opts := []WriteOption{WithContext(ctx)}
 	if e.Progress == nil && rt == nil {
