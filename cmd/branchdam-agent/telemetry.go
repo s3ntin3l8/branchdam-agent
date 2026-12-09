@@ -41,6 +41,14 @@ func registerTelemetry(runner *tray.Runner, client *branchdam.Client, cfg config
 	runner.SetTelemetry(client, cfg.AgentID, version)
 }
 
+func registerImportReporter(runner *tray.Runner, client *branchdam.Client, cfg config.Config) {
+	if !serverConfigured(cfg) || client == nil {
+		runner.SetImportReporter(nil)
+		return
+	}
+	runner.SetImportReporter(client)
+}
+
 // runStartupTelemetryPass is the pass the tray sends right after startup.
 // The disk-usage cache is cold then, and the server keeps only the latest
 // snapshot, so a pass sent at once would report zero capacity until the

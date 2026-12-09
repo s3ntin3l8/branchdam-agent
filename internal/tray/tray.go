@@ -541,6 +541,13 @@ type Runner struct {
 	// from an in-flight ingest; cleared at start and end of each run.
 	lastRunProgress atomic.Pointer[RunProgress]
 
+	// importClient and activeImport report live import progress snapshots
+	// to PUT /api/v1/agent/imports/{runId} for online runs.
+	importClient         ImportProgressClient
+	activeImport         *importReporter
+	importReportInterval time.Duration
+	importReportTimeout  time.Duration
+
 	// queueReader/drainer/pruner are nil-able (issue #32): nil means "not
 	// configured" (no offline.queueDbPath, or prune.enabled is false),
 	// the honest signal QueueStatus.Configured/PruneEnabled surface --
@@ -729,7 +736,11 @@ func (r *Runner) SetPaused(v bool) {
 	was := r.paused.Swap(v)
 	r.mu.Lock()
 	cb := r.onPauseChange
+	rep := r.activeImport
 	r.mu.Unlock()
+	if rep != nil && was != v {
+		rep.SetPaused(v)
+	}
 	if cb != nil {
 		cb(v)
 	}
@@ -1119,6 +1130,27 @@ func (r *Runner) triggerIngest(ctx context.Context, cardPath string, isDetection
 	}
 	summary.StartedAt = time.Now()
 
+	var rep *importReporter
+	r.mu.Lock()
+	importClient := r.importClient
+	reportInterval := r.importReportInterval
+	reportTimeout := r.importReportTimeout
+	r.mu.Unlock()
+	if reachable && importClient != nil {
+		rep = newImportReporter(importClient, cardPath, summary.StartedAt, reportInterval, reportTimeout)
+		r.mu.Lock()
+		r.activeImport = rep
+		r.mu.Unlock()
+		defer func() {
+			r.mu.Lock()
+			if r.activeImport == rep {
+				r.activeImport = nil
+			}
+			r.mu.Unlock()
+			rep.Finish(summary)
+		}()
+	}
+
 	r.lastProgress.Store(nil)
 	r.lastRunProgress.Store(nil)
 	r.setBusy(true, cardPath)
@@ -1212,6 +1244,10 @@ func (r *Runner) triggerIngest(ctx context.Context, cardPath string, isDetection
 				summary.Submitted++
 			}
 		}
+	}
+
+	if rep != nil {
+		rep.Finish(summary)
 	}
 
 	r.mu.Lock()
@@ -2445,6 +2481,9 @@ func (r *Runner) wireProgress(ingester Ingester, pos CardPosition) {
 		eng.Progress = func(e ingest.ProgressEvent) {
 			ev := e
 			r.lastProgress.Store(&ev)
+			if rep := r.activeImportReporter(); rep != nil {
+				rep.UpdateProgress(&ev)
+			}
 		}
 		eng.RunProgress = func(p ingest.RunProgress) {
 			rp := RunProgress{
@@ -2453,6 +2492,9 @@ func (r *Runner) wireProgress(ingester Ingester, pos CardPosition) {
 				CardCount:   pos.Count,
 			}
 			r.lastRunProgress.Store(&rp)
+			if rep := r.activeImportReporter(); rep != nil {
+				rep.UpdateRunProgress(&rp)
+			}
 		}
 	}
 }
@@ -2461,12 +2503,18 @@ func (r *Runner) wireProgress(ingester Ingester, pos CardPosition) {
 // observers).
 func (r *Runner) SetProgress(ev *ingest.ProgressEvent) {
 	r.lastProgress.Store(ev)
+	if rep := r.activeImportReporter(); rep != nil {
+		rep.UpdateProgress(ev)
+	}
 }
 
 // SetRunProgress records an overall-run ingest progress snapshot (used by
 // tests and progress observers).
 func (r *Runner) SetRunProgress(rp *RunProgress) {
 	r.lastRunProgress.Store(rp)
+	if rep := r.activeImportReporter(); rep != nil {
+		rep.UpdateRunProgress(rp)
+	}
 }
 
 // statusQueueReadTimeout bounds Status()'s QueueReader.Counts call -- see
