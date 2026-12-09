@@ -58,7 +58,7 @@ func TestReportImport(t *testing.T) {
 	if gotPath != "/api/v1/agent/imports/run_01-ABC" {
 		t.Errorf("path = %q, want /api/v1/agent/imports/run_01-ABC", gotPath)
 	}
-	if gotAPIKey != "test-api-key-0123456789abcdef" {
+	if gotAPIKey != "test-api-key-0123456789abcdef" { // pragma: allowlist secret -- test fixture
 		t.Errorf("X-API-Key = %q", gotAPIKey)
 	}
 
