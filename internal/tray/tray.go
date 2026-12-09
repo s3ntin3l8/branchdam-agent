@@ -1246,10 +1246,6 @@ func (r *Runner) triggerIngest(ctx context.Context, cardPath string, isDetection
 		}
 	}
 
-	if rep != nil {
-		rep.Finish(summary)
-	}
-
 	r.mu.Lock()
 	r.last = &summary
 	notifier := r.notifier

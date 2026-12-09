@@ -169,7 +169,7 @@ func TestImportReporterStartThrottledProgressAndFinished(t *testing.T) {
 		t.Fatalf("summary = %+v, want Failed=1 Queued=1", sum)
 	}
 
-	fin := cs.waitForState(t, branchdam.ImportStateFailed)
+	fin := cs.waitForState(t, branchdam.ImportStateFinished)
 	calls := cs.snapshotCalls()
 	if len(calls) < 3 {
 		t.Fatalf("got %d calls, want start + throttled progress + final (>=3)", len(calls))
@@ -460,4 +460,25 @@ func TestImportReporterUnreachableUploadModeSendsNothing(t *testing.T) {
 	if got := len(cs.snapshotCalls()); got != 0 {
 		t.Fatalf("unreachable upload mode sent %d calls, want 0", got)
 	}
+}
+
+func TestImportReporterRunErrorMarksFailed(t *testing.T) {
+	cs := newImportCaptureServer(t, http.StatusNoContent)
+	client := branchdam.New(cs.srv.URL, "test-api-key-0123456789abcdef")
+
+	ing := &scriptedIngester{
+		run: func(context.Context, *Runner, string) (ingest.CardResult, error) {
+			return ingest.CardResult{}, errors.New("card unreadable")
+		},
+	}
+	r := NewRunner(ing, []string{"/media"}, "/tmp/local")
+	ing.r = r
+	r.SetImportReporter(client)
+	r.setImportReportTiming(10*time.Millisecond, 2*time.Second)
+
+	sum := r.TriggerIngest(context.Background(), "/media/card-err")
+	if sum.Err == nil {
+		t.Fatal("expected sum.Err != nil")
+	}
+	cs.waitForState(t, branchdam.ImportStateFailed)
 }

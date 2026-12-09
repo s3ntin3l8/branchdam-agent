@@ -81,7 +81,6 @@ type importReporter struct {
 	closed      bool
 
 	notifyCh chan struct{}
-	doneCh   chan struct{}
 }
 
 func newImportReporter(client ImportProgressClient, source string, startedAt time.Time, minInterval, timeout time.Duration) *importReporter {
@@ -102,7 +101,6 @@ func newImportReporter(client ImportProgressClient, source string, startedAt tim
 		dirty:       true,
 		immediate:   true,
 		notifyCh:    make(chan struct{}, 1),
-		doneCh:      make(chan struct{}),
 	}
 	go rep.loop()
 	rep.signal()
@@ -180,7 +178,7 @@ func (r *importReporter) Finish(summary IngestSummary) {
 	switch {
 	case summary.Canceled:
 		r.state = branchdam.ImportStateCancelled
-	case summary.Err != nil || summary.Failed > 0:
+	case summary.Err != nil:
 		r.state = branchdam.ImportStateFailed
 	default:
 		r.state = branchdam.ImportStateFinished
@@ -223,8 +221,6 @@ func (r *importReporter) buildSnapshotLocked() branchdam.ImportSnapshot {
 }
 
 func (r *importReporter) loop() {
-	defer close(r.doneCh)
-
 	var lastSent time.Time
 	var stopped bool
 	timer := time.NewTimer(0)
