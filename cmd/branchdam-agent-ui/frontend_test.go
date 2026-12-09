@@ -249,3 +249,40 @@ for (const lastIngest of [{ duplicates: 0 }, {}]) {
 		t.Fatalf("renderIngest with Node.js: %v\n%s", err, out)
 	}
 }
+
+// TestNumberFieldStyledInGridAndFocus verifies that style.css places
+// .field-row > input[type="number"] in the input grid column and gives it
+// the :focus outline rule, preventing unstyled auto-placement in the req column.
+func TestNumberFieldStyledInGridAndFocus(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("frontend", "dist", "style.css"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Strip comments and normalize CRLF so rule matching is independent of comments/line endings.
+	css := strings.ReplaceAll(string(raw), "\r\n", "\n")
+	css = regexp.MustCompile(`(?s)/\*.*?\*/`).ReplaceAllString(css, "")
+
+	ruleRe := regexp.MustCompile(`(?s)([^{}]+)\{([^{}]+)\}`)
+	gridColRe := regexp.MustCompile(`grid-column\s*:\s*input\b`)
+	outlineRe := regexp.MustCompile(`outline\s*:`)
+
+	var hasGridCol, hasFocusOutline bool
+	for _, m := range ruleRe.FindAllStringSubmatch(css, -1) {
+		selectors, body := m[1], m[2]
+		for _, sel := range strings.Split(selectors, ",") {
+			s := strings.Join(strings.Fields(sel), " ")
+			if s == `.field-row > input[type="number"]` && gridColRe.MatchString(body) {
+				hasGridCol = true
+			}
+			if s == `.field-row > input[type="number"]:focus` && outlineRe.MatchString(body) {
+				hasFocusOutline = true
+			}
+		}
+	}
+	if !hasGridCol {
+		t.Error(`style.css is missing .field-row > input[type="number"] in a rule setting grid-column: input`)
+	}
+	if !hasFocusOutline {
+		t.Error(`style.css is missing .field-row > input[type="number"]:focus in an outline rule`)
+	}
+}

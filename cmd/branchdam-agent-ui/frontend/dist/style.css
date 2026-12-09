@@ -306,6 +306,7 @@ ul { margin: 4px 0; padding-left: 18px; }
 }
 .field-row > input[type="text"],
 .field-row > input[type="password"],
+.field-row > input[type="number"],
 .field-row > select {
   grid-column: input;
   min-width: 0; /* inputs have an intrinsic ~20ch min width that can overflow a narrow row -- see the nav's own width comment above */
@@ -318,6 +319,7 @@ ul { margin: 4px 0; padding-left: 18px; }
   font-size: 13px;
   font-family: inherit;
 }
+.field-row > input[type="number"] { max-width: 160px; }
 .field-row > input[type="checkbox"] { margin: 0; }
 /* The Storage panel's Archive method radio (renderArchiveMethodField):
    the options stack in the input column, each with its own label. */
@@ -378,6 +380,7 @@ ul { margin: 4px 0; padding-left: 18px; }
 /* Focus rings for keyboard navigation and accessibility. */
 .field-row > input[type="text"]:focus,
 .field-row > input[type="password"]:focus,
+.field-row > input[type="number"]:focus,
 .field-row > select:focus {
   outline: 2px solid var(--color-brand);
   outline-offset: 1px;
