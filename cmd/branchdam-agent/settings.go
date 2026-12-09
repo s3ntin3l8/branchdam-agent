@@ -1273,6 +1273,7 @@ func (s *configSettings) reload() error {
 	// leave "Test connection" probing a stale client indefinitely.
 	registerServerProbe(s.runner, client, serverConfigured(newCfg))
 	registerTelemetry(s.runner, client, newCfg)
+	registerImportReporter(s.runner, client, newCfg)
 	s.runner.SetDetectorInterval(time.Duration(newCfg.Ingest.PollIntervalSecs) * time.Second)
 	s.runner.SetDetectorRequireDCIM(newCfg.Ingest.RequireDCIM)
 	s.runner.SetPauseUploadOnMetered(newCfg.Ingest.PauseUploadOnMetered)

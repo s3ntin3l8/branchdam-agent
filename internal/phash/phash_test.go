@@ -108,6 +108,7 @@ func TestExtractDirectDecodeSkipsExiftool(t *testing.T) {
 	}
 	if got == nil {
 		t.Fatal("Extract returned nil hash for a directly-decodable PNG")
+		return
 	}
 	var want int64 = -6161209626521968640 // same golden vector as hashing.TestPerceptualHashGoldenVectors
 	if distance := bits.OnesCount64(uint64(*got) ^ uint64(want)); distance > 2 {

@@ -820,6 +820,7 @@ func TestTriggerSyncRunsAndRecordsLastSync(t *testing.T) {
 	}
 	if got == nil {
 		t.Fatal("expected an IntegrationStatus entry for IntegrationLuminar")
+		return
 	}
 	if !got.Registered {
 		t.Error("expected Registered=true once a syncer is wired")

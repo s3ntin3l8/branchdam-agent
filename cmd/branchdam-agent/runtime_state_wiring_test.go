@@ -337,6 +337,7 @@ func TestWireResolveSyncerWiresDeltaDetectionCallbacks(t *testing.T) {
 	deps, syncer := buildIntegrationDeps(cfg, nil)
 	if syncer == nil {
 		t.Fatal("buildIntegrationDeps returned nil syncer for an enabled ResolveDB config")
+		return
 	}
 	syncer.useSnapshot = false // exercise the historical membership bridge
 	if _, ok := deps[tray.IntegrationResolveDB]; !ok {
@@ -552,6 +553,7 @@ func TestResolveDBSyncerAdvancesPrevMembershipsAcrossPasses(t *testing.T) {
 	_, syncer := buildIntegrationDeps(cfg, nil)
 	if syncer == nil {
 		t.Fatal("buildIntegrationDeps returned nil syncer for an enabled ResolveDB config")
+		return
 	}
 	syncer.useSnapshot = false // exercise the historical membership bridge
 	// Inject a fake client so PostEdgeAttached returns success without

@@ -48,6 +48,7 @@ func TestTelemetryPassPostsToServer(t *testing.T) {
 	in := got.Load()
 	if in == nil {
 		t.Fatal("no telemetry POST reached the server")
+		return
 	}
 	if in.AgentID != "ws-01" || in.ClientVersion != version || in.ScratchStorage.MountPath != scratch {
 		t.Errorf("telemetry = %+v", *in)
@@ -107,6 +108,7 @@ func TestStartupTelemetryPassCarriesCapacity(t *testing.T) {
 	in := got.Load()
 	if in == nil {
 		t.Fatal("the startup pass sent nothing")
+		return
 	}
 	if in.ScratchStorage.TotalBytes <= 0 {
 		t.Errorf("startup snapshot TotalBytes = %d, want the scratch volume's capacity", in.ScratchStorage.TotalBytes)
