@@ -251,8 +251,9 @@ for (const lastIngest of [{ duplicates: 0 }, {}]) {
 }
 
 // TestNumberFieldStyledInGridAndFocus verifies that style.css places
-// .field-row > input[type="number"] in the input grid column and gives it
-// the :focus outline rule, preventing unstyled auto-placement in the req column.
+// .field-row > input[type="number"] in the input grid column with shared field
+// styling, caps its width at 160px, and gives it the :focus outline rule,
+// preventing unstyled auto-placement in the req column.
 func TestNumberFieldStyledInGridAndFocus(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join("frontend", "dist", "style.css"))
 	if err != nil {
@@ -263,24 +264,37 @@ func TestNumberFieldStyledInGridAndFocus(t *testing.T) {
 	css = regexp.MustCompile(`(?s)/\*.*?\*/`).ReplaceAllString(css, "")
 
 	ruleRe := regexp.MustCompile(`(?s)([^{}]+)\{([^{}]+)\}`)
+	numSelRe := regexp.MustCompile(`^\.field-row\s*>\s*input\[type=["']?number["']?\]$`)
+	numFocusSelRe := regexp.MustCompile(`^\.field-row\s*>\s*input\[type=["']?number["']?\]:focus$`)
 	gridColRe := regexp.MustCompile(`grid-column\s*:\s*input\b`)
+	borderRe := regexp.MustCompile(`border\s*:`)
+	paddingRe := regexp.MustCompile(`padding\s*:`)
+	maxWidthRe := regexp.MustCompile(`max-width\s*:\s*160px\b`)
 	outlineRe := regexp.MustCompile(`outline\s*:`)
 
-	var hasGridCol, hasFocusOutline bool
+	var hasGridAndStyle, hasMaxWidth, hasFocusOutline bool
 	for _, m := range ruleRe.FindAllStringSubmatch(css, -1) {
 		selectors, body := m[1], m[2]
 		for _, sel := range strings.Split(selectors, ",") {
 			s := strings.Join(strings.Fields(sel), " ")
-			if s == `.field-row > input[type="number"]` && gridColRe.MatchString(body) {
-				hasGridCol = true
+			if numSelRe.MatchString(s) {
+				if gridColRe.MatchString(body) && borderRe.MatchString(body) && paddingRe.MatchString(body) {
+					hasGridAndStyle = true
+				}
+				if maxWidthRe.MatchString(body) {
+					hasMaxWidth = true
+				}
 			}
-			if s == `.field-row > input[type="number"]:focus` && outlineRe.MatchString(body) {
+			if numFocusSelRe.MatchString(s) && outlineRe.MatchString(body) {
 				hasFocusOutline = true
 			}
 		}
 	}
-	if !hasGridCol {
-		t.Error(`style.css is missing .field-row > input[type="number"] in a rule setting grid-column: input`)
+	if !hasGridAndStyle {
+		t.Error(`style.css is missing .field-row > input[type="number"] in a rule setting grid-column: input with border and padding`)
+	}
+	if !hasMaxWidth {
+		t.Error(`style.css is missing .field-row > input[type="number"] rule setting max-width: 160px`)
 	}
 	if !hasFocusOutline {
 		t.Error(`style.css is missing .field-row > input[type="number"]:focus in an outline rule`)
