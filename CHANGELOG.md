@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.23.0](https://github.com/s3ntin3l8/branchdam-agent/compare/v1.22.0...v1.23.0) (2026-12-10)
+
+
+### Features
+
+* **ingest:** report import progress to the server ([9d8b136](https://github.com/s3ntin3l8/branchdam-agent/commit/9d8b136716575c8eef104e85af95048fa939cf94))
+* **ui:** full import status on the Overview ingest card ([0b43436](https://github.com/s3ntin3l8/branchdam-agent/commit/0b43436f62389101f2ca23ee5ae2bd5e237e2558))
+
+
+### Bug Fixes
+
+* **ui:** show number fields in the Advanced settings ([1a6e797](https://github.com/s3ntin3l8/branchdam-agent/commit/1a6e797e12fe6de12102de58acf0e4e934c712a9))
+
 ## [1.22.0](https://github.com/s3ntin3l8/branchdam-agent/compare/v1.21.0...v1.22.0) (2026-12-08)
 
 
