@@ -559,7 +559,7 @@ func TestRunProgressTracksFailedAndQueued(t *testing.T) {
 	}
 
 	// Production call sites: upload failure reports FilesFailed; offline failure
-	// (missing Queue) reports FilesFailed.
+	// (empty Tier0ContainerRoot) reports FilesFailed.
 	t.Run("upload failure", func(t *testing.T) {
 		dir := t.TempDir()
 		card := filepath.Join(dir, "card")
