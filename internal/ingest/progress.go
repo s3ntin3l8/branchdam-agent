@@ -218,11 +218,11 @@ func (t *runTracker) finishFile(failed, queued bool) {
 	t.mu.Lock()
 	if t.filesDone < t.filesTotal {
 		t.filesDone++
-	}
-	if failed {
-		t.filesFailed++
-	} else if queued {
-		t.filesQueued++
+		if failed {
+			t.filesFailed++
+		} else if queued {
+			t.filesQueued++
+		}
 	}
 	t.completedBytesDone += t.fileSize
 	if t.completedBytesDone > t.bytesTotal {

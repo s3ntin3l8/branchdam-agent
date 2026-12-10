@@ -2,6 +2,7 @@ package ingest
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
@@ -290,6 +291,11 @@ func TestRunProgressModesAndFilters(t *testing.T) {
 			if tc.offline {
 				e.Queue = openStoreT(t)
 				e.Tier0ContainerRoot = "/tier0"
+				var seq int
+				e.NewNodeUUID = func() (string, error) {
+					seq++
+					return fmt.Sprintf("0000000-fake-uuid-%d", seq), nil
+				}
 			}
 
 			var mu sync.Mutex
@@ -317,6 +323,12 @@ func TestRunProgressModesAndFilters(t *testing.T) {
 			last := events[len(events)-1]
 			if last.BytesWorked != wantBytes {
 				t.Errorf("final BytesWorked = %d, want %d", last.BytesWorked, wantBytes)
+			}
+			if tc.offline && (last.FilesQueued != 2 || last.FilesFailed != 0) {
+				t.Errorf("final offline FilesQueued/FilesFailed = (%d, %d), want (2, 0)", last.FilesQueued, last.FilesFailed)
+			}
+			if !tc.offline && (last.FilesQueued != 0 || last.FilesFailed != 0) {
+				t.Errorf("final online FilesQueued/FilesFailed = (%d, %d), want (0, 0)", last.FilesQueued, last.FilesFailed)
 			}
 		})
 	}
@@ -377,6 +389,9 @@ func TestRunProgressOfflineRerunBytesWorkedZero(t *testing.T) {
 	last := events[len(events)-1]
 	if last.BytesWorked != 0 {
 		t.Errorf("second offline run BytesWorked = %d, want 0", last.BytesWorked)
+	}
+	if last.FilesQueued != 0 {
+		t.Errorf("second offline run FilesQueued = %d, want 0 (resumed files must not count as queued)", last.FilesQueued)
 	}
 }
 
@@ -533,11 +548,56 @@ func TestRunProgressTracksFailedAndQueued(t *testing.T) {
 	rt.finishFile(false, true)
 	rt.startFile("/card/c.jpg", 2)
 	rt.finishFile(false, false)
+	// Extra file beyond filesTotal (e.g. added between countCard and walk):
+	// filesFailed/filesQueued stay bounded by filesTotal.
+	rt.startFile("/card/d.jpg", 2)
+	rt.finishFile(true, false)
 
 	last := events[len(events)-1]
 	if last.FilesDone != 3 || last.FilesTotal != 3 || last.FilesFailed != 1 || last.FilesQueued != 1 {
 		t.Fatalf("got %+v, want FilesDone=3 FilesTotal=3 FilesFailed=1 FilesQueued=1", last)
 	}
+
+	// Production call sites: upload failure reports FilesFailed; offline failure
+	// (missing Queue) reports FilesFailed.
+	t.Run("upload failure", func(t *testing.T) {
+		dir := t.TempDir()
+		card := filepath.Join(dir, "card")
+		writeProgressTestFile(t, filepath.Join(card, "DCIM", "IMG_0001.JPG"), []byte("upload-fail"))
+
+		client := &fakeUploaderClient{uploadErr: os.ErrPermission}
+		e := newTestEngine(t, client, filepath.Join(dir, "archive"), filepath.Join(dir, "local"))
+		e.Uploader = client
+		e.Ingest.UploadStream = new(true)
+		var evs []RunProgress
+		e.RunProgress = func(rp RunProgress) { evs = append(evs, rp) }
+
+		_, _ = e.IngestCard(context.Background(), card)
+		assertRunProgressInvariants(t, evs, 1, int64(len("upload-fail")))
+		got := evs[len(evs)-1]
+		if got.FilesFailed != 1 || got.FilesQueued != 0 {
+			t.Fatalf("got FilesFailed=%d FilesQueued=%d, want (1, 0)", got.FilesFailed, got.FilesQueued)
+		}
+	})
+
+	t.Run("offline failure", func(t *testing.T) {
+		dir := t.TempDir()
+		card := filepath.Join(dir, "card")
+		writeProgressTestFile(t, filepath.Join(card, "DCIM", "IMG_0001.JPG"), []byte("offline-fail"))
+
+		e := newTestEngine(t, &fakeClient{}, filepath.Join(dir, "archive"), filepath.Join(dir, "local"))
+		e.Queue = openStoreT(t)
+		e.Tier0ContainerRoot = "" // forces per-file OfflineOutcomeFailed
+		var evs []RunProgress
+		e.RunProgress = func(rp RunProgress) { evs = append(evs, rp) }
+
+		_, _ = e.IngestCardOffline(context.Background(), card)
+		assertRunProgressInvariants(t, evs, 1, int64(len("offline-fail")))
+		got := evs[len(evs)-1]
+		if got.FilesFailed != 1 || got.FilesQueued != 0 {
+			t.Fatalf("got FilesFailed=%d FilesQueued=%d, want (1, 0)", got.FilesFailed, got.FilesQueued)
+		}
+	})
 }
 
 func assertRunProgressInvariants(t *testing.T, events []RunProgress, wantFiles int, wantBytes int64) {
@@ -545,19 +605,19 @@ func assertRunProgressInvariants(t *testing.T, events []RunProgress, wantFiles i
 	if len(events) == 0 {
 		t.Fatal("expected at least one RunProgress event")
 	}
-	var prevFiles int
+	var prevFiles, prevFailed, prevQueued int
 	var prevBytes, prevWorked int64
 	for i, ev := range events {
 		if ev.FilesTotal != wantFiles || ev.BytesTotal != wantBytes {
 			t.Fatalf("event %d totals = (%d, %d), want (%d, %d)", i, ev.FilesTotal, ev.BytesTotal, wantFiles, wantBytes)
 		}
-		if ev.FilesDone < prevFiles || ev.BytesDone < prevBytes || ev.BytesWorked < prevWorked {
-			t.Fatalf("event %d went backwards: %+v < prev (%d, %d, %d)", i, ev, prevFiles, prevBytes, prevWorked)
+		if ev.FilesDone < prevFiles || ev.FilesFailed < prevFailed || ev.FilesQueued < prevQueued || ev.BytesDone < prevBytes || ev.BytesWorked < prevWorked {
+			t.Fatalf("event %d went backwards: %+v < prev (%d, %d, %d, %d, %d)", i, ev, prevFiles, prevFailed, prevQueued, prevBytes, prevWorked)
 		}
-		if ev.FilesDone > ev.FilesTotal || ev.BytesDone > ev.BytesTotal || ev.BytesWorked > ev.BytesTotal {
+		if ev.FilesDone > ev.FilesTotal || ev.FilesFailed+ev.FilesQueued > ev.FilesDone || ev.BytesDone > ev.BytesTotal || ev.BytesWorked > ev.BytesTotal {
 			t.Fatalf("event %d exceeded totals: %+v", i, ev)
 		}
-		prevFiles, prevBytes, prevWorked = ev.FilesDone, ev.BytesDone, ev.BytesWorked
+		prevFiles, prevFailed, prevQueued, prevBytes, prevWorked = ev.FilesDone, ev.FilesFailed, ev.FilesQueued, ev.BytesDone, ev.BytesWorked
 	}
 	last := events[len(events)-1]
 	if last.FilesDone != wantFiles || last.BytesDone != wantBytes {
