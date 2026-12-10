@@ -123,8 +123,18 @@ func TestUploadMidCardTransportErrorQueuesRest(t *testing.T) {
 	store, _ := openUploadQueue(t)
 	e := newUploadEngine(client, localRoot)
 	e.Queue = store
+	var progressEvents []RunProgress
+	e.RunProgress = func(rp RunProgress) {
+		progressEvents = append(progressEvents, rp)
+	}
 
 	files := ingestOne(t, e, card)
+	if len(progressEvents) == 0 {
+		t.Fatal("expected RunProgress events during upload-mode ingest")
+	}
+	if last := progressEvents[len(progressEvents)-1]; last.FilesDone != 4 || last.FilesQueued != 3 || last.FilesFailed != 0 {
+		t.Fatalf("last RunProgress = %+v, want FilesDone=4 FilesQueued=3 FilesFailed=0", last)
+	}
 	if got := srv.count(); got != 2 {
 		t.Fatalf("upload requests = %d, want 2 (one accepted, one failed, then the latch)", got)
 	}

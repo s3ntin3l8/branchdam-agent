@@ -57,6 +57,26 @@ function fmtTime(iso) {
   return d.toLocaleString();
 }
 
+function fmtDuration(sec) {
+  if (sec === undefined || sec === null || !Number.isFinite(sec) || sec < 0) return "—";
+  const total = Math.round(sec);
+  if (total < 60) return `${total}s`;
+  if (total < 3600) {
+    const m = Math.floor(total / 60);
+    const s = total % 60;
+    return s ? `${m}m ${s}s` : `${m}m`;
+  }
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  return m ? `${h}h ${m}m` : `${h}h`;
+}
+
+function baseName(path) {
+  if (!path) return "";
+  const parts = String(path).split(/[\\/]/);
+  return parts[parts.length - 1] || path;
+}
+
 // pill escapes text itself -- every call site below passes plain text
 // (an error message, a status word, a version string), never pre-built
 // HTML, so this is the one place that needs to get escaping right for
@@ -367,12 +387,125 @@ async function runTracked(key, call) {
   }
 }
 
+const INGEST_SPEED_WINDOW_MS = 10000;
+let ingestSpeedSamples = [];
+let ingestSpeedRunKey = null;
+
+// recordIngestSample tracks runProgress.bytesDone over a ~10s moving window
+// so both the Overview card and Settings -> Ingest can show live transfer
+// speed and time remaining without drifting out of sync.
+function recordIngestSample(status, nowMs = Date.now()) {
+  const rp = status?.busy ? status.runProgress : null;
+  if (!rp || !(rp.bytesTotal > 0)) {
+    ingestSpeedSamples = [];
+    ingestSpeedRunKey = null;
+    return { speedBps: 0 };
+  }
+  const bytesDone = rp.bytesDone ?? 0;
+  const runKey = `${rp.startedAt ?? ""}|${rp.cardIndex ?? ""}`;
+  const last = ingestSpeedSamples[ingestSpeedSamples.length - 1];
+  if (runKey !== ingestSpeedRunKey || (last && (nowMs < last.t || bytesDone < last.bytesDone))) {
+    ingestSpeedSamples = [];
+    ingestSpeedRunKey = runKey;
+  }
+  const latest = ingestSpeedSamples[ingestSpeedSamples.length - 1];
+  // Avoid pushing a duplicate sample when renderOverview and renderIngest
+  // both read the same snapshot within the same poll tick.
+  if (!latest || nowMs - latest.t >= 100 || bytesDone !== latest.bytesDone) {
+    ingestSpeedSamples.push({ t: nowMs, bytesDone });
+  }
+  const cutoff = nowMs - INGEST_SPEED_WINDOW_MS;
+  while (ingestSpeedSamples.length > 1 && ingestSpeedSamples[0].t < cutoff) {
+    ingestSpeedSamples.shift();
+  }
+  if (ingestSpeedSamples.length < 2) {
+    return { speedBps: 0 };
+  }
+  const first = ingestSpeedSamples[0];
+  const lastSample = ingestSpeedSamples[ingestSpeedSamples.length - 1];
+  const dtSec = (lastSample.t - first.t) / 1000;
+  const dBytes = lastSample.bytesDone - first.bytesDone;
+  if (dtSec <= 0 || dBytes <= 0) {
+    return { speedBps: 0 };
+  }
+  return { speedBps: dBytes / dtSec };
+}
+
+// ingestBusyRows builds the shared status rows for an active ingest so the
+// Overview card and Settings -> Ingest table always render the same numbers.
+function ingestBusyRows(status, nowMs = Date.now(), { compact = false } = {}) {
+  const rp = status.runProgress;
+  const p = status.ingestProgress;
+  const rows = [];
+  if (rp && rp.bytesTotal > 0) {
+    const { speedBps } = recordIngestSample(status, nowMs);
+    const speedText = speedBps > 0 ? `${fmtBytes(speedBps)}/s` : "—";
+    const etaText = speedBps > 0 ? fmtDuration(Math.max(0, rp.bytesTotal - (rp.bytesDone ?? 0)) / speedBps) : "—";
+    if (rp.cardCount > 1) {
+      rows.push(["Card", `${rp.cardIndex} of ${rp.cardCount}`]);
+    }
+    const fileParts = [`${rp.filesDone ?? 0} / ${rp.filesTotal ?? 0}`];
+    if (rp.filesFailed) fileParts.push(`${rp.filesFailed} failed`);
+    if (rp.filesQueued) fileParts.push(`${rp.filesQueued} queued`);
+    rows.push(["Files", fileParts.join(" · ")]);
+    rows.push(["Overall", `${fmtBytes(rp.bytesDone)} / ${fmtBytes(rp.bytesTotal)}`]);
+    rows.push(["Speed", speedText]);
+    rows.push(["Remaining", etaText]);
+  } else {
+    recordIngestSample(status, nowMs);
+  }
+  if (p) {
+    const fileCell = compact
+      ? (p.path ? raw(`<span title="${escapeHtml(p.path)}">${escapeHtml(baseName(p.path))}</span>`) : "—")
+      : p.path;
+    rows.push(["File", fileCell]);
+    rows.push(["Phase", p.phase]);
+    rows.push(["Progress", p.totalBytes ? `${fmtBytes(p.bytesDone)} / ${fmtBytes(p.totalBytes)}` : fmtBytes(p.bytesDone)]);
+  }
+  return rows;
+}
+
+function cancelIngestButton(status) {
+  return {
+    label: "Cancel ingest",
+    busyText: "Stopping…",
+    disabled: !status.busy || !!status.ingestCancelRequested,
+    busy: inFlightActions.has("cancelIngest"),
+    run: async (statusEl) => {
+      const app = getApp();
+      if (!app) return;
+      const result = await runTracked("cancelIngest", () => app.CancelIngest());
+      if (!result.canceled) {
+        setFieldStatus(statusEl, "No ingest is running", "error");
+        return;
+      }
+      setFieldStatus(statusEl, "Stopping after the current file", "saved");
+      await poll();
+    },
+  };
+}
+
+function pauseIngestButton(status) {
+  return {
+    label: status.paused ? "Resume" : "Pause",
+    busyText: status.paused ? "Resuming…" : "Pausing…",
+    busy: inFlightActions.has("pause"),
+    run: async (statusEl) => {
+      const app = getApp();
+      if (!app) return;
+      const result = await runTracked("pause", () => app.SetPaused(!status.paused));
+      setFieldStatus(statusEl, result.paused ? "Paused" : "Resumed", "saved");
+      await poll();
+    },
+  };
+}
+
 // renderIngest shows the running or last ingest plus the window's ingest
 // controls -- "Ingest now", "Import from folder…", "Cancel ingest" and
 // Pause/Resume, the same actions as the tray menu. Every one goes through
 // the agent's Runner (TriggerIngest/CancelIngest/SetPaused), so a window
 // click and a tray click or detected card can never ingest concurrently.
-function renderIngest(status) {
+function renderIngest(status, nowMs = Date.now()) {
   const container = byId("ingest-body");
   let html = "";
   if (status.paused) {
@@ -384,25 +517,12 @@ function renderIngest(status) {
     if (status.ingestCancelRequested) {
       html += `<p>${pill("stopping after the current file", "warn")}</p>`;
     }
-    const rp = status.runProgress;
-    const p = status.ingestProgress;
-    const rows = [];
-    if (rp && rp.bytesTotal > 0) {
-      if (rp.cardCount > 1) {
-        rows.push(["Card", `${rp.cardIndex} of ${rp.cardCount}`]);
-      }
-      rows.push(["Files", `${rp.filesDone ?? 0} / ${rp.filesTotal ?? 0}`]);
-      rows.push(["Overall", `${fmtBytes(rp.bytesDone)} / ${fmtBytes(rp.bytesTotal)}`]);
-    }
-    if (p) {
-      rows.push(["File", p.path]);
-      rows.push(["Phase", p.phase]);
-      rows.push(["Progress", p.totalBytes ? `${fmtBytes(p.bytesDone)} / ${fmtBytes(p.totalBytes)}` : fmtBytes(p.bytesDone)]);
-    }
+    const rows = ingestBusyRows(status, nowMs);
     if (rows.length) {
       html += table(rows);
     }
   } else {
+    recordIngestSample(status, nowMs);
     const last = status.lastIngest;
     if (!last) {
       html += `<p class="empty">No ingest has run this session.</p>`;
@@ -476,35 +596,8 @@ function renderIngest(status) {
           await startIngest(statusEl, dir);
         },
       },
-      {
-        label: "Cancel ingest",
-        busyText: "Stopping…",
-        disabled: !status.busy || !!status.ingestCancelRequested,
-        busy: inFlightActions.has("cancelIngest"),
-        run: async (statusEl) => {
-          const app = getApp();
-          if (!app) return;
-          const result = await runTracked("cancelIngest", () => app.CancelIngest());
-          if (!result.canceled) {
-            setFieldStatus(statusEl, "No ingest is running", "error");
-            return;
-          }
-          setFieldStatus(statusEl, "Stopping after the current file", "saved");
-          await poll();
-        },
-      },
-      {
-        label: status.paused ? "Resume" : "Pause",
-        busyText: status.paused ? "Resuming…" : "Pausing…",
-        busy: inFlightActions.has("pause"),
-        run: async (statusEl) => {
-          const app = getApp();
-          if (!app) return;
-          const result = await runTracked("pause", () => app.SetPaused(!status.paused));
-          setFieldStatus(statusEl, result.paused ? "Paused" : "Resumed", "saved");
-          await poll();
-        },
-      },
+      cancelIngestButton(status),
+      pauseIngestButton(status),
     ], true),
   );
 }
@@ -1227,10 +1320,12 @@ function integrationIssues(iv, settings) {
   return issues;
 }
 
-function ingestTile(status) {
+function ingestTile(status, nowMs = Date.now()) {
   if (status.busy) {
     const p = status.ingestProgress;
     const rp = status.runProgress;
+    const rows = ingestBusyRows(status, nowMs, { compact: true });
+    const actions = [pauseIngestButton(status), cancelIngestButton(status)];
     if (rp && rp.bytesTotal > 0) {
       const subParts = [];
       if (rp.cardCount > 1) subParts.push(`card ${rp.cardIndex} of ${rp.cardCount}`);
@@ -1240,6 +1335,8 @@ function ingestTile(status) {
         main: `Importing ${rp.filesDone ?? 0}/${rp.filesTotal ?? 0}`,
         sub: subParts.join(" · "),
         progress: { value: rp.bytesDone, max: rp.bytesTotal },
+        rows,
+        actions,
       };
     }
     return {
@@ -1247,8 +1344,11 @@ function ingestTile(status) {
       main: "Importing…",
       sub: status.busyCard ?? "",
       progress: p?.totalBytes ? { value: p.bytesDone, max: p.totalBytes } : null,
+      rows,
+      actions,
     };
   }
+  recordIngestSample(status, nowMs);
   if (status.lastIngest) {
     const li = status.lastIngest;
     return {
@@ -1460,6 +1560,15 @@ function renderOverview(status, settings) {
       prog.max = t.progress.max;
       prog.value = t.progress.value;
       tile.appendChild(prog);
+    }
+    if (t.rows && t.rows.length) {
+      const details = document.createElement("div");
+      details.className = "health-tile-details";
+      details.innerHTML = table(t.rows);
+      tile.appendChild(details);
+    }
+    if (t.actions && t.actions.length) {
+      tile.appendChild(actionButtonRow(`${t.title} actions`, "", t.actions, true));
     }
     grid.appendChild(tile);
   }

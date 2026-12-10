@@ -331,7 +331,7 @@ func (e *Engine) IngestCard(ctx context.Context, cardRoot string) (CardResult, e
 		default:
 			fr, self = e.ingestFileUpload(ctx, path, upload, rt)
 		}
-		rt.finishFile()
+		rt.finishFile(fr.Err != nil, fr.Queued)
 		fr.Duplicate = duplicate
 		result.Files = append(result.Files, fr)
 		return self

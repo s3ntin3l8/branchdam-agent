@@ -40,6 +40,8 @@ type ProgressEvent struct {
 // passes (copy, verify, upload) the mode takes.
 type RunProgress struct {
 	FilesDone   int       `json:"filesDone"`
+	FilesFailed int       `json:"filesFailed"`
+	FilesQueued int       `json:"filesQueued"`
 	FilesTotal  int       `json:"filesTotal"`
 	BytesDone   int64     `json:"bytesDone"`
 	BytesTotal  int64     `json:"bytesTotal"`
@@ -60,6 +62,8 @@ type runTracker struct {
 	bytesTotal           int64
 	sizes                map[string]int64
 	filesDone            int
+	filesFailed          int
+	filesQueued          int
 	completedBytesDone   int64
 	completedBytesWorked int64
 	bytesDone            int64
@@ -106,6 +110,8 @@ func (t *runTracker) snapshotLocked() RunProgress {
 	}
 	return RunProgress{
 		FilesDone:   t.filesDone,
+		FilesFailed: t.filesFailed,
+		FilesQueued: t.filesQueued,
 		FilesTotal:  t.filesTotal,
 		BytesDone:   t.bytesDone,
 		BytesTotal:  t.bytesTotal,
@@ -202,7 +208,7 @@ func (t *runTracker) onPassBytes(fileToken uint64, passIdx int, n int64) {
 	t.emit(snap)
 }
 
-func (t *runTracker) finishFile() {
+func (t *runTracker) finishFile(failed, queued bool) {
 	if t == nil {
 		return
 	}
@@ -212,6 +218,11 @@ func (t *runTracker) finishFile() {
 	t.mu.Lock()
 	if t.filesDone < t.filesTotal {
 		t.filesDone++
+		if failed {
+			t.filesFailed++
+		} else if queued {
+			t.filesQueued++
+		}
 	}
 	t.completedBytesDone += t.fileSize
 	if t.completedBytesDone > t.bytesTotal {
