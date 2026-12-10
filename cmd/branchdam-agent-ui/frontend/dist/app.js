@@ -433,7 +433,7 @@ function recordIngestSample(status, nowMs = Date.now()) {
 
 // ingestBusyRows builds the shared status rows for an active ingest so the
 // Overview card and Settings -> Ingest table always render the same numbers.
-function ingestBusyRows(status, nowMs = Date.now()) {
+function ingestBusyRows(status, nowMs = Date.now(), { compact = false } = {}) {
   const rp = status.runProgress;
   const p = status.ingestProgress;
   const rows = [];
@@ -455,11 +455,10 @@ function ingestBusyRows(status, nowMs = Date.now()) {
     recordIngestSample(status, nowMs);
   }
   if (p) {
-    const name = baseName(p.path);
-    rows.push([
-      "File",
-      p.path ? raw(`<span title="${escapeHtml(p.path)}">${escapeHtml(name)}</span>`) : "—",
-    ]);
+    const fileCell = compact
+      ? (p.path ? raw(`<span title="${escapeHtml(p.path)}">${escapeHtml(baseName(p.path))}</span>`) : "—")
+      : p.path;
+    rows.push(["File", fileCell]);
     rows.push(["Phase", p.phase]);
     rows.push(["Progress", p.totalBytes ? `${fmtBytes(p.bytesDone)} / ${fmtBytes(p.totalBytes)}` : fmtBytes(p.bytesDone)]);
   }
@@ -523,7 +522,7 @@ function renderIngest(status, nowMs = Date.now()) {
       html += table(rows);
     }
   } else {
-    if (typeof recordIngestSample === "function") recordIngestSample(status, nowMs);
+    recordIngestSample(status, nowMs);
     const last = status.lastIngest;
     if (!last) {
       html += `<p class="empty">No ingest has run this session.</p>`;
@@ -1325,7 +1324,7 @@ function ingestTile(status, nowMs = Date.now()) {
   if (status.busy) {
     const p = status.ingestProgress;
     const rp = status.runProgress;
-    const rows = ingestBusyRows(status, nowMs);
+    const rows = ingestBusyRows(status, nowMs, { compact: true });
     const actions = [pauseIngestButton(status), cancelIngestButton(status)];
     if (rp && rp.bytesTotal > 0) {
       const subParts = [];
@@ -1349,7 +1348,7 @@ function ingestTile(status, nowMs = Date.now()) {
       actions,
     };
   }
-  if (typeof recordIngestSample === "function") recordIngestSample(status, nowMs);
+  recordIngestSample(status, nowMs);
   if (status.lastIngest) {
     const li = status.lastIngest;
     return {

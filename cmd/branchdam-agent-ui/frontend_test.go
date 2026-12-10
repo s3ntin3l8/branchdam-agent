@@ -21,6 +21,16 @@ func extractJSFunction(t *testing.T, src, name string) string {
 	return m
 }
 
+func extractJSConst(t *testing.T, src, name string) string {
+	t.Helper()
+	re := regexp.MustCompile(`(?m)^const ` + regexp.QuoteMeta(name) + ` = .*;$`)
+	m := re.FindString(src)
+	if m == "" {
+		t.Fatalf("const %s not found in app.js", name)
+	}
+	return m + "\n"
+}
+
 // TestTier0PickerSelectsReadOnlyLocation runs the picker code from app.js
 // under node against a minimal DOM stub: a read-only Tier-0 location (as
 // the real server sends it) must be selectable and carry no "(read-only)"
@@ -119,10 +129,10 @@ const dot = (text) => text;
 const actionButtonRow = () => ({});
 const inFlightActions = new Set();
 const getApp = () => null;
-const INGEST_SPEED_WINDOW_MS = 10000;
 let ingestSpeedSamples = [];
 let ingestSpeedRunKey = null;
 `)
+	b.WriteString(extractJSConst(t, src, "INGEST_SPEED_WINDOW_MS"))
 	for _, fn := range []string{"escapeHtml", "raw", "cell", "fmtBytes", "fmtDuration", "baseName", "pill", "table", "recordIngestSample", "ingestBusyRows", "cancelIngestButton", "pauseIngestButton", "renderIngest", "ingestTile"} {
 		b.WriteString(extractJSFunction(t, src, fn))
 	}
@@ -299,10 +309,10 @@ const mockApp = {
 };
 const getApp = () => mockApp;
 
-const INGEST_SPEED_WINDOW_MS = 10000;
 let ingestSpeedSamples = [];
 let ingestSpeedRunKey = null;
 `)
+	b.WriteString(extractJSConst(t, src, "INGEST_SPEED_WINDOW_MS"))
 	for _, fn := range []string{
 		"escapeHtml", "raw", "cell", "fmtBytes", "fmtDuration", "baseName",
 		"pill", "table", "actionButtonRow",
@@ -313,6 +323,7 @@ let ingestSpeedRunKey = null;
 	}
 	b.WriteString(`
 const assert = require("node:assert/strict");
+assert.strictEqual(INGEST_SPEED_WINDOW_MS, 10000);
 
 const MB = 1024 * 1024;
 const snap = (bytesDone, filesDone = 6, failed = 1, queued = 2) => ({
@@ -405,10 +416,18 @@ assert.ok(prog, "expected progress bar on Ingest card");
 assert.equal(prog.value, 30 * MB);
 assert.equal(prog.max, 100 * MB);
 
-// Exact same table HTML between Overview card and Settings -> Ingest.
+// Overview card uses compact File row (base name + title tooltip), while Settings -> Ingest
+// keeps the full path in plain text; every other row is identical between the two surfaces.
 const detailsEl = findAll(ingestCard, (el) => el.className === "health-tile-details")[0];
 assert.ok(detailsEl, "expected .health-tile-details on Ingest card");
-assert.ok(ingestBody.innerHTML.includes(detailsEl.innerHTML), "Overview card and Settings -> Ingest must render the exact same table");
+assert.ok(ingestBody.innerHTML.includes("<td>/Volumes/CARD_A/DCIM/100MSDCF/DSC_0042.ARW</td>"), ingestBody.innerHTML);
+for (const label of ["Card", "Files", "Overall", "Speed", "Remaining", "Phase", "Progress"]) {
+  const rowRe = new RegExp('<tr><td class="label">' + label + '</td>.*?</tr>');
+  const cardRow = detailsEl.innerHTML.match(rowRe)?.[0];
+  const panelRow = ingestBody.innerHTML.match(rowRe)?.[0];
+  assert.ok(cardRow && panelRow, "missing " + label + " row");
+  assert.equal(cardRow, panelRow, "Overview card and Settings -> Ingest disagree on " + label);
+}
 
 // Pause/Resume and Cancel buttons on Overview card invoke the same app handlers.
 const buttons = findAll(ingestCard, (el) => el.tagName === "BUTTON");
@@ -438,11 +457,15 @@ func TestRenderIngestDuplicateCount(t *testing.T) {
 		t.Fatal(err)
 	}
 	norm := strings.ReplaceAll(string(src), "\r\n", "\n")
-	render := extractJSFunction(t, norm, "cancelIngestButton") +
+	render := extractJSConst(t, norm, "INGEST_SPEED_WINDOW_MS") +
+		"let ingestSpeedSamples = [];\nlet ingestSpeedRunKey = null;\n" +
+		extractJSFunction(t, norm, "recordIngestSample") +
+		extractJSFunction(t, norm, "cancelIngestButton") +
 		extractJSFunction(t, norm, "pauseIngestButton") +
 		extractJSFunction(t, norm, "renderIngest")
 	script := render + `
 const assert = require("node:assert/strict");
+assert.strictEqual(INGEST_SPEED_WINDOW_MS, 10000);
 const container = { appendChild() {} };
 const byId = () => container;
 const fmtTime = () => null;

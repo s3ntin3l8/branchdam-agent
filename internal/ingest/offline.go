@@ -168,7 +168,7 @@ func (e *Engine) IngestCardOffline(ctx context.Context, cardRoot string) (Offlin
 	err := walkCard(ctx, cardRoot, e.Ingest.AllowedExtensions, func(path string, master *cardMaster, _, duplicate bool) *cardMaster {
 		rt.startFile(path, 2)
 		fr, self := e.ingestFileOffline(ctx, path, master, stemSuffix, &dedup, archiveReachable, rt)
-		rt.finishFile()
+		rt.finishFile(fr.Outcome() == OfflineOutcomeFailed, false)
 		fr.Duplicate = duplicate
 		result.Files = append(result.Files, fr)
 		return self

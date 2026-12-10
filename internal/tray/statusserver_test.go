@@ -122,7 +122,7 @@ func TestHandleStatusJSON(t *testing.T) {
 		t.Errorf("unexpected RunProgress: %+v", rp)
 	}
 	raw := rec.Body.String()
-	for _, key := range []string{`"runProgress"`, `"filesDone"`, `"filesTotal"`, `"bytesDone"`, `"bytesTotal"`, `"bytesWorked"`, `"startedAt"`, `"cardIndex"`, `"cardCount"`} {
+	for _, key := range []string{`"runProgress"`, `"filesDone"`, `"filesFailed"`, `"filesQueued"`, `"filesTotal"`, `"bytesDone"`, `"bytesTotal"`, `"bytesWorked"`, `"startedAt"`, `"cardIndex"`, `"cardCount"`} {
 		if !strings.Contains(raw, key) {
 			t.Errorf("status JSON missing key %s: %s", key, raw)
 		}

@@ -488,7 +488,7 @@ func TestRunProgressEdgeCasesAndConcurrency(t *testing.T) {
 		}(i)
 	}
 	wg.Wait()
-	rt.finishFile()
+	rt.finishFile(false, false)
 	assertRunProgressInvariants(t, events, 1, 100)
 
 	// A straggler sample from file A arriving after finishFile (and after file B's
@@ -504,17 +504,39 @@ func TestRunProgressEdgeCasesAndConcurrency(t *testing.T) {
 	rt2.startFile("/card/a.jpg", 3)
 	tok1 := rt2.currentToken()
 	rt2.onPassBytes(tok1, 0, 100)
-	rt2.finishFile()
+	rt2.finishFile(false, false)
 	// Between files: straggler is ignored.
 	rt2.onPassBytes(tok1, 2, 100)
 	// Next file starts, completes without reading bytes (e.g. skipped/deferred):
 	// straggler from tok1 must not mark file B as worked.
 	rt2.startFile("/card/b.jpg", 3)
 	rt2.onPassBytes(tok1, 2, 100)
-	rt2.finishFile()
+	rt2.finishFile(false, false)
 	last := stragglerEvents[len(stragglerEvents)-1]
 	if last.BytesWorked != 100 || last.BytesDone != 300 {
 		t.Fatalf("straggler sample leaked into next file: got BytesDone=%d BytesWorked=%d, want (300, 100)", last.BytesDone, last.BytesWorked)
+	}
+}
+
+func TestRunProgressTracksFailedAndQueued(t *testing.T) {
+	var events []RunProgress
+	rt := newRunTracker(func(rp RunProgress) {
+		events = append(events, rp)
+	}, time.Now(), cardCounts{
+		files: 3,
+		bytes: 300,
+		sizes: map[string]int64{"/card/a.jpg": 100, "/card/b.jpg": 100, "/card/c.jpg": 100},
+	})
+	rt.startFile("/card/a.jpg", 2)
+	rt.finishFile(true, false)
+	rt.startFile("/card/b.jpg", 2)
+	rt.finishFile(false, true)
+	rt.startFile("/card/c.jpg", 2)
+	rt.finishFile(false, false)
+
+	last := events[len(events)-1]
+	if last.FilesDone != 3 || last.FilesTotal != 3 || last.FilesFailed != 1 || last.FilesQueued != 1 {
+		t.Fatalf("got %+v, want FilesDone=3 FilesTotal=3 FilesFailed=1 FilesQueued=1", last)
 	}
 }
 
