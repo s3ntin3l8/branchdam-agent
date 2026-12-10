@@ -119,8 +119,11 @@ const dot = (text) => text;
 const actionButtonRow = () => ({});
 const inFlightActions = new Set();
 const getApp = () => null;
+const INGEST_SPEED_WINDOW_MS = 10000;
+let ingestSpeedSamples = [];
+let ingestSpeedRunKey = null;
 `)
-	for _, fn := range []string{"escapeHtml", "raw", "cell", "fmtBytes", "pill", "table", "renderIngest", "ingestTile"} {
+	for _, fn := range []string{"escapeHtml", "raw", "cell", "fmtBytes", "fmtDuration", "baseName", "pill", "table", "recordIngestSample", "ingestBusyRows", "cancelIngestButton", "pauseIngestButton", "renderIngest", "ingestTile"} {
 		b.WriteString(extractJSFunction(t, src, fn))
 	}
 	b.WriteString(`
@@ -216,6 +219,215 @@ assert.deepStrictEqual(zeroBytesTile.progress, { value: 512, max: 1024 });
 	}
 }
 
+// TestOverviewIngestCardFullStatusAndSpeed verifies under node:
+//  1. renderOverview's Ingest card shows files (with failed/queued when non-zero),
+//     overall bytes + progress bar, current file base name with full path in title,
+//     phase, per-file bytes, card N of M, and Pause/Cancel buttons.
+//  2. Speed and time remaining are computed over a ~10s moving window of
+//     runProgress.bytesDone snapshots, showing "—" for a single sample or 0 speed.
+//  3. The Overview card and Settings -> Ingest table show the exact same numbers
+//     for the same status snapshot.
+func TestOverviewIngestCardFullStatusAndSpeed(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not installed")
+	}
+	raw, err := os.ReadFile(filepath.Join("frontend", "dist", "app.js"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := strings.ReplaceAll(string(raw), "\r\n", "\n")
+	var b strings.Builder
+	b.WriteString(`
+function makeEl(tag) {
+  const el = {
+    tagName: tag.toUpperCase(),
+    className: "",
+    textContent: "",
+    innerHTML: "",
+    attrs: {},
+    children: [],
+    listeners: {},
+    appendChild(child) { this.children.push(child); return child; },
+    insertBefore(child, ref) {
+      const i = this.children.indexOf(ref);
+      if (i === -1) this.children.push(child);
+      else this.children.splice(i, 0, child);
+      return child;
+    },
+    setAttribute(k, v) { this.attrs[k] = v; },
+    addEventListener(ev, fn) { (this.listeners[ev] ||= []).push(fn); },
+  };
+  return el;
+}
+function findAll(node, pred, out = []) {
+  if (!node || typeof node !== "object") return out;
+  if (pred(node)) out.push(node);
+  for (const c of node.children || []) findAll(c, pred, out);
+  return out;
+}
+function collectText(node) {
+  if (!node || typeof node !== "object") return "";
+  return [node.textContent, node.innerHTML, ...(node.children || []).map(collectText)].filter(Boolean).join("\n");
+}
+
+const document = { createElement: (tag) => makeEl(tag) };
+const overviewSetup = makeEl("div");
+const overviewHealth = makeEl("div");
+const ingestBody = makeEl("div");
+const byId = (id) => {
+  if (id === "overview-setup") return overviewSetup;
+  if (id === "overview-health") return overviewHealth;
+  if (id === "ingest-body") return ingestBody;
+  throw new Error("unexpected byId: " + id);
+};
+
+const FIELD_LABELS = {};
+const setupStep = () => makeEl("div");
+const integrationIssues = () => [];
+const fmtTime = () => "10:00:00";
+const dot = (text) => text;
+const setFieldStatus = () => {};
+const inFlightActions = new Set();
+async function runTracked(key, call) { return JSON.parse(await call()); }
+let pollCalls = 0;
+const poll = async () => { pollCalls++; };
+const calls = [];
+const mockApp = {
+  CancelIngest: async () => { calls.push("CancelIngest"); return JSON.stringify({ canceled: true }); },
+  SetPaused: async (v) => { calls.push(["SetPaused", v]); return JSON.stringify({ paused: v }); },
+};
+const getApp = () => mockApp;
+
+const INGEST_SPEED_WINDOW_MS = 10000;
+let ingestSpeedSamples = [];
+let ingestSpeedRunKey = null;
+`)
+	for _, fn := range []string{
+		"escapeHtml", "raw", "cell", "fmtBytes", "fmtDuration", "baseName",
+		"pill", "table", "actionButtonRow",
+		"recordIngestSample", "ingestBusyRows", "cancelIngestButton", "pauseIngestButton",
+		"renderIngest", "ingestTile", "renderOverview",
+	} {
+		b.WriteString(extractJSFunction(t, src, fn))
+	}
+	b.WriteString(`
+const assert = require("node:assert/strict");
+
+const MB = 1024 * 1024;
+const snap = (bytesDone, filesDone = 6, failed = 1, queued = 2) => ({
+  busy: true,
+  busyCard: "/Volumes/CARD_A",
+  busySince: "2026-12-08T10:00:00Z",
+  ingestProgress: {
+    path: "/Volumes/CARD_A/DCIM/100MSDCF/DSC_0042.ARW",
+    phase: "uploading",
+    bytesDone: 138 * MB,
+    totalBytes: 193 * MB,
+  },
+  runProgress: {
+    filesDone,
+    filesTotal: 68,
+    filesFailed: failed,
+    filesQueued: queued,
+    bytesDone,
+    bytesTotal: 100 * MB,
+    startedAt: "2026-12-08T10:00:00Z",
+    cardIndex: 1,
+    cardCount: 2,
+  },
+});
+
+// 1. Single sample -> speed and remaining show "—".
+const s1 = snap(10 * MB);
+const tile1 = ingestTile(s1, 0);
+const html1 = table(tile1.rows);
+assert.ok(html1.includes('<td class="label">Speed</td><td>—</td>'), html1);
+assert.ok(html1.includes('<td class="label">Remaining</td><td>—</td>'), html1);
+
+// 2. Second sample at +5s (+10 MB -> 2.0 MB/s, 80 MB remaining -> 40s).
+const s2 = snap(20 * MB);
+const tile2 = ingestTile(s2, 5000);
+const html2 = table(tile2.rows);
+assert.ok(html2.includes("2.0 MB/s"), html2);
+assert.ok(html2.includes("40s"), html2);
+
+// 3. Moving window > 10s: sample at +15s (+30 MB since t=5000 -> 3.0 MB/s, 50 MB left -> 17s).
+const s3 = snap(50 * MB);
+const tile3 = ingestTile(s3, 15000);
+const html3 = table(tile3.rows);
+assert.ok(html3.includes("3.0 MB/s"), html3);
+assert.ok(html3.includes("17s"), html3);
+
+// 4. Speed 0 (stalled for 10s between t=15000 and t=25000) -> "—" for speed and remaining.
+const s4 = snap(50 * MB);
+const tile4 = ingestTile(s4, 25000);
+const html4 = table(tile4.rows);
+assert.ok(html4.includes('<td class="label">Speed</td><td>—</td>'), html4);
+assert.ok(html4.includes('<td class="label">Remaining</td><td>—</td>'), html4);
+
+// 5. Render Overview card and Settings -> Ingest from the same snapshot and verify they match.
+// Reset samples with a clean two-sample progression so speed/ETA are non-dash.
+ingestSpeedSamples = [];
+ingestSpeedRunKey = null;
+const snapA = snap(20 * MB, 6, 1, 2);
+const snapB = snap(30 * MB, 6, 1, 2);
+ingestTile(snapA, 100000);
+
+// Patch Date.now for renderOverview/renderIngest to share the exact timestamp 105000.
+const origNow = Date.now;
+Date.now = () => 105000;
+try {
+  renderOverview(snapB, {});
+  renderIngest(snapB);
+} finally {
+  Date.now = origNow;
+}
+
+const tiles = findAll(overviewHealth, (el) => el.className === "health-tile");
+const ingestCard = tiles.find((el) => collectText(el).includes("Ingest"));
+assert.ok(ingestCard, "expected Ingest tile in overviewHealth");
+
+const cardText = collectText(ingestCard);
+assert.ok(cardText.includes("6 / 68 · 1 failed · 2 queued"), cardText);
+assert.ok(cardText.includes("30 MB / 100 MB"), cardText);
+assert.ok(cardText.includes("DSC_0042.ARW"), cardText);
+assert.ok(!cardText.includes(">/Volumes/CARD_A/DCIM/100MSDCF/DSC_0042.ARW<"), cardText);
+assert.ok(cardText.includes('title="/Volumes/CARD_A/DCIM/100MSDCF/DSC_0042.ARW"'), cardText);
+assert.ok(cardText.includes("uploading"), cardText);
+assert.ok(cardText.includes("138 MB / 193 MB"), cardText);
+assert.ok(cardText.includes("card 1 of 2"), cardText);
+assert.ok(cardText.includes("2.0 MB/s"), cardText);
+assert.ok(cardText.includes("35s"), cardText);
+
+const prog = findAll(ingestCard, (el) => el.tagName === "PROGRESS")[0];
+assert.ok(prog, "expected progress bar on Ingest card");
+assert.equal(prog.value, 30 * MB);
+assert.equal(prog.max, 100 * MB);
+
+// Exact same table HTML between Overview card and Settings -> Ingest.
+const detailsEl = findAll(ingestCard, (el) => el.className === "health-tile-details")[0];
+assert.ok(detailsEl, "expected .health-tile-details on Ingest card");
+assert.ok(ingestBody.innerHTML.includes(detailsEl.innerHTML), "Overview card and Settings -> Ingest must render the exact same table");
+
+// Pause/Resume and Cancel buttons on Overview card invoke the same app handlers.
+const buttons = findAll(ingestCard, (el) => el.tagName === "BUTTON");
+const pauseBtn = buttons.find((b) => b.textContent === "Pause");
+const cancelBtn = buttons.find((b) => b.textContent === "Cancel ingest");
+assert.ok(pauseBtn && cancelBtn, "expected Pause and Cancel ingest buttons on Overview card");
+(async () => {
+  await pauseBtn.listeners.click[0]();
+  await cancelBtn.listeners.click[0]();
+  assert.deepEqual(calls, [["SetPaused", true], "CancelIngest"]);
+  assert.equal(pollCalls, 2);
+})().catch((e) => { console.error(e); process.exit(1); });
+`)
+	cmd := exec.Command(node, "-e", b.String())
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("node: %v\n%s", err, out)
+	}
+}
+
 func TestRenderIngestDuplicateCount(t *testing.T) {
 	node, err := exec.LookPath("node")
 	if err != nil {
@@ -225,7 +437,10 @@ func TestRenderIngestDuplicateCount(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	render := extractJSFunction(t, strings.ReplaceAll(string(src), "\r\n", "\n"), "renderIngest")
+	norm := strings.ReplaceAll(string(src), "\r\n", "\n")
+	render := extractJSFunction(t, norm, "cancelIngestButton") +
+		extractJSFunction(t, norm, "pauseIngestButton") +
+		extractJSFunction(t, norm, "renderIngest")
 	script := render + `
 const assert = require("node:assert/strict");
 const container = { appendChild() {} };
