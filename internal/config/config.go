@@ -338,6 +338,13 @@ type IntegrationsConfig struct {
 	// Luminar configures the Luminar Neo catalog reader (luminar-sync /
 	// internal/luminar).
 	Luminar CatalogSyncConfig `yaml:"luminar"`
+	// ApplePhotos configures the Apple Photos library reader
+	// (applephotos-sync / internal/applephotos). CatalogPath is the
+	// .photoslibrary bundle; empty means the default
+	// ~/Pictures/Photos Library.photoslibrary. Unlike Luminar it needs no
+	// node index: both ends of an edge resolve by BLAKE3 through
+	// check-content, so even a dry run contacts the server.
+	ApplePhotos CatalogSyncConfig `yaml:"applephotos"`
 	// Resolve carries DaVinci Resolve render-hook installer state only --
 	// unlike Luminar, the render hook (hooks/resolve/) is a Python script
 	// running inside Resolve's own interpreter with no config read and no
@@ -692,8 +699,9 @@ func defaultConfig() Config {
 		// per integration, once they've read the dry-run log. See
 		// CatalogSyncConfig.DryRun's own doc comment.
 		Integrations: IntegrationsConfig{
-			Luminar:   CatalogSyncConfig{DryRun: true},
-			ResolveDB: ResolveDBConfig{DryRun: true},
+			Luminar:     CatalogSyncConfig{DryRun: true},
+			ApplePhotos: CatalogSyncConfig{DryRun: true},
+			ResolveDB:   ResolveDBConfig{DryRun: true},
 		},
 		// ConfirmDestructive ON by default (issue #108 / E3 #S2-14): a
 		// destructive click -- "Prune now" against the wrong mount, a
@@ -1016,6 +1024,12 @@ func (c Config) Validate() []Problem {
 		problems = append(problems, Problem{Field: "prune.intervalMinutes", Message: "must not be negative"})
 	}
 	problems = append(problems, checkCatalogSync("integrations.luminar", c.Integrations.Luminar)...)
+	// Apple Photos percent-escapes its library path into the file: URI
+	// (internal/applephotos.readOnlyDSN), so '?'/'#' in it are legal and
+	// only the path-agnostic checks apply.
+	applePhotos := c.Integrations.ApplePhotos
+	applePhotos.CatalogPath = ""
+	problems = append(problems, checkCatalogSync("integrations.applephotos", applePhotos)...)
 	// When lrcat (#47) / applephotos (#46) land, their CatalogSyncConfig
 	// fields go through this SAME checkCatalogSync call (one per
 	// integration, field-prefixed by its own key) -- not a hand-copied

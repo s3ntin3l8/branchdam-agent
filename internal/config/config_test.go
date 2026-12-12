@@ -362,6 +362,9 @@ func TestLoadIntegrationsDryRunEnabledByDefault(t *testing.T) {
 	if !cfg.Integrations.Luminar.DryRun {
 		t.Error("Integrations.Luminar.DryRun must default to true when the config file doesn't mention integrations at all")
 	}
+	if !cfg.Integrations.ApplePhotos.DryRun {
+		t.Error("Integrations.ApplePhotos.DryRun must default to true when the config file doesn't mention integrations at all")
+	}
 }
 
 // TestLoadIntegrationsDryRunExplicitlyDisabled is the override side of the

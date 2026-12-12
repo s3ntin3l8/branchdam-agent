@@ -313,3 +313,75 @@ func TestStartPeriodicVarIdlesOnNonPositiveInterval(t *testing.T) {
 		// Expected: several checkInterval ticks passed with no fire.
 	}
 }
+
+// Apple Photos resolves both ends by content, so Enabled alone registers
+// it: no catalog path (the default library) and no node index, live or dry.
+func TestBuildIntegrationDepsApplePhotosReadiness(t *testing.T) {
+	client := branchdam.New("http://localhost:8080", "0123456789abcdef0123456789abcdef")
+	cases := []struct {
+		name string
+		cfg  config.CatalogSyncConfig
+		want bool
+	}{
+		{"disabled", config.CatalogSyncConfig{}, false},
+		{"enabled, dry run, default library", config.CatalogSyncConfig{Enabled: true, DryRun: true}, true},
+		{"enabled, live, no node index", config.CatalogSyncConfig{Enabled: true}, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			deps, _ := buildIntegrationDeps(config.Config{Integrations: config.IntegrationsConfig{ApplePhotos: tc.cfg}}, client)
+			s, got := deps[tray.IntegrationApplePhotos]
+			if got != tc.want {
+				t.Fatalf("registered = %v, want %v", got, tc.want)
+			}
+			if !got {
+				return
+			}
+			as := s.(*applePhotosSyncer)
+			if as.libraryPath == "" {
+				t.Error("libraryPath is empty, want the default library")
+			}
+			if as.timeout != 30*time.Minute {
+				t.Errorf("timeout = %v, want the 30m Apple Photos default", as.timeout)
+			}
+		})
+	}
+}
+
+func TestApplePhotosIntervalDefaults(t *testing.T) {
+	b, ok := builderFor(tray.IntegrationApplePhotos)
+	if !ok {
+		t.Fatal("no applephotos builder")
+	}
+	for _, tc := range []struct {
+		minutes int
+		want    time.Duration
+	}{
+		{0, 24 * time.Hour},
+		{60, time.Hour},
+		{-1, -time.Minute},
+	} {
+		cfg := config.Config{Integrations: config.IntegrationsConfig{ApplePhotos: config.CatalogSyncConfig{SyncIntervalMinutes: tc.minutes}}}
+		if got := b.Interval(cfg); got != tc.want {
+			t.Errorf("Interval(syncIntervalMinutes=%d) = %v, want %v", tc.minutes, got, tc.want)
+		}
+	}
+}
+
+// A library that can't be opened surfaces as the pass's error, not a panic
+// or a silent no-op.
+func TestApplePhotosSyncerMissingLibrary(t *testing.T) {
+	s := &applePhotosSyncer{
+		client:      branchdam.New("http://localhost:8080", "0123456789abcdef0123456789abcdef"),
+		libraryPath: t.TempDir() + "/missing.photoslibrary",
+		dryRun:      true,
+		timeout:     time.Minute,
+	}
+	sum, err := s.Sync(context.Background())
+	if err == nil {
+		t.Fatal("Sync on a missing library succeeded, want an error")
+	}
+	if !sum.DryRun {
+		t.Error("summary DryRun = false, want true")
+	}
+}

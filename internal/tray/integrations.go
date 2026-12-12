@@ -17,8 +17,9 @@ const (
 	IntegrationLuminar IntegrationID = "luminar"
 	// IntegrationResolveDB is DaVinci Resolve's project database watcher.
 	IntegrationResolveDB IntegrationID = "resolvedb"
-	// Future entries: IntegrationLrcat ("lrcat", issue #47),
-	// IntegrationApplePhotos ("applephotos", issue #46).
+	// IntegrationApplePhotos is the Apple Photos library reader (macOS).
+	IntegrationApplePhotos IntegrationID = "applephotos"
+	// Future entry: IntegrationLrcat ("lrcat", issue #47).
 )
 
 // IntegrationDescriptor is one compile-time registry entry -- what the
@@ -54,6 +55,7 @@ func Integrations() []IntegrationDescriptor {
 	return []IntegrationDescriptor{
 		{ID: IntegrationLuminar, Title: "Luminar Neo"},
 		{ID: IntegrationResolveDB, Title: "DaVinci Resolve"},
+		{ID: IntegrationApplePhotos, Title: "Apple Photos"},
 	}
 }
 

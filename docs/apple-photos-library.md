@@ -229,6 +229,20 @@ identity. Any error of either kind makes the command exit non-zero.
 and hidden Live Photos are not filtered out. Every payload passes `branchdam.ValidateEdgeAttached`
 before it is sent (and in a dry run).
 
+## Running from the tray (Settings → Integrations → Apple Photos)
+
+The tray runs the same sync as `applephotos-sync` on its own timer, configured under
+`integrations.applephotos` (the shared `CatalogSyncConfig` shape: `enabled`, `catalogPath`,
+`dryRun`, `syncIntervalMinutes`, `timeoutSecs`). `catalogPath` is the `.photoslibrary` bundle;
+empty means `~/Pictures/Photos Library.photoslibrary`. Enabled alone registers the syncer: no
+node index is needed, because both ends resolve by content. Live Photo pairing is always on in the
+tray. A dry run still calls `check-content`, and only skips posting edges.
+
+Each pass hashes every edited photo and Live Photo pair, so the defaults are longer than the
+catalog readers': one pass a day (`syncIntervalMinutes: 0` → 1440) and a 30-minute timeout
+(`timeoutSecs: 0` → 1800). The library is opened per pass, so a missing Full Disk Access grant
+shows up as that pass's error in the tray's status.
+
 ## Full Disk Access
 
 macOS protects the whole library bundle. Without Full Disk Access, every read inside it,
