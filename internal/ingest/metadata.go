@@ -310,10 +310,15 @@ type Exiftool struct {
 // Finder-launched macOS apps have a minimal PATH that omits Homebrew.
 var exiftoolFallbackPaths = []string{"/opt/homebrew/bin/exiftool", "/usr/local/bin/exiftool"}
 
-// NewExiftool resolves exiftool via PATH, then the Homebrew locations.
-func NewExiftool() *Exiftool {
-	if path, err := exec.LookPath("exiftool"); err == nil {
-		return newExiftoolAtResolvedPath(path)
+// LookExiftool resolves a configured executable, or searches PATH and then
+// the standard Homebrew locations when configuredPath is empty.
+func LookExiftool(configuredPath string) (string, error) {
+	if configuredPath != "" {
+		return exec.LookPath(configuredPath)
+	}
+	path, err := exec.LookPath("exiftool")
+	if err == nil {
+		return path, nil
 	}
 	for _, candidate := range exiftoolFallbackPaths {
 		path, err := exec.LookPath(candidate)
@@ -321,26 +326,23 @@ func NewExiftool() *Exiftool {
 			continue
 		}
 		if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() {
-			return newExiftoolAtResolvedPath(path)
+			return path, nil
 		}
 	}
-	return &Exiftool{}
+	return "", err
 }
 
-// NewExiftoolAt resolves the configured executable. An empty configuredPath
-// uses the default discovery in NewExiftool.
+// NewExiftool resolves exiftool via PATH, then the Homebrew locations.
+func NewExiftool() *Exiftool {
+	return NewExiftoolAt("")
+}
+
+// NewExiftoolAt creates a pool for the executable resolved by LookExiftool.
 func NewExiftoolAt(configuredPath string) *Exiftool {
-	if configuredPath == "" {
-		return NewExiftool()
-	}
-	path, err := exec.LookPath(configuredPath)
+	path, err := LookExiftool(configuredPath)
 	if err != nil {
 		return &Exiftool{}
 	}
-	return newExiftoolAtResolvedPath(path)
-}
-
-func newExiftoolAtResolvedPath(path string) *Exiftool {
 	return &Exiftool{path: path, pool: exiftool.NewPool(path)}
 }
 

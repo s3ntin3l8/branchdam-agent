@@ -573,6 +573,7 @@ func (e *Engine) streamUpload(ctx context.Context, fr FileResult, it uploadItem)
 		rel, err := safeRelativePath(upResp.RelativePath)
 		if err != nil {
 			_ = os.Remove(tmpPath)
+			removeEmptyUploadDirs(e.Ingest.LocalEditRoot, tmpPath, "")
 			e.reconcileQueuedUpload(ctx, it, fr.Write, upResp, "", "")
 			fr.Err = fmt.Errorf("place local copy of %s (node %s uploaded): %w", it.srcPath, upResp.NodeUUID, err)
 			return fr
@@ -593,6 +594,7 @@ func (e *Engine) streamUpload(ctx context.Context, fr FileResult, it uploadItem)
 	}
 
 	placed, err := placeLocalCopy(ctx, tmpPath, localPath, fr.Write.FullHash)
+	removeEmptyUploadDirs(e.Ingest.LocalEditRoot, tmpPath, localPath)
 	// The upload landed whether or not the copy could be placed, so a queued
 	// deferral of this file is finished either way.
 	e.reconcileQueuedUpload(ctx, it, fr.Write, upResp, localPath, "")
@@ -600,7 +602,6 @@ func (e *Engine) streamUpload(ctx context.Context, fr FileResult, it uploadItem)
 		fr.Err = fmt.Errorf("place local copy of %s (node %s uploaded): %w", it.srcPath, upResp.NodeUUID, err)
 		return fr
 	}
-	removeEmptyUploadDirs(e.Ingest.LocalEditRoot, tmpPath, localPath)
 	// Soft contract (issue #103): the archive landed server-side, so the
 	// only Chtimes call on this path is the local edit copy. Failure is
 	// logged, not fatal -- see preserveMtimeAt.
@@ -611,8 +612,8 @@ func (e *Engine) streamUpload(ctx context.Context, fr FileResult, it uploadItem)
 	return fr
 }
 
-// removeEmptyUploadDirs runs after placement and only removes directories
-// below the edit root. The root itself may be configured through a symlink.
+// removeEmptyUploadDirs runs after the source copy is moved or discarded.
+// It only removes directories below the edit root, which may be a symlink.
 func removeEmptyUploadDirs(root, src, dst string) {
 	dir := filepath.Dir(src)
 	if root == "" || dir == filepath.Dir(dst) {

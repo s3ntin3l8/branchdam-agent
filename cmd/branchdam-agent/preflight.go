@@ -10,6 +10,7 @@ import (
 
 	"github.com/s3ntin3l8/branchdam-agent/internal/branchdam"
 	"github.com/s3ntin3l8/branchdam-agent/internal/config"
+	"github.com/s3ntin3l8/branchdam-agent/internal/ingest"
 	"github.com/s3ntin3l8/branchdam-agent/internal/mcpserver"
 )
 
@@ -19,13 +20,15 @@ type helloCaller interface {
 	Hello(ctx context.Context) (*branchdam.HelloResponse, error)
 }
 
-// lookPathFunc/runVersionFunc are exec.LookPath/exec.Command("...", "-ver")
+// lookPathFunc/runVersionFunc are LookExiftool/exec.Command("...", "-ver")
 // indirections so tests can simulate "exiftool missing" or "exiftool
 // present" deterministically, independent of the actual test machine's PATH.
-type lookPathFunc func(file string) (string, error)
+type lookPathFunc func(configuredPath string) (string, error)
 type runVersionFunc func(path string) (string, error)
 
-func defaultLookPath(file string) (string, error) { return exec.LookPath(file) }
+func defaultLookPath(configuredPath string) (string, error) {
+	return ingest.LookExiftool(configuredPath)
+}
 
 func defaultRunVersion(path string) (string, error) {
 	out, err := exec.Command(path, "-ver").Output()
@@ -101,19 +104,13 @@ func runPreflightChecks(
 		}
 	}
 
-	// 2. exiftool on PATH (or at cfg.Ingest.ExiftoolPath, when an operator
-	// has configured a non-default binary -- internal/ingest.NewExiftoolAt
-	// resolves the same way, so this check reports on the exact binary
-	// ingest will actually pool). Non-fatal: the agent falls back to
-	// fast_hash-only indexing (matching branchDAM's own probe.go doc
-	// comment) when it's absent, same as a machine running branchDAM's own
-	// CI Go job.
-	exiftoolBin := "exiftool"
-	if cfg.Ingest.ExiftoolPath != "" {
-		exiftoolBin = cfg.Ingest.ExiftoolPath
-	}
-	if path, err := lookPath(exiftoolBin); err != nil {
-		checks = append(checks, mcpserver.NewCheck("exiftool", "WARN", fmt.Sprintf("exiftool not found (looked for %q) -- pHash RAW fallback and metadata extraction will be skipped", exiftoolBin)))
+	// 2. Check the same exiftool executable that ingest will pool.
+	if path, err := lookPath(cfg.Ingest.ExiftoolPath); err != nil {
+		searched := "PATH and standard Homebrew locations"
+		if cfg.Ingest.ExiftoolPath != "" {
+			searched = fmt.Sprintf("for %q", cfg.Ingest.ExiftoolPath)
+		}
+		checks = append(checks, mcpserver.NewCheck("exiftool", "WARN", fmt.Sprintf("exiftool not found (searched %s) -- pHash RAW fallback and metadata extraction will be skipped", searched)))
 	} else if ver, err := runVersion(path); err != nil {
 		checks = append(checks, mcpserver.NewCheck("exiftool", "WARN", fmt.Sprintf("exiftool found at %s but `-ver` failed: %v", path, err)))
 	} else {

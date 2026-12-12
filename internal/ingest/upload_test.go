@@ -242,6 +242,9 @@ func TestUploadStreamRefusesEscapingRelativePath(t *testing.T) {
 			if _, err := os.Stat("/abs/escaped.jpg"); !os.IsNotExist(err) {
 				t.Errorf("file written at an absolute path (stat err = %v)", err)
 			}
+			if _, err := os.Stat(filepath.Join(localRoot, "2026")); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("staging directory still present: %v", err)
+			}
 			noAgentTemps(t, localRoot)
 		})
 	}
@@ -842,9 +845,9 @@ func TestUploadStreamLocalConflictNeverOverwrites(t *testing.T) {
 	cardRoot := filepath.Join(dir, "card")
 	localRoot := filepath.Join(dir, "local")
 	writeUploadCardFile(t, cardRoot, "IMG_0001.JPG", "new card bytes", time.Time{})
-	existing := writeUploadCardFile(t, localRoot, "2026/IMG_0001.JPG", "someone else's edit", time.Time{})
+	existing := writeUploadCardFile(t, localRoot, "2025/03/IMG_0001.JPG", "someone else's edit", time.Time{})
 
-	u := &recordingUploader{}
+	u := &recordingUploader{relPath: func(branchdam.UploadOptions) string { return "2025/03/IMG_0001.JPG" }}
 	res, err := newUploadEngine(u, localRoot).IngestCard(context.Background(), cardRoot)
 	if err != nil {
 		t.Fatalf("IngestCard: %v", err)
@@ -854,6 +857,9 @@ func TestUploadStreamLocalConflictNeverOverwrites(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(existing); string(b) != "someone else's edit" {
 		t.Errorf("existing local file changed to %q", b)
+	}
+	if _, err := os.Stat(filepath.Join(localRoot, "2026")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("staging directory still present: %v", err)
 	}
 	noAgentTemps(t, localRoot)
 }

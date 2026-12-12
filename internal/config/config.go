@@ -572,8 +572,8 @@ type IngestConfig struct {
 	// ExiftoolPath overrides which exiftool binary the agent pools and
 	// invokes for metadata/preview extraction. A bare command name (e.g.
 	// "exiftool-13") is resolved through PATH; an absolute path is used
-	// as-is. Empty (the default) resolves "exiftool" through PATH, same
-	// as every existing config.
+	// as-is. Empty (the default) searches PATH and then the standard
+	// Homebrew locations for "exiftool".
 	ExiftoolPath string `yaml:"exiftoolPath"`
 	// AutoImportPaths is the allowlist of volume paths or labels that bypass
 	// the card-detection confirmation dialog (issue #79). When a newly mounted

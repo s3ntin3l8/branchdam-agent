@@ -189,6 +189,9 @@ func TestEngineExiftoolDiscovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	exiftoolFallbackPaths = []string{missing, directory, bin}
+	if path, err := LookExiftool(missing); err == nil || path != "" {
+		t.Fatalf("explicitly configured missing path resolved to %q, err = %v", path, err)
+	}
 
 	logs := captureSlog(t)
 	e := NewEngine(nil, "", config.IngestConfig{}, nil)

@@ -190,9 +190,10 @@ see "Releases" below. See
 [`docs/platform-support.md`](docs/platform-support.md) for the full support matrix, including
 why Windows ships two `.exe`s and what's not yet implemented per platform.
 
-On Apple Silicon, GUI launches do not reliably inherit Homebrew's `/opt/homebrew/bin` PATH. Set
-`ingest.exiftoolPath: "/opt/homebrew/bin/exiftool"` when ExifTool is installed there; ingestion
-continues without it, but EXIF metadata and RAW-preview perceptual hashing are reduced.
+The agent searches `PATH` for ExifTool, then checks `/opt/homebrew/bin/exiftool` and
+`/usr/local/bin/exiftool` so it can find Homebrew installations when launched from Finder.
+Set `ingest.exiftoolPath` to select a specific executable. Without ExifTool, ingestion continues
+with reduced metadata and RAW-preview perceptual hashing support.
 
 ## Quick Start
 

@@ -146,6 +146,30 @@ func TestRunPreflightChecksExiftoolMissingIsWarnNotFail(t *testing.T) {
 	}
 }
 
+func TestRunPreflightChecksUsesDefaultExiftoolDiscovery(t *testing.T) {
+	const homebrewPath = "/opt/homebrew/bin/exiftool"
+	lookPath := func(configuredPath string) (string, error) {
+		if configuredPath != "" {
+			t.Fatalf("configured exiftool path = %q, want empty for default discovery", configuredPath)
+		}
+		return homebrewPath, nil
+	}
+	runVersion := func(path string) (string, error) {
+		if path != homebrewPath {
+			t.Fatalf("exiftool version check ran on %q, want %q", path, homebrewPath)
+		}
+		return "13.10", nil
+	}
+	client := &fakeHelloCaller{resp: &branchdam.HelloResponse{OK: true, Version: "0.42.0"}}
+	checks, ok := runPreflightChecks(context.Background(), baseCfg(), client, lookPath, runVersion)
+	for _, c := range checks {
+		if ok && c.Status == "OK" && strings.Contains(c.Detail, "exiftool 13.10 found at "+homebrewPath) {
+			return
+		}
+	}
+	t.Fatalf("expected preflight to report the resolved Homebrew exiftool, got %v", checks)
+}
+
 // TestRunPreflightChecksUsesConfiguredExiftoolPath proves the exiftool
 // check looks up cfg.Ingest.ExiftoolPath, not a hardcoded "exiftool" --
 // matching internal/ingest.NewExiftoolAt's own resolution, so preflight
