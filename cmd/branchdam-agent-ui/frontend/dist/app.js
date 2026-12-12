@@ -1303,6 +1303,18 @@ function integrationIssues(iv, settings) {
   // local Resolve database, not "not configured" (see its own field
   // descriptor's note in renderIntegrationBlock).
   const isResolveAutoDetect = iv.ID === "resolvedb" && !iv.CatalogPathSet;
+  // applephotos needs neither: an empty library path means the default
+  // library, and both ends resolve by content hash through branchDAM, not
+  // through the node index (its builder's Ready checks Enabled only).
+  if (iv.Unsupported) return ["isn't available on this computer, so it never syncs"];
+  if (iv.ID === "applephotos") {
+    // Its builder's Ready also waits for the server config: even a dry run
+    // asks branchDAM which files it already has.
+    if (!settings.ServerBaseURL || !settings.ServerAPIKeySet || !settings.AgentID) {
+      return ["needs the server address, API key and agent ID set first"];
+    }
+    return iv.DryRun ? ["dry run is on, so nothing is being written to branchDAM yet"] : [];
+  }
   if (!isResolveAutoDetect && !iv.CatalogPathSet && !iv.CatalogPath) {
     issues.push("needs a catalog path");
   }
@@ -1433,7 +1445,7 @@ function renderOverview(status, settings) {
   } else {
     integrationsDetail.textContent = enabled.length
       ? "Enabled integrations look ready."
-      : "No app integrations enabled — turn one on if you edit in Luminar Neo or DaVinci Resolve.";
+      : "No app integrations enabled — turn one on if you edit in Luminar Neo, DaVinci Resolve or Apple Photos.";
   }
   setupEl.appendChild(
     setupStep({
@@ -3399,8 +3411,16 @@ function renderAdvancedField(f, sv) {
 // database URL instead of a catalog file path, and the only one with
 // path rewrites -- both special-cased here the same way
 // SetIntegrationPath/SetIntegrationRewrites special-case it server-side.
+//
+// "applephotos" (tray.IntegrationApplePhotos) reads a .photoslibrary bundle
+// whose empty path means the default library, contacts branchDAM even in a
+// dry run (check-content resolves both ends), and hashes the whole library
+// each pass -- so its path note, dry-run note and interval/timeout
+// defaults differ (cmd/branchdam-agent/integrations.go's
+// applePhotosDefault* constants).
 function renderIntegrationBlock(iv) {
   const isResolve = iv.ID === "resolvedb";
+  const isApplePhotos = iv.ID === "applephotos";
   const block = document.createElement("div");
   block.className = "integration-block";
 
@@ -3411,6 +3431,14 @@ function renderIntegrationBlock(iv) {
   // literal) still renders the raw ID instead of going blank (issue #221).
   h3.textContent = iv.Title || iv.ID;
   block.appendChild(h3);
+  if (iv.Unsupported) {
+    const p = document.createElement("p");
+    p.className = "empty";
+    p.textContent = isApplePhotos
+      ? "Apple Photos is only available on macOS, so this integration never syncs here."
+      : "Not available on this computer, so this integration never syncs here.";
+    block.appendChild(p);
+  }
 
   // detail holds every field below Enabled -- hidden whenever the
   // integration is disabled, since Dry run/Catalog path/Path rewrites/
@@ -3457,7 +3485,9 @@ function renderIntegrationBlock(iv) {
         key: `integrations.${iv.ID}.dryRun`,
         label: "Dry run (log only)",
         get: () => iv.DryRun,
-        note: "On: only logs what would be sent, and contacts branchDAM for nothing. Turn off once the log looks right.",
+        note: isApplePhotos
+          ? "On: only logs which links would be made. Still asks branchDAM which files it already has, but writes nothing. Turn off once the log looks right."
+          : "On: only logs what would be sent, and contacts branchDAM for nothing. Turn off once the log looks right.",
       },
       {},
     ),
@@ -3466,7 +3496,7 @@ function renderIntegrationBlock(iv) {
   const pathRow = document.createElement("div");
   pathRow.className = "field-row";
   const pathLabel = document.createElement("label");
-  pathLabel.textContent = isResolve ? "Database URL" : "Catalog path";
+  pathLabel.textContent = isResolve ? "Database URL" : isApplePhotos ? "Library path" : "Catalog path";
   pathRow.appendChild(pathLabel);
   const pathInput = document.createElement("input");
   pathInput.type = isResolve ? "password" : "text";
@@ -3476,6 +3506,7 @@ function renderIntegrationBlock(iv) {
   // said "(not set)" here regardless of ID, which read as a blocker for a
   // field that's actually fine left blank.
   if (isResolve) pathInput.placeholder = iv.CatalogPathSet ? "(configured — leave blank to keep)" : "(auto-detect)";
+  if (isApplePhotos) pathInput.placeholder = "(default: ~/Pictures/Photos Library.photoslibrary)";
   pathRow.appendChild(pathInput);
   const pathStatus = document.createElement("span");
   pathStatus.className = "field-status";
@@ -3530,7 +3561,9 @@ function renderIntegrationBlock(iv) {
       pathRow,
       isResolve
         ? "Empty auto-detects a local Resolve database. Or a Postgres URL, or a file: SQLite URI (opened read-only either way)."
-        : "Your Luminar catalog file (read-only).",
+        : isApplePhotos
+          ? "Your Photos library bundle (read-only). Empty uses the default library. macOS only; the agent needs Full Disk Access."
+          : "Your Luminar catalog file (read-only).",
     ),
   );
 
@@ -3564,12 +3597,18 @@ function renderIntegrationBlock(iv) {
   detail.appendChild(
     renderSelectField(
       "Sync every",
-      [
-        ["15", "15 minutes"],
-        ["60", "60 minutes (default)"],
-        ["-1", "Never (manual only)"],
-      ],
-      iv.SyncIntervalMinutes || 60,
+      isApplePhotos
+        ? [
+            ["60", "60 minutes"],
+            ["1440", "Once a day (default)"],
+            ["-1", "Never (manual only)"],
+          ]
+        : [
+            ["15", "15 minutes"],
+            ["60", "60 minutes (default)"],
+            ["-1", "Never (manual only)"],
+          ],
+      iv.SyncIntervalMinutes || (isApplePhotos ? 1440 : 60),
       (val, status) => saveSetting(`integrations.${iv.ID}.syncIntervalMinutes`, Number(val), status),
       "How often this integration syncs on its own. \u201cSync now\u201d below always works regardless of this setting.",
     ),
@@ -3584,13 +3623,20 @@ function renderIntegrationBlock(iv) {
   detail.appendChild(
     renderSelectField(
       "Sync timeout",
-      [
-        ["30", "30 seconds (default)"],
-        ["60", "1 minute"],
-        ["300", "5 minutes"],
-        ["600", "10 minutes"],
-      ],
-      iv.TimeoutSecs || 30,
+      isApplePhotos
+        ? [
+            ["600", "10 minutes"],
+            ["1800", "30 minutes (default)"],
+            ["3600", "1 hour"],
+            ["7200", "2 hours"],
+          ]
+        : [
+            ["30", "30 seconds (default)"],
+            ["60", "1 minute"],
+            ["300", "5 minutes"],
+            ["600", "10 minutes"],
+          ],
+      iv.TimeoutSecs || (isApplePhotos ? 1800 : 30),
       (val, status) => saveSetting(`integrations.${iv.ID}.timeoutSecs`, Number(val), status),
       "How long one sync pass is allowed to run before it's given up on.",
     ),

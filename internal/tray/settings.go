@@ -206,6 +206,9 @@ type IntegrationView struct {
 	// integration's path rewrite rules. Empty when no rules are configured.
 	PathRewrites    string
 	PathRewritesSet bool
+	// Unsupported is true when this integration cannot run on this OS
+	// (Apple Photos off macOS): it never registers a syncer, even enabled.
+	Unsupported bool
 }
 
 // PathMappingEntry is one workstation-path -> container-path translation

@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/s3ntin3l8/branchdam-agent/internal/applephotos"
 	"github.com/s3ntin3l8/branchdam-agent/internal/branchdam"
 	"github.com/s3ntin3l8/branchdam-agent/internal/config"
 	"github.com/s3ntin3l8/branchdam-agent/internal/tray"
@@ -311,5 +312,143 @@ func TestStartPeriodicVarIdlesOnNonPositiveInterval(t *testing.T) {
 		t.Fatal("expected startPeriodicVar never to fire fn while interval() returns <= 0")
 	case <-time.After(200 * time.Millisecond):
 		// Expected: several checkInterval ticks passed with no fire.
+	}
+}
+
+// Apple Photos resolves both ends by content, so it needs no catalog path
+// (the default library) and no node index, live or dry -- but it does need
+// the server config, because even a dry run calls check-content.
+func TestBuildIntegrationDepsApplePhotosReadiness(t *testing.T) {
+	stubApplePhotosSupported(t, true)
+	client := branchdam.New("http://localhost:8080", "0123456789abcdef0123456789abcdef")
+	server := config.ServerConfig{BaseURL: "http://localhost:8080", APIKey: "0123456789abcdef0123456789abcdef"} // pragma: allowlist secret
+	cases := []struct {
+		name     string
+		cfg      config.CatalogSyncConfig
+		noServer bool
+		want     bool
+	}{
+		{"disabled", config.CatalogSyncConfig{}, false, false},
+		{"enabled, dry run, default library", config.CatalogSyncConfig{Enabled: true, DryRun: true}, false, true},
+		{"enabled, live, no node index", config.CatalogSyncConfig{Enabled: true}, false, true},
+		{"enabled, dry run, no server config", config.CatalogSyncConfig{Enabled: true, DryRun: true}, true, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := config.Config{AgentID: "agent-1", Server: server, Integrations: config.IntegrationsConfig{ApplePhotos: tc.cfg}}
+			if tc.noServer {
+				cfg.Server = config.ServerConfig{}
+			}
+			deps, _ := buildIntegrationDeps(cfg, client)
+			s, got := deps[tray.IntegrationApplePhotos]
+			if got != tc.want {
+				t.Fatalf("registered = %v, want %v", got, tc.want)
+			}
+			if !got {
+				return
+			}
+			as := s.(*applePhotosSyncer)
+			if as.libraryPath == "" {
+				t.Error("libraryPath is empty, want the default library")
+			}
+			if as.timeout != 30*time.Minute {
+				t.Errorf("timeout = %v, want the 30m Apple Photos default", as.timeout)
+			}
+		})
+	}
+}
+
+func TestApplePhotosIntervalDefaults(t *testing.T) {
+	b, ok := builderFor(tray.IntegrationApplePhotos)
+	if !ok {
+		t.Fatal("no applephotos builder")
+	}
+	for _, tc := range []struct {
+		minutes int
+		want    time.Duration
+	}{
+		{0, 24 * time.Hour},
+		{60, time.Hour},
+		{-1, -time.Minute},
+	} {
+		cfg := config.Config{Integrations: config.IntegrationsConfig{ApplePhotos: config.CatalogSyncConfig{SyncIntervalMinutes: tc.minutes}}}
+		if got := b.Interval(cfg); got != tc.want {
+			t.Errorf("Interval(syncIntervalMinutes=%d) = %v, want %v", tc.minutes, got, tc.want)
+		}
+	}
+}
+
+// A library that can't be opened surfaces as the pass's error, not a panic
+// or a silent no-op.
+func TestApplePhotosSyncerMissingLibrary(t *testing.T) {
+	s := &applePhotosSyncer{
+		client:      branchdam.New("http://localhost:8080", "0123456789abcdef0123456789abcdef"),
+		libraryPath: t.TempDir() + "/missing.photoslibrary",
+		dryRun:      true,
+		timeout:     time.Minute,
+	}
+	sum, err := s.Sync(context.Background())
+	if err == nil {
+		t.Fatal("Sync on a missing library succeeded, want an error")
+	}
+	if !sum.DryRun {
+		t.Error("summary DryRun = false, want true")
+	}
+}
+
+func stubApplePhotosSupported(t *testing.T, supported bool) {
+	t.Helper()
+	orig := applePhotosUnsupported
+	applePhotosUnsupported = func() bool { return !supported }
+	t.Cleanup(func() { applePhotosUnsupported = orig })
+}
+
+// Off macOS an enabled Apple Photos integration registers no syncer, and
+// the Settings snapshot says why.
+func TestApplePhotosUnsupportedOS(t *testing.T) {
+	stubApplePhotosSupported(t, false)
+	cfg := config.Config{Integrations: config.IntegrationsConfig{ApplePhotos: config.CatalogSyncConfig{Enabled: true}}}
+	deps, _ := buildIntegrationDeps(cfg, branchdam.New("http://localhost:8080", "0123456789abcdef0123456789abcdef"))
+	if _, ok := deps[tray.IntegrationApplePhotos]; ok {
+		t.Error("registered on an unsupported OS")
+	}
+	s := &configSettings{cfg: cfg}
+	iv, ok := s.Snapshot().Integration(tray.IntegrationApplePhotos)
+	if !ok || !iv.Unsupported {
+		t.Errorf("Snapshot IntegrationView = %+v, want Unsupported", iv)
+	}
+}
+
+// The timer's outer bound must not cut an Apple Photos pass short of the
+// longest timeout the Settings form offers (2 hours).
+func TestApplePhotosPassTimeoutAboveSettingsMax(t *testing.T) {
+	b, _ := builderFor(tray.IntegrationApplePhotos)
+	if got := b.passTimeout(); got <= 2*time.Hour {
+		t.Errorf("passTimeout = %v, want above 2h", got)
+	}
+	l, _ := builderFor(tray.IntegrationLuminar)
+	if got := l.passTimeout(); got != integrationSyncTimeout {
+		t.Errorf("luminar passTimeout = %v, want integrationSyncTimeout", got)
+	}
+}
+
+// Every applephotos.Stats bucket lands in exactly one of Emitted, Skipped
+// or Errors, so a new Stats bucket that the fold misses fails here.
+func TestApplePhotosSummaryAccountsEveryBucket(t *testing.T) {
+	st := applephotos.Stats{
+		EditedAssets: 28, OriginalMissing: 1, RenderMissing: 2, RenderAmbiguous: 3,
+		OriginalUnresolved: 4, RenderUnresolved: 5, Emitted: 6, Errors: 7,
+		LivePhotos: 77, LiveStillMissing: 8, LiveVideoRowCount: 9, LiveVideoMissing: 10,
+		LiveStillUnresolved: 11, LiveVideoUnresolved: 12, LiveEmitted: 13, LiveErrors: 14,
+	}
+	if st.Accounted() != st.EditedAssets || st.LiveAccounted() != st.LivePhotos {
+		t.Fatalf("fixture is not fully accounted: %d/%d, %d/%d", st.Accounted(), st.EditedAssets, st.LiveAccounted(), st.LivePhotos)
+	}
+	sum := applePhotosSummary(st, true)
+	if sum.PairsFound != sum.Emitted+sum.Skipped+sum.Errors {
+		t.Errorf("PairsFound %d != Emitted %d + Skipped %d + Errors %d", sum.PairsFound, sum.Emitted, sum.Skipped, sum.Errors)
+	}
+	if sum.PairsFound != 105 || sum.Emitted != 19 || sum.Errors != 21 || !sum.DryRun {
+		t.Errorf("summary = %+v", sum)
 	}
 }

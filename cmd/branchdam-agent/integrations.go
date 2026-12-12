@@ -4,9 +4,11 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"runtime"
 	"strings"
 	"time"
 
+	"github.com/s3ntin3l8/branchdam-agent/internal/applephotos"
 	"github.com/s3ntin3l8/branchdam-agent/internal/branchdam"
 	"github.com/s3ntin3l8/branchdam-agent/internal/config"
 	"github.com/s3ntin3l8/branchdam-agent/internal/luminar"
@@ -88,6 +90,25 @@ type IntegrationBuilder struct {
 	// ApplyRewrites parses a "from:to, from:to" string and applies it to
 	// the integration's config. Nil for integrations without pathRewrites.
 	ApplyRewrites func(cfg *config.Config, v string) error
+
+	// Unsupported reports that this integration cannot run on this OS
+	// (Apple Photos off macOS). Ready returns false then, and Snapshot
+	// passes it to the Settings form so it can say why. Nil means
+	// supported everywhere.
+	Unsupported func() bool
+	// PassTimeout is the outer bound runTrayCmd's timer puts on one
+	// scheduled pass. Zero means integrationSyncTimeout. It must sit above
+	// every timeout the Settings form offers for this integration, so the
+	// syncer's own configured timeout is what actually binds.
+	PassTimeout time.Duration
+}
+
+// passTimeout is PassTimeout with its integrationSyncTimeout default.
+func (b IntegrationBuilder) passTimeout() time.Duration {
+	if b.PassTimeout > 0 {
+		return b.PassTimeout
+	}
+	return integrationSyncTimeout
 }
 
 // ConfigKey builds the dotted config.yaml key for one of this
@@ -249,6 +270,78 @@ var integrationBuilders = []IntegrationBuilder{
 			return nil
 		},
 	},
+	{
+		ID:    tray.IntegrationApplePhotos,
+		Title: "Apple Photos",
+		Current: func(cfg config.Config) config.CatalogSyncConfig {
+			return cfg.Integrations.ApplePhotos
+		},
+		Apply: func(cfg *config.Config, c config.CatalogSyncConfig) {
+			cfg.Integrations.ApplePhotos = c
+		},
+		// Enabled is enough: an empty catalogPath means the default
+		// library, and both ends resolve by content (check-content), so
+		// no node index is needed in either mode.
+		// Unlike the catalog readers, this syncer calls the server even in
+		// a dry run (check-content), so it waits for the server config too.
+		Ready: func(cfg config.Config) bool {
+			return cfg.Integrations.ApplePhotos.Enabled && !applePhotosUnsupported() && serverConfigured(cfg)
+		},
+		// A closure, not the var itself, so a test stub of the var applies.
+		Unsupported: func() bool { return applePhotosUnsupported() },
+		// Above the 2-hour maximum the Settings form offers; the syncer's
+		// own timeoutSecs (default 30 minutes) is the real bound.
+		PassTimeout: 3 * time.Hour,
+		New: func(cfg config.Config, client *branchdam.Client) tray.IntegrationSyncer {
+			a := cfg.Integrations.ApplePhotos
+			libraryPath := a.CatalogPath
+			if libraryPath == "" {
+				libraryPath = defaultPhotosLibrary()
+			}
+			return &applePhotosSyncer{
+				client:      client,
+				agentID:     cfg.AgentID,
+				libraryPath: libraryPath,
+				dryRun:      a.DryRun,
+				timeout:     time.Duration(applePhotosTimeoutSecs(a)) * time.Second,
+			}
+		},
+		Interval: func(cfg config.Config) time.Duration {
+			return time.Duration(applePhotosIntervalMinutes(cfg.Integrations.ApplePhotos)) * time.Minute
+		},
+	},
+}
+
+// Apple Photos hashes every edited original, render and Live Photo pair on
+// each pass (there is no incremental cursor), so its defaults are far
+// longer than the catalog readers': applephotos-sync's own -timeout default
+// of 30 minutes, and one pass a day.
+const (
+	applePhotosDefaultTimeoutSecs     = 30 * 60
+	applePhotosDefaultIntervalMinutes = 24 * 60
+)
+
+// applePhotosUnsupported reports that the Photos library only exists on
+// macOS, so enabling the integration elsewhere could only fail every pass.
+// A var so tests can run the builder on any OS.
+var applePhotosUnsupported = func() bool { return runtime.GOOS != "darwin" }
+
+// applePhotosTimeoutSecs is CatalogSyncConfig.TimeoutSecsOrDefault with
+// Apple Photos' own default.
+func applePhotosTimeoutSecs(c config.CatalogSyncConfig) int {
+	if c.TimeoutSecs <= 0 {
+		return applePhotosDefaultTimeoutSecs
+	}
+	return c.TimeoutSecs
+}
+
+// applePhotosIntervalMinutes is CatalogSyncConfig.SyncIntervalMinutesOrDefault
+// with Apple Photos' own default; negative still means manual only.
+func applePhotosIntervalMinutes(c config.CatalogSyncConfig) int {
+	if c.SyncIntervalMinutes == 0 {
+		return applePhotosDefaultIntervalMinutes
+	}
+	return c.SyncIntervalMinutes
 }
 
 // applyIntegrationBoolChange mutates cfg in place if key matches
@@ -419,6 +512,68 @@ func (s *luminarSyncer) Sync(ctx context.Context) (tray.SyncSummary, error) {
 		Errors:     stats.Errors,
 	}
 	return summary, err
+}
+
+// applePhotosSyncer implements tray.IntegrationSyncer over
+// internal/applephotos, mirroring runApplePhotosSync. It stores the library
+// PATH and opens it per pass: Photos may have the library open right now,
+// and a missing Full Disk Access grant then surfaces on each pass's
+// summary (ErrNoFullDiskAccess) rather than only at startup. The client is
+// used even in a dry run, because resolving an end is a check-content
+// call; only edge posting is skipped. Live Photo pairing is always on, as
+// it is by default in applephotos-sync.
+type applePhotosSyncer struct {
+	client      *branchdam.Client
+	agentID     string
+	libraryPath string
+	dryRun      bool
+	timeout     time.Duration
+}
+
+func (s *applePhotosSyncer) Sync(ctx context.Context) (tray.SyncSummary, error) {
+	ctx, cancel := context.WithTimeout(ctx, s.timeout)
+	defer cancel()
+
+	if s.client == nil {
+		return tray.SyncSummary{DryRun: s.dryRun}, fmt.Errorf("applephotos: no server client (check-content is needed even in a dry run)")
+	}
+	if s.libraryPath == "" {
+		return tray.SyncSummary{DryRun: s.dryRun}, fmt.Errorf("applephotos: no library path set and the home directory is unknown")
+	}
+	lib, err := applephotos.Open(ctx, s.libraryPath)
+	if err != nil {
+		return tray.SyncSummary{DryRun: s.dryRun}, err
+	}
+	defer func() { _ = lib.Close() }()
+
+	syncer := &applephotos.Syncer{
+		Library:    lib,
+		Checker:    s.client,
+		AgentID:    s.agentID,
+		DryRun:     s.dryRun,
+		LivePhotos: true,
+	}
+	if !s.dryRun {
+		syncer.Client = s.client
+	}
+	stats, err := syncer.Sync(ctx)
+	return applePhotosSummary(stats, s.dryRun), err
+}
+
+// applePhotosSummary folds applephotos.Stats into the tray's shared
+// SyncSummary shape: edited assets and Live Photos together are the
+// candidate pairs, and every not-local or unresolved bucket is a skip.
+func applePhotosSummary(st applephotos.Stats, dryRun bool) tray.SyncSummary {
+	return tray.SyncSummary{
+		DryRun:     dryRun,
+		PairsFound: st.EditedAssets + st.LivePhotos,
+		Emitted:    st.Emitted + st.LiveEmitted,
+		Skipped: st.OriginalMissing + st.RenderMissing + st.RenderAmbiguous +
+			st.OriginalUnresolved + st.RenderUnresolved +
+			st.LiveStillMissing + st.LiveVideoRowCount + st.LiveVideoMissing +
+			st.LiveStillUnresolved + st.LiveVideoUnresolved,
+		Errors: st.Errors + st.LiveErrors,
+	}
 }
 
 // emptyNodeIndex is nodeindex.Resolver's zero-entry implementation, used

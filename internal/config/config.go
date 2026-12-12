@@ -338,6 +338,13 @@ type IntegrationsConfig struct {
 	// Luminar configures the Luminar Neo catalog reader (luminar-sync /
 	// internal/luminar).
 	Luminar CatalogSyncConfig `yaml:"luminar"`
+	// ApplePhotos configures the Apple Photos library reader
+	// (applephotos-sync / internal/applephotos). CatalogPath is the
+	// .photoslibrary bundle; empty means the default
+	// ~/Pictures/Photos Library.photoslibrary. Unlike Luminar it needs no
+	// node index: both ends of an edge resolve by BLAKE3 through
+	// check-content, so even a dry run contacts the server.
+	ApplePhotos CatalogSyncConfig `yaml:"applephotos"`
 	// Resolve carries DaVinci Resolve render-hook installer state only --
 	// unlike Luminar, the render hook (hooks/resolve/) is a Python script
 	// running inside Resolve's own interpreter with no config read and no
@@ -380,7 +387,8 @@ type CatalogSyncConfig struct {
 	Enabled bool `yaml:"enabled"`
 	// CatalogPath is the third-party application's catalog file this
 	// integration reads read-only. Must not contain '?' or '#' -- see
-	// Validate().
+	// Validate() -- except for applephotos, whose reader percent-escapes
+	// the path into its file: URI.
 	CatalogPath string `yaml:"catalogPath"`
 	// DryRun, when true, resolves and logs what a sync pass would emit
 	// without contacting the server at all. Defaults to true (see
@@ -692,8 +700,9 @@ func defaultConfig() Config {
 		// per integration, once they've read the dry-run log. See
 		// CatalogSyncConfig.DryRun's own doc comment.
 		Integrations: IntegrationsConfig{
-			Luminar:   CatalogSyncConfig{DryRun: true},
-			ResolveDB: ResolveDBConfig{DryRun: true},
+			Luminar:     CatalogSyncConfig{DryRun: true},
+			ApplePhotos: CatalogSyncConfig{DryRun: true},
+			ResolveDB:   ResolveDBConfig{DryRun: true},
 		},
 		// ConfirmDestructive ON by default (issue #108 / E3 #S2-14): a
 		// destructive click -- "Prune now" against the wrong mount, a
@@ -978,6 +987,7 @@ func (c Config) Validate() []Problem {
 	checkPlaceholder("selfUpdate.repo", c.SelfUpdate.Repo)
 	checkPlaceholder("integrations.nodeIndexPath", c.Integrations.NodeIndexPath)
 	checkPlaceholder("integrations.luminar.catalogPath", c.Integrations.Luminar.CatalogPath)
+	checkPlaceholder("integrations.applephotos.catalogPath", c.Integrations.ApplePhotos.CatalogPath)
 	checkPlaceholder("integrations.resolve.scriptsDir", c.Integrations.Resolve.ScriptsDir)
 	checkPlaceholder("integrations.resolvedb.databaseUrl", c.Integrations.ResolveDB.DatabaseURL)
 	for i, m := range c.PathMappings {
@@ -1016,12 +1026,18 @@ func (c Config) Validate() []Problem {
 		problems = append(problems, Problem{Field: "prune.intervalMinutes", Message: "must not be negative"})
 	}
 	problems = append(problems, checkCatalogSync("integrations.luminar", c.Integrations.Luminar)...)
-	// When lrcat (#47) / applephotos (#46) land, their CatalogSyncConfig
-	// fields go through this SAME checkCatalogSync call (one per
-	// integration, field-prefixed by its own key) -- not a hand-copied
-	// pair of checks -- so a future integration can't silently ship
-	// without the '?'/#' catalog-path safety net or the timeoutSecs
-	// sanity check.
+	// Apple Photos percent-escapes its library path into the file: URI
+	// (internal/applephotos.readOnlyDSN), so '?'/'#' in it are legal and
+	// only the path-agnostic checks apply.
+	applePhotos := c.Integrations.ApplePhotos
+	applePhotos.CatalogPath = ""
+	problems = append(problems, checkCatalogSync("integrations.applephotos", applePhotos)...)
+	// When lrcat (#47) lands, its CatalogSyncConfig goes through this
+	// SAME checkCatalogSync call (one per integration, field-prefixed by
+	// its own key) -- not a hand-copied pair of checks -- so it can't
+	// silently ship without the '?'/#' catalog-path safety net (unless,
+	// like applephotos above, it escapes the path itself) or the
+	// timeoutSecs sanity check.
 
 	if c.Integrations.ResolveDB.TimeoutSecs < 0 {
 		problems = append(problems, Problem{Field: "integrations.resolvedb.timeoutSecs", Message: "must not be negative"})

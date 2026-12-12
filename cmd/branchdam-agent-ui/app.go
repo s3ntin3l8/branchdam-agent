@@ -48,6 +48,16 @@ var errAgentNoAnswer = errors.New("branchDAM didn't answer in time (no connectio
 // reports the pass's own result rather than its own timeout.
 const passHTTPTimeout = 3 * time.Minute
 
+// syncHTTPTimeout bounds the window's "Sync now" request, which waits for a
+// whole integration pass. It sits above the agent's 10-minute pass bound
+// (cmd/branchdam-agent's integrationSyncTimeout). The agent keeps running a
+// pass the window stopped waiting for.
+const syncHTTPTimeout = 11 * time.Minute
+
+// longSyncHTTPTimeout is syncHTTPTimeout for Apple Photos, which hashes its
+// whole library: the Settings form offers up to a 2-hour pass timeout.
+const longSyncHTTPTimeout = 2*time.Hour + 15*time.Minute
+
 // App is the Wails-bound backend for the status and settings views, kept
 // deliberately thin: every settings/status method below round-trips a raw
 // JSON string to and from the agent's loopback API rather than decoding
@@ -65,12 +75,18 @@ type App struct {
 	// passClient is client's counterpart for the two calls that wait on a
 	// whole drain or prune pass (passHTTPTimeout).
 	passClient *http.Client
+	// syncClient is client's counterpart for "Sync now" (syncHTTPTimeout);
+	// longSyncClient is Apple Photos' (longSyncHTTPTimeout).
+	syncClient     *http.Client
+	longSyncClient *http.Client
 }
 
 func NewApp() *App {
 	return &App{
-		client:     &http.Client{Timeout: httpTimeout},
-		passClient: &http.Client{Timeout: passHTTPTimeout},
+		client:         &http.Client{Timeout: httpTimeout},
+		passClient:     &http.Client{Timeout: passHTTPTimeout},
+		syncClient:     &http.Client{Timeout: syncHTTPTimeout},
+		longSyncClient: &http.Client{Timeout: longSyncHTTPTimeout},
 	}
 }
 
@@ -266,7 +282,11 @@ func (a *App) TriggerSync(id string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	body, err := a.agentRequest(http.MethodPost, "/api/actions/sync", reqBody)
+	client := a.syncClient
+	if id == "applephotos" {
+		client = a.longSyncClient
+	}
+	body, err := a.agentRequestWith(client, http.MethodPost, "/api/actions/sync", reqBody)
 	if err != nil {
 		return "", err
 	}
