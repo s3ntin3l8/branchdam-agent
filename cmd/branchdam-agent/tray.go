@@ -203,10 +203,10 @@ func (g *trayIngestGate) Confirm(ctx context.Context, volumePath, volumeName str
 	}
 }
 
-// inspectVolume runs g.hasDCIM and g.count under g.countTimeout. Both run on
-// their own goroutine: a stat or directory read stalled on a bad card cannot
-// be interrupted, and must not hold back the prompt. dcim is false if the
-// check had not answered in time.
+// inspectVolume runs g.hasDCIM and g.count under g.countTimeout. Each has its
+// own goroutine: a stat or directory read stalled on a bad card cannot be
+// interrupted, and must neither hold back the prompt nor keep the other from
+// running. dcim is false if the check had not answered in time.
 func (g *trayIngestGate) inspectVolume(ctx context.Context, root string, allowed []string) (counts ingest.ImportableCounts, dcim bool, err error) {
 	ctx, cancel := context.WithTimeout(ctx, g.countTimeout)
 	defer cancel()
@@ -219,6 +219,8 @@ func (g *trayIngestGate) inspectVolume(ctx context.Context, root string, allowed
 	done := make(chan result, 1)
 	go func() {
 		dcimFound <- g.hasDCIM(root)
+	}()
+	go func() {
 		c, err := g.count(ctx, root, allowed)
 		done <- result{c, err}
 	}()
@@ -230,7 +232,12 @@ func (g *trayIngestGate) inspectVolume(ctx context.Context, root string, allowed
 	}
 	select {
 	case dcim = <-dcimFound:
-	default:
+	case <-ctx.Done():
+		// Keep an answer that is already there.
+		select {
+		case dcim = <-dcimFound:
+		default:
+		}
 	}
 	return counts, dcim, err
 }
@@ -244,9 +251,13 @@ func hasDCIMDir(root string) bool {
 // and where it would go.
 func importPromptMessage(label string, counts ingest.ImportableCounts, cfg config.Config) string {
 	var msg string
-	if counts.Photos+counts.Videos == 0 {
+	switch {
+	case counts.Files == 0:
 		msg = label + " — No photos or videos found."
-	} else {
+	case counts.Photos+counts.Videos == 0:
+		// Extension-less names and sidecars are still imported.
+		msg = fmt.Sprintf("%s — No photos or videos found (%s).", label, plural(counts.Files, "other file"))
+	default:
 		msg = fmt.Sprintf("%s — %s, %s (%s), %s.",
 			label,
 			plural(counts.Photos, "photo"),

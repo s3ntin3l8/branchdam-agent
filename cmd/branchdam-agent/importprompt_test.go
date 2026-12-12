@@ -131,6 +131,21 @@ func TestTrayIngestGatePromptNothingImportableKeepsButtons(t *testing.T) {
 	}
 }
 
+func TestTrayIngestGatePromptMentionsOtherFiles(t *testing.T) {
+	gate, dialog := newPromptGate(t, func(c *config.Config) {
+		c.Ingest.ArchiveRoot = "/mnt/archive"
+		c.Ingest.LocalEditRoot = ""
+	})
+	gate.count = fixedCounts(ingest.ImportableCounts{Files: 1, Bytes: 10})
+
+	seen := promptArgs(t, gate, dialog, t.TempDir())
+
+	want := "EOS_DIGITAL — No photos or videos found (1 other file). Imports to /mnt/archive."
+	if seen["-message"] != want {
+		t.Errorf("got -message %q, want %q", seen["-message"], want)
+	}
+}
+
 func TestTrayIngestGatePromptFallsBackWhenCountFails(t *testing.T) {
 	stalled := make(chan struct{})
 	t.Cleanup(func() { close(stalled) })
@@ -183,16 +198,22 @@ func TestTrayIngestGatePromptFallsBackWhenCountFails(t *testing.T) {
 func TestTrayIngestGatePromptStalledDCIMCheckDoesNotBlock(t *testing.T) {
 	stalled := make(chan struct{})
 	t.Cleanup(func() { close(stalled) })
-	gate, dialog := newPromptGate(t, nil)
-	gate.countTimeout = 20 * time.Millisecond
+	gate, dialog := newPromptGate(t, func(c *config.Config) {
+		c.Ingest.ArchiveRoot = "/mnt/archive"
+		c.Ingest.LocalEditRoot = ""
+	})
+	gate.countTimeout = 100 * time.Millisecond
 	gate.hasDCIM = func(string) bool {
 		<-stalled
 		return true
 	}
+	gate.count = fixedCounts(ingest.ImportableCounts{})
 
 	seen := promptArgs(t, gate, dialog, t.TempDir())
 
-	if seen["-title"] != "New drive detected" || seen["-message"] != "New volume detected: EOS_DIGITAL (64 GB)" {
+	// The stalled check costs the title only, not the counts.
+	want := "EOS_DIGITAL — No photos or videos found. Imports to /mnt/archive."
+	if seen["-title"] != "New drive detected" || seen["-message"] != want {
 		t.Errorf("got -title %q -message %q", seen["-title"], seen["-message"])
 	}
 }
