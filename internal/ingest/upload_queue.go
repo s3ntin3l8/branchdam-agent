@@ -637,18 +637,21 @@ func finishDrainedUpload(durable context.Context, store *queue.Store, r queue.Re
 		return
 	}
 	stats.UploadsDone++
-	if target != "" {
-		if err := moveNoClobber(r.LocalPath, target); err != nil {
-			slog.Warn("drain: uploaded, but could not move the local copy", "local", r.LocalPath, "target", target, "err", err)
-			// The copy is still where it was: say so, unless something else
-			// already moved it (a re-insert), in which case the row stays.
-			if _, statErr := os.Lstat(r.LocalPath); statErr == nil {
-				if setErr := store.SetUploadLocalPath(durable, r.NodeUUID, r.LocalPath); setErr != nil {
-					slog.Warn("drain: could not correct the row's local path", "node", r.NodeUUID, "err", setErr)
-				}
+	if target == "" {
+		return
+	}
+	if err := moveNoClobber(r.LocalPath, target); err != nil {
+		slog.Warn("drain: uploaded, but could not move the local copy", "local", r.LocalPath, "target", target, "err", err)
+		// The copy is still where it was: say so, unless something else
+		// already moved it (a re-insert), in which case the row stays.
+		if _, statErr := os.Lstat(r.LocalPath); statErr == nil {
+			if setErr := store.SetUploadLocalPath(durable, r.NodeUUID, r.LocalPath); setErr != nil {
+				slog.Warn("drain: could not correct the row's local path", "node", r.NodeUUID, "err", setErr)
 			}
 		}
+		return
 	}
+	removeEmptyUploadDirs(r.LocalEditRoot, r.LocalPath, target)
 }
 
 // plannedUploadMove is where a drained upload's local copy should go:

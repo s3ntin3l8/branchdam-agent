@@ -98,6 +98,54 @@ func newTestEngine(t *testing.T, client nodeCreator, archiveRoot, localRoot stri
 	}
 }
 
+func TestIngestCardUsesIngestTimeForPre1990Mtime(t *testing.T) {
+	for _, mode := range []string{"online", "offline"} {
+		t.Run(mode, func(t *testing.T) {
+			dir := t.TempDir()
+			cardRoot := filepath.Join(dir, "card")
+			localRoot := filepath.Join(dir, "local")
+			archiveRoot := filepath.Join(dir, "archive")
+			writeUploadCardFile(t, cardRoot, "epoch.mp4", "epoch clip", time.Unix(0, 0))
+			writeUploadCardFile(t, cardRoot, "exfat.mp4", "exfat clip", time.Date(1980, 1, 1, 0, 0, 0, 0, time.UTC))
+			e := newTestEngine(t, &fakeClient{}, archiveRoot, localRoot)
+			e.Ingest.UploadStream = new(false)
+			e.Ingest.PathTemplate = "{yyyy}/{mm}/{original_name}"
+			e.Now = func() time.Time { return time.Date(2026, 8, 18, 12, 0, 0, 0, time.UTC) }
+
+			if mode == "offline" {
+				e.Queue = openStoreT(t)
+				e.Tier0ContainerRoot = "/storage/staging/agent-1"
+				// Each queued file needs a distinct node UUID.
+				e.NewNodeUUID = func() (string, error) { return branchdam.MintEventUUID(), nil }
+				result, err := e.IngestCardOffline(context.Background(), cardRoot)
+				if err != nil || len(result.Files) != 2 {
+					t.Fatalf("offline ingest result = %+v, err = %v", result, err)
+				}
+				for _, file := range result.Files {
+					if file.Err != nil || !file.Queued {
+						t.Errorf("offline file result = %+v", file)
+					}
+				}
+			} else {
+				result, err := e.IngestCard(context.Background(), cardRoot)
+				if err != nil || len(result.Files) != 2 {
+					t.Fatalf("online ingest result = %+v, err = %v", result, err)
+				}
+				for _, file := range result.Files {
+					if file.Err != nil {
+						t.Errorf("online file error: %v", file.Err)
+					}
+				}
+			}
+			for _, name := range []string{"epoch.mp4", "exfat.mp4"} {
+				if _, err := os.Stat(filepath.Join(localRoot, "2026", "08", name)); err != nil {
+					t.Errorf("local copy at ingest-date path for %s: %v", name, err)
+				}
+			}
+		})
+	}
+}
+
 func TestIngestCardBasicFlow(t *testing.T) {
 	dir := t.TempDir()
 	cardRoot := filepath.Join(dir, "card")

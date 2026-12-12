@@ -70,7 +70,7 @@ func TestRenderPathCaptureTimeUTC(t *testing.T) {
 		{"file modification time fallback", &ExifResult{}, "2026-03-05/09-06-07/clip.mp4"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			vars := buildTemplateVars(tt.exif, "clip.mp4", mtime)
+			vars := (&Engine{}).buildTemplateVars(tt.exif, "clip.mp4", mtime)
 			if got := RenderPath("{yyyy}-{mm}-{dd}/{hh}-{min}-{ss}/{original_name}", vars); got != tt.want {
 				t.Errorf("RenderPath() = %q, want %q", got, tt.want)
 			}
@@ -88,7 +88,7 @@ func TestRenderPathMediaType(t *testing.T) {
 	} {
 		for _, ext := range strings.Fields(tt.extensions) {
 			name := "file." + strings.ToUpper(ext)
-			vars := buildTemplateVars(nil, name, time.Time{})
+			vars := (&Engine{}).buildTemplateVars(nil, name, time.Time{})
 			if got := RenderPath("{media_type}/{original_name}", vars); got != tt.mediaType+"/"+name {
 				t.Errorf("%s: RenderPath() = %q, want media type %q", name, got, tt.mediaType)
 			}
@@ -110,7 +110,7 @@ func TestRenderPathLensModel(t *testing.T) {
 		{"hostile path", "../..\\lens\x00", "_/clip.mp4"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			vars := buildTemplateVars(&ExifResult{LensModel: tt.lens}, "clip.mp4", time.Time{})
+			vars := (&Engine{}).buildTemplateVars(&ExifResult{LensModel: tt.lens}, "clip.mp4", time.Time{})
 			if got := RenderPath("{lens_model}/{original_name}", vars); got != tt.want {
 				t.Errorf("RenderPath() = %q, want %q", got, tt.want)
 			}

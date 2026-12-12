@@ -23,7 +23,7 @@ const DefaultPathTemplate = "{yyyy}/{yyyy}-{mm}-{dd}_{camera_model}/{original_na
 
 // TemplateVars are the placeholder values RenderPath substitutes.
 type TemplateVars struct {
-	CapturedAt   time.Time // falls back to the source file's mtime when no capturedAt was extracted
+	CapturedAt   time.Time // falls back to mtime from 1990 onward, then ingest time
 	CameraMake   string    // falls back to "unknown_make" when empty
 	CameraModel  string    // falls back to "unknown_camera" when empty (EXIF absent, or no exiftool)
 	MediaType    string    // "video", "photo", or "other"
@@ -34,7 +34,19 @@ type TemplateVars struct {
 	destinationDir string
 }
 
-func buildTemplateVars(exif *ExifResult, srcPath string, modTime time.Time) TemplateVars {
+const earliestFileTimeYear = 1990
+
+func sourceCaptureTime(exif *ExifResult, modTime time.Time) (time.Time, bool) {
+	if exif != nil && exif.CapturedAt != nil {
+		return *exif.CapturedAt, true
+	}
+	if modTime.UTC().Year() >= earliestFileTimeYear {
+		return modTime, true
+	}
+	return time.Time{}, false
+}
+
+func (e *Engine) buildTemplateVars(exif *ExifResult, srcPath string, modTime time.Time) TemplateVars {
 	name, _ := logicalCardName(srcPath)
 	vars := TemplateVars{OriginalName: name, MediaType: "other"}
 	switch ext := extNoDot(name); {
@@ -43,11 +55,11 @@ func buildTemplateVars(exif *ExifResult, srcPath string, modTime time.Time) Temp
 	case isImageExt(ext):
 		vars.MediaType = "photo"
 	}
-	if exif != nil && exif.CapturedAt != nil {
-		vars.CapturedAt = *exif.CapturedAt
-	} else {
-		vars.CapturedAt = modTime
+	captured, ok := sourceCaptureTime(exif, modTime)
+	if !ok {
+		captured = e.now()
 	}
+	vars.CapturedAt = captured
 	if exif != nil {
 		vars.CameraMake = exif.CameraMake
 		vars.CameraModel = exif.CameraModel
@@ -58,10 +70,10 @@ func buildTemplateVars(exif *ExifResult, srcPath string, modTime time.Time) Temp
 
 // sidecarTemplateVars is a sidecar's template input in every ingest mode:
 // its own name, with its master's metadata, media type, and resolved
-// directory when available. A sidecar without a master uses its own mtime.
-func sidecarTemplateVars(srcPath string, modTime time.Time, master *cardMaster) TemplateVars {
+// directory when available. A sidecar without a master uses the same time fallback as media.
+func (e *Engine) sidecarTemplateVars(srcPath string, modTime time.Time, master *cardMaster) TemplateVars {
 	if master == nil {
-		return buildTemplateVars(nil, srcPath, modTime)
+		return e.buildTemplateVars(nil, srcPath, modTime)
 	}
 	vars := master.templateVars()
 	vars.OriginalName, _ = logicalCardName(srcPath)

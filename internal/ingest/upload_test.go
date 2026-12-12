@@ -111,6 +111,39 @@ func noAgentTemps(t *testing.T, root string) {
 	})
 }
 
+func TestUploadStreamRemovesEmptyStagingDirectories(t *testing.T) {
+	dir := t.TempDir()
+	cardRoot, localRoot := filepath.Join(dir, "card"), filepath.Join(dir, "local")
+	writeUploadCardFile(t, cardRoot, "clip.mp4", "card bytes", time.Unix(0, 0))
+
+	staging := filepath.Join(localRoot, "2026", "08")
+	ingestTime := time.Date(2026, 8, 18, 12, 0, 0, 0, time.UTC)
+	u := &recordingUploader{
+		relPath: func(branchdam.UploadOptions) string { return "2025/03/clip.mp4" },
+		beforeRead: func(opts branchdam.UploadOptions) {
+			if opts.CaptureTimestamp != 0 {
+				t.Errorf("upload capture timestamp = %d, want unset so the server can probe", opts.CaptureTimestamp)
+			}
+			if _, err := os.Stat(agentTempName(filepath.Join(staging, "clip.mp4"))); err != nil {
+				t.Errorf("expected a staged copy under the ingest date: %v", err)
+			}
+		},
+	}
+	e := newUploadEngine(u, localRoot)
+	e.Ingest.PathTemplate = "{yyyy}/{mm}/{original_name}"
+	e.Now = func() time.Time { return ingestTime }
+	res, err := e.IngestCard(context.Background(), cardRoot)
+	if err != nil || len(res.Files) != 1 || res.Files[0].Err != nil {
+		t.Fatalf("ingest result = %+v, err = %v", res, err)
+	}
+	if b, err := os.ReadFile(filepath.Join(localRoot, "2025", "03", "clip.mp4")); err != nil || string(b) != "card bytes" {
+		t.Errorf("copy at the server's path = %q, %v", b, err)
+	}
+	if _, err := os.Stat(filepath.Dir(staging)); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("staging directory tree still present: %v", err)
+	}
+}
+
 // TestUploadStreamReadsCardOnceAndSendsHash pins the A8 core: the upload
 // body is the verified local copy, not a second read of the card, and it
 // carries the BLAKE3 of what left the card. The fake server rewrites the
@@ -445,7 +478,7 @@ func TestUploadStreamReinsertMovesTheDeferredCopy(t *testing.T) {
 			const content = "card bytes"
 			src := writeUploadCardFile(t, cardRoot, "IMG_0001.JPG", content, time.Time{})
 
-			u := &recordingUploader{relPath: func(branchdam.UploadOptions) string { return "2026/IMG_0001_2.JPG" }}
+			u := &recordingUploader{relPath: func(branchdam.UploadOptions) string { return "server/IMG_0001_2.JPG" }}
 			e := newUploadEngine(u, localRoot)
 			e.Ingest.PauseUploadOnMetered = true
 			e.IsMetered = func() (bool, error) { return true, nil }
@@ -483,7 +516,7 @@ func TestUploadStreamReinsertMovesTheDeferredCopy(t *testing.T) {
 			if fr.Err != nil {
 				t.Fatalf("file error: %v", fr.Err)
 			}
-			server := filepath.Join(localRoot, "2026", "IMG_0001_2.JPG")
+			server := filepath.Join(localRoot, "server", "IMG_0001_2.JPG")
 			if b, err := os.ReadFile(server); err != nil || string(b) != content {
 				t.Errorf("copy at the server's path = %q, %v; want %q", b, err, content)
 			}
@@ -493,6 +526,11 @@ func TestUploadStreamReinsertMovesTheDeferredCopy(t *testing.T) {
 			}
 			if !tc.edited && !errors.Is(err, fs.ErrNotExist) {
 				t.Errorf("deferred copy still at its own name (err %v); want it moved", err)
+			}
+			if !tc.edited {
+				if _, err := os.Stat(filepath.Dir(deferred)); !errors.Is(err, fs.ErrNotExist) {
+					t.Errorf("old deferred directory still present: %v", err)
+				}
 			}
 			noAgentTemps(t, localRoot)
 		})
