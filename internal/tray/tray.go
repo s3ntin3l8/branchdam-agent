@@ -976,7 +976,7 @@ func (r *Runner) ingestNowVolumes(ctx context.Context, vols []string) {
 // operator at the setting instead.
 func ingestNowEmptyMessage(cardRoots []string) string {
 	if len(cardRoots) == 0 && !removableDriveDetection {
-		return "No card folders are configured -- add one under Settings > Watch folders"
+		return "No card folders are configured -- add one under Settings > Card mount folders"
 	}
 	return "No camera card found to ingest"
 }

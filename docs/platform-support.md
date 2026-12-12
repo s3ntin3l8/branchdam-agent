@@ -122,7 +122,7 @@ and in `release-binaries.yml`) rather than cross-compiled.
 **Slimmed by issue #211** (Track 3d's second half): every field this section used to describe --
 start at login, confirm destructive actions, check for updates and its interval, require
 unbuffered verify, require DCIM folder, pause upload on metered connection, auto-eject, server
-URL, API key, agent ID, watch folders, allowed extensions, archive/local edit root, path mappings,
+URL, API key, agent ID, card mount folders, allowed extensions, archive/local edit root, path mappings,
 naming template -- moved to the Wails Settings window instead (`cmd/branchdam-agent-ui`, Track 3d
 below), which reads `GET /api/settings` and writes through `SetBool`/`SetInt`/`SetString`. The
 tray's own submenu (named **"Settings"** through v1.9.0; renamed **"Advanced"** in the tray/window
@@ -1148,7 +1148,7 @@ to say "verified."
     view, which can mask a missing icon resource by falling back to the file-type default).
 13. Native app UI settings form (Track 3d): in the same window as item 11, confirm the Settings
     section loads with every field pre-filled from the current config (except the API key, the
-    node-index path's own "not shown" fields, and watch folders, which are deliberately never
+    node-index path's own "not shown" fields, and card mount folders, which are deliberately never
     pre-filled -- see `app.js`'s `FREE_TEXT_FIELDS`). Edit a text field and tab away; confirm
     "Saving…" then "Saved" appears next to it and the change actually lands in `config.yaml`.
     Click "Browse…" on the archive root field and confirm a native folder picker opens (not a
@@ -1278,7 +1278,7 @@ appropriate:
 
 11. **Settings — M5 fields (#78, #79, #81), now in the Wails window (issue #211 moved these out of
     the tray's Advanced submenu):** with a config already in place, open the native window (item
-    11 in the main Windows/macOS lists above) and edit "Watch folders" and "Allowed extensions" in
+    11 in the main Windows/macOS lists above) and edit "Card mount folders" and "Allowed extensions" in
     the Settings section -- both round-trip as a JSON array of strings (`SetStringSlice`), not the
     comma-separated dialog text the tray version used to. Confirm each saves and shows
     "Saving…"/"Saved" correctly. Separately, the autoImportPaths list-editing dialog is UNCHANGED

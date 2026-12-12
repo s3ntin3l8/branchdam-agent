@@ -317,7 +317,7 @@ let ingestSpeedRunKey = null;
 		"escapeHtml", "raw", "cell", "fmtBytes", "fmtDuration", "baseName",
 		"pill", "table", "actionButtonRow",
 		"recordIngestSample", "ingestBusyRows", "cancelIngestButton", "pauseIngestButton",
-		"renderIngest", "ingestTile", "renderOverview",
+		"renderIngest", "ingestTile", "cardMountSetupText", "renderOverview",
 	} {
 		b.WriteString(extractJSFunction(t, src, fn))
 	}

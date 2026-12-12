@@ -52,6 +52,9 @@ type SettingsView struct {
 	// ServerAPIKeySet/CatalogPathSet exist for secrets, since there is
 	// nothing here to mask.
 	CardRoots []string
+	// Platform is the agent's runtime.GOOS, so the Settings window can show
+	// the card mount folder example that applies to this machine.
+	Platform string
 
 	// RestartRequired is true once a change to a restart-only field has
 	// been saved but not yet applied; RestartRequiredKeys names them

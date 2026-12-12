@@ -1201,6 +1201,10 @@ func checkCatalogSync(prefix string, c CatalogSyncConfig) []Problem {
 	return problems
 }
 
+// ExpandEnv applies the ${VAR} expansion Load applies to the config file, for
+// callers that need to inspect a value before it is written.
+func ExpandEnv(s string) string { return expandEnv(s) }
+
 // expandEnv replaces every ${VAR} with the environment variable's value,
 // leaving the placeholder untouched if VAR is unset. It does NOT support a
 // ":-default" separator -- everything between "${" and "}" is treated as one

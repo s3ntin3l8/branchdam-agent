@@ -1234,7 +1234,7 @@ function table(rows) {
 
 // goToField shows the named panel, then -- if a field with that key is on
 // screen -- scrolls to and focuses it. key is optional: several checklist
-// steps (e.g. "add a watch folder") only have a panel to send the operator
+// steps (e.g. "add a card mount folder") only have a panel to send the operator
 // to, not one specific field. Field builders opt in by setting
 // row.dataset.key = f.key (renderTextField, renderCheckboxField); a field
 // kind that doesn't bother (folderList, chipList, pathMappings, selects)
@@ -1253,7 +1253,7 @@ function goToField(panelId, key) {
 // "done"'s ok-green one) since it covers two different things depending
 // on the call site: a step that's finished but was never REQUIRED (e.g.
 // "App integrations" with none enabled), or one that's skippable but not
-// yet finished (e.g. no watch folders configured, where detailNode still
+// yet finished (e.g. no card mount folders configured, where detailNode still
 // explains what auto-import gets you and a jump button is still shown).
 // detailNode/the jump button are only shown when state !== "done" -- an
 // operator who's already finished a step doesn't need the explanation for
@@ -1374,6 +1374,17 @@ function ingestTile(status, nowMs = Date.now()) {
   return { title: "Ingest", main: dot("No ingest yet", "neutral") };
 }
 
+// cardMountSetupText is the setup checklist's hint for ingest.cardRoots,
+// with the example for the agent's platform (SettingsView.Platform).
+function cardMountSetupText(platform) {
+  if (platform === "windows") {
+    return "Removable drives are detected automatically on Windows, so card mount folders can stay empty. If you add one, pick the folder that contains the card, not the card itself.";
+  }
+  const examples = { darwin: "/Volumes", linux: "/media/<you> or /run/media/<you>" };
+  const example = examples[platform] ? ` (${examples[platform]})` : "";
+  return `No card mount folders yet — add the folder where this computer mounts cards${example} to import them automatically. Pick the folder that contains the card, not the card itself. Or use “Import from folder…” from the tray menu.`;
+}
+
 function renderOverview(status, settings) {
   const setupEl = byId("overview-setup");
   setupEl.innerHTML = "";
@@ -1418,7 +1429,7 @@ function renderOverview(status, settings) {
 
   const hasWatchDirs = (status.watchDirs ?? []).length > 0;
   const watchDetail = document.createElement("span");
-  watchDetail.textContent = "No watch folders yet — add one to import cards automatically, or use “Import from folder…” from the tray menu.";
+  watchDetail.textContent = cardMountSetupText(settings.Platform);
   setupEl.appendChild(
     setupStep({
       title: "Auto-import cards when inserted",
@@ -1834,11 +1845,11 @@ const STORAGE_NAMING_FIELDS = [
   },
   {
     key: "ingest.cardRoots",
-    label: "Watch folders",
+    label: "Card mount folders",
     kind: "folderList",
     get: (sv) => sv.CardRoots ?? [],
-    emptyNote: "No watch folders — card auto-detection is off.",
-    note: "Folders checked every couple of seconds for a newly inserted card. Empty means no auto-import; use “Import from folder…” in the tray menu instead.",
+    emptyNote: "No card mount folders — card auto-detection is off (Windows still detects removable drives).",
+    note: "The folder where the OS mounts cards: /Volumes on macOS; /media/<you> or /run/media/<you> on Linux. Pick the folder that contains the card, not the card itself. On Windows this can stay empty, because removable drives are detected without it.",
   },
   {
     key: "ingest.allowedExtensions",
@@ -2253,7 +2264,7 @@ const ADVANCED_GROUPS = [
         kind: "number",
         min: 0,
         get: (sv) => sv.PollIntervalSecs,
-        note: "How often watch folders are checked for a new card. 0 = default (2 s).",
+        note: "How often card mount folders are checked for a new card. 0 = default (2 s).",
       },
       {
         key: "ingest.autoImportPaths",
@@ -2685,7 +2696,7 @@ function renderReadOnlyField(f, sv) {
   return wrap;
 }
 
-// renderFolderListField backs "Watch folders" (ingest.cardRoots): a
+// renderFolderListField backs "Card mount folders" (ingest.cardRoots): a
 // repeatable single-directory picker rather than a comma-separated text
 // box with no way to see what's configured. Wails v2 has no multi-select
 // directory dialog, so "pick one folder, repeat" is the design here, not

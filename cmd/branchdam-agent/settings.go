@@ -274,6 +274,7 @@ func (s *configSettings) Snapshot() tray.SettingsView {
 		PathMappingEntries:         toPathMappingEntries(cfg.PathMappings),
 		AllowedExtensions:          cfg.Ingest.AllowedExtensions,
 		CardRoots:                  cfg.Ingest.CardRoots,
+		Platform:                   runtime.GOOS,
 		RestartRequired:            s.restartRequired,
 		RestartRequiredKeys:        append([]string(nil), s.restartKeys...),
 		ApplyPending:               s.runner != nil && s.runner.ReconfigurePending(),
@@ -556,6 +557,9 @@ func (s *configSettings) validateStringChange(key, v string) error {
 		cfg.Ingest.LocalEditRoot = v
 	case "ingest.cardRoots":
 		cfg.Ingest.CardRoots = splitCommaPaths(v)
+		if err := rejectCardAsCardRoot(cfg.Ingest.CardRoots); err != nil {
+			return err
+		}
 	case "ingest.allowedExtensions":
 		exts, err := splitCommaExtensions(v)
 		if err != nil {
@@ -660,6 +664,9 @@ func (s *configSettings) validateStringSliceChange(key string, v []string) error
 		cfg.Ingest.AutoImportPaths = append([]string(nil), v...)
 	case "ingest.cardRoots":
 		cfg.Ingest.CardRoots = append([]string(nil), v...)
+		if err := rejectCardAsCardRoot(cfg.Ingest.CardRoots); err != nil {
+			return err
+		}
 	case "ingest.allowedExtensions":
 		// The string form of this same key (validateStringChange, via
 		// splitCommaExtensions) requires a leading dot on every non-empty
@@ -1423,6 +1430,38 @@ func splitCommaPaths(s string) []string {
 		}
 	}
 	return out
+}
+
+// rejectCardAsCardRoot rejects a cardRoots entry that is itself a card (it
+// holds a DCIM/ directory): the detector treats each subdirectory of an entry
+// as a card, so the entry must be the folder cards are mounted in. A path that
+// doesn't exist or can't be read is accepted -- the folder may only appear once
+// a card is mounted. This runs on settings saves only, not in config.Validate,
+// so an already-saved value still loads.
+func rejectCardAsCardRoot(roots []string) error {
+	for _, root := range roots {
+		if root == "" {
+			continue
+		}
+		expanded := config.ExpandEnv(root)
+		st, err := os.Stat(filepath.Join(expanded, "DCIM"))
+		if err != nil || !st.IsDir() {
+			continue
+		}
+		// Suggest the parent as typed, so a ${VAR} placeholder survives. An
+		// entry that is only a placeholder has no parent until expanded.
+		card := filepath.Clean(root)
+		parent := filepath.Dir(card)
+		if parent == "." {
+			card = filepath.Clean(expanded)
+			parent = filepath.Dir(card)
+		}
+		if parent == card {
+			return fmt.Errorf("\"%s\" looks like a card itself — remove it (this field takes the folder cards are mounted in)", root)
+		}
+		return fmt.Errorf("\"%s\" looks like a card itself — choose the folder it is mounted in (\"%s\") instead", root, parent)
+	}
+	return nil
 }
 
 // splitCommaExtensions parses a comma-separated string of file extensions,
