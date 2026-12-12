@@ -240,9 +240,11 @@ claude mcp add branchdam-agent -- branchdam-agent mcp -config config.yaml
 ```
 
 Or skip hand-copying the example: `branchdam-agent init` writes a starter config with empty
-required fields (never `config.example.yaml`'s `${VAR}` placeholders, which would immediately trip
+required fields (not `config.example.yaml`'s `${VAR}` placeholders, which would immediately trip
 `preflight`'s validation) to the same default location described below, and prints what to edit
-next. Refuses to overwrite an existing file unless `-force` is passed.
+next. The one placeholder it can write is `${USER}`, in the Linux `ingest.cardRoots` default, only
+when `USER` is set; `config.Load` expands it while `USER` stays set. Refuses to overwrite an
+existing file unless `-force` is passed.
 
 Every example below passes `-config` explicitly, which always takes precedence. Omitting it
 entirely also works: every subcommand then falls back to `./config.yaml` if one exists in the
