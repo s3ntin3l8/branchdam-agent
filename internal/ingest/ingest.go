@@ -334,7 +334,7 @@ func (e *Engine) IngestCard(ctx context.Context, cardRoot string) (CardResult, e
 		case isSidecarExt(cardFileExt(path)):
 			fr = e.uploadSidecar(ctx, path, upload, master, byName, rt)
 		default:
-			fr, self = e.ingestFileUpload(ctx, path, upload, rt)
+			fr, self = e.ingestFileUpload(ctx, path, upload, master, rt)
 		}
 		rt.finishFile(fr.Err != nil, fr.Queued)
 		fr.Duplicate = duplicate

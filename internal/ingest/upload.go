@@ -195,6 +195,9 @@ type uploadItem struct {
 	cameraModel      string
 	captureTimestamp int64
 	vars             TemplateVars
+	// priorMasterDir is where a held pass would render a paired AAC
+	// if the server now placed its video in a different directory.
+	priorMasterDir string
 	// deferredLocalPath, when set, is the exact local path a deferred
 	// copy goes to (a sidecar following its deferred master); otherwise
 	// it is resolved from vars and the path template.
@@ -221,7 +224,7 @@ type uploadItem struct {
 
 // ingestFileUpload handles one non-sidecar file in uploadStream mode and
 // returns its outcome for the sidecars that follow it.
-func (e *Engine) ingestFileUpload(ctx context.Context, srcPath string, pass *uploadPass, rt *runTracker) (FileResult, *cardMaster) {
+func (e *Engine) ingestFileUpload(ctx context.Context, srcPath string, pass *uploadPass, master *cardMaster, rt *runTracker) (FileResult, *cardMaster) {
 	fr := FileResult{SourcePath: srcPath}
 	srcInfo, err := os.Stat(srcPath)
 	if err != nil {
@@ -239,6 +242,15 @@ func (e *Engine) ingestFileUpload(ctx context.Context, srcPath string, pass *upl
 
 	vars := e.buildTemplateVars(exif, srcPath, srcInfo.ModTime())
 	captureTimestamp := uploadCaptureTimestamp(exif, srcInfo.ModTime())
+	var priorMasterDir string
+	if master != nil {
+		masterVars := master.templateVars()
+		vars.destinationDir = masterVars.destinationDir
+		if vars.destinationDir != "" {
+			masterVars.destinationDir = ""
+			priorMasterDir = filepath.Dir(RenderPath(e.Ingest.PathTemplate, masterVars))
+		}
+	}
 	fr = e.uploadFile(ctx, fr, uploadItem{
 		srcPath:          srcPath,
 		info:             srcInfo,
@@ -246,6 +258,7 @@ func (e *Engine) ingestFileUpload(ctx context.Context, srcPath string, pass *upl
 		cameraModel:      cameraModel,
 		captureTimestamp: captureTimestamp,
 		vars:             vars,
+		priorMasterDir:   priorMasterDir,
 		pass:             pass,
 		rt:               rt,
 	})
@@ -263,6 +276,9 @@ func (e *Engine) ingestFileUpload(ctx context.Context, srcPath string, pass *upl
 	if fr.LocalPath != "" {
 		m.finalName = filepath.Base(fr.LocalPath)
 		m.localDir = filepath.Dir(fr.LocalPath)
+		if relDir, err := filepath.Rel(e.Ingest.LocalEditRoot, m.localDir); err == nil {
+			m.vars.destinationDir = relDir
+		}
 	}
 	return fr, m
 }
@@ -472,7 +488,7 @@ func (e *Engine) deferUploadCopy(ctx context.Context, fr FileResult, it uploadIt
 	return fr
 }
 
-// resolveDeferredUploadPath keeps attached sidecars beside their master
+// resolveDeferredUploadPath keeps attached sidecars and paired AAC beside their master
 // and gives different files that share a logical name separate copies.
 // The server still chooses the final upload paths.
 func (e *Engine) resolveDeferredUploadPath(it uploadItem, comparePath string) (string, bool) {
@@ -664,8 +680,9 @@ func removeEmptyUploadDirs(root, src, dst string) {
 //
 // The candidates are the names a deferred pass can have used: the card's
 // own base name (what deferUpload rendered) and, for a sidecar, the
-// master-derived upload name -- each unsuffixed and with the collision
-// suffixes (_2, _3, ...) ResolveDestination gives a copy whose name was
+// master-derived upload name. For paired AAC, also check the video's
+// planned directory and the earlier standalone render. Check each candidate
+// unsuffixed and with the collision suffixes (_2, _3, ...) ResolveDestination gives a copy whose name was
 // taken. The sweep Lstats each render and stops after a run of
 // maxDeferredSuffixGap absent suffixes (a hand-deleted _2 doesn't hide a
 // live _3); only a regular file of the uploaded size is compared, against
@@ -675,12 +692,23 @@ func removeEmptyUploadDirs(root, src, dst string) {
 // checked (one large video may exceed the budget on its own), and once a
 // further check would overrun the budget the sweep stops with a WARN.
 func (e *Engine) moveDeferredCopy(ctx context.Context, it uploadItem, localPath, wantHash string, wantSize int64) (movedFrom string) {
-	names := []string{it.vars.OriginalName}
+	candidates := []TemplateVars{it.vars}
 	if it.uploadName != "" && it.uploadName != it.vars.OriginalName {
-		names = append(names, it.uploadName)
+		vars := it.vars
+		vars.OriginalName = it.uploadName
+		candidates = append(candidates, vars)
+	}
+	if it.priorMasterDir != "" {
+		vars := it.vars
+		vars.destinationDir = it.priorMasterDir
+		if vars.destinationDir != it.vars.destinationDir {
+			candidates = append(candidates, vars)
+		}
+		vars.destinationDir = ""
+		candidates = append(candidates, vars)
 	}
 	var hashed int64
-	for _, name := range names {
+	for _, candidate := range candidates {
 		misses := 0
 		for counter := 1; counter <= maxCollisionSuffix; counter++ {
 			if ctx.Err() != nil {
@@ -690,8 +718,8 @@ func (e *Engine) moveDeferredCopy(ctx context.Context, it uploadItem, localPath,
 			if counter > 1 {
 				suffix = fmt.Sprintf("_%d", counter)
 			}
-			vars := it.vars
-			vars.OriginalName = SuffixedFilename(name, suffix)
+			vars := candidate
+			vars.OriginalName = SuffixedFilename(candidate.OriginalName, suffix)
 			prior := filepath.Join(e.Ingest.LocalEditRoot, RenderPath(e.Ingest.PathTemplate, vars))
 			if prior == localPath {
 				continue // placeLocalCopy keeps an identical file there
