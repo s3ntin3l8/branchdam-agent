@@ -127,17 +127,17 @@ type uploadPass struct {
 	hold HoldReason
 }
 
-// cardMaster is what a sidecar needs from its master. Copy-to-archive and
+// cardMaster is what a sidecar or paired AAC needs from its master. Copy-to-archive and
 // offline mode set only the template input; the other fields are upload
 // mode's.
 type cardMaster struct {
 	srcPath          string
 	cameraModel      string
 	captureTimestamp int64
-	// vars supplies the master's directory tokens when naming a sidecar.
+	// vars supplies the master's directory when naming a dependent file.
 	vars TemplateVars
 	// loadVars, when set, produces vars on first use: a resumed offline
-	// master reads no metadata unless a sidecar still needs it.
+	// master reads no metadata unless a dependent file still needs it.
 	loadVars func() TemplateVars
 	// finalName is the base name the master ended up with: the server's
 	// (possibly collision-suffixed) name, or the deferred local copy's.
@@ -195,6 +195,9 @@ type uploadItem struct {
 	cameraModel      string
 	captureTimestamp int64
 	vars             TemplateVars
+	// priorMasterDir is where a held pass would render a paired AAC
+	// if the server now placed its video in a different directory.
+	priorMasterDir string
 	// deferredLocalPath, when set, is the exact local path a deferred
 	// copy goes to (a sidecar following its deferred master); otherwise
 	// it is resolved from vars and the path template.
@@ -221,7 +224,7 @@ type uploadItem struct {
 
 // ingestFileUpload handles one non-sidecar file in uploadStream mode and
 // returns its outcome for the sidecars that follow it.
-func (e *Engine) ingestFileUpload(ctx context.Context, srcPath string, pass *uploadPass, rt *runTracker) (FileResult, *cardMaster) {
+func (e *Engine) ingestFileUpload(ctx context.Context, srcPath string, pass *uploadPass, master *cardMaster, rt *runTracker) (FileResult, *cardMaster) {
 	fr := FileResult{SourcePath: srcPath}
 	srcInfo, err := os.Stat(srcPath)
 	if err != nil {
@@ -239,6 +242,15 @@ func (e *Engine) ingestFileUpload(ctx context.Context, srcPath string, pass *upl
 
 	vars := e.buildTemplateVars(exif, srcPath, srcInfo.ModTime())
 	captureTimestamp := uploadCaptureTimestamp(exif, srcInfo.ModTime())
+	var priorMasterDir string
+	if master != nil {
+		masterVars := master.templateVars()
+		vars.destinationDir = masterVars.destinationDir
+		if vars.destinationDir != "" {
+			masterVars.destinationDir = ""
+			priorMasterDir = filepath.Dir(RenderPath(e.Ingest.PathTemplate, masterVars))
+		}
+	}
 	fr = e.uploadFile(ctx, fr, uploadItem{
 		srcPath:          srcPath,
 		info:             srcInfo,
@@ -246,6 +258,7 @@ func (e *Engine) ingestFileUpload(ctx context.Context, srcPath string, pass *upl
 		cameraModel:      cameraModel,
 		captureTimestamp: captureTimestamp,
 		vars:             vars,
+		priorMasterDir:   priorMasterDir,
 		pass:             pass,
 		rt:               rt,
 	})
@@ -263,6 +276,9 @@ func (e *Engine) ingestFileUpload(ctx context.Context, srcPath string, pass *upl
 	if fr.LocalPath != "" {
 		m.finalName = filepath.Base(fr.LocalPath)
 		m.localDir = filepath.Dir(fr.LocalPath)
+		if relDir, err := filepath.Rel(e.Ingest.LocalEditRoot, m.localDir); err == nil {
+			m.vars.destinationDir = relDir
+		}
 	}
 	return fr, m
 }
@@ -472,7 +488,7 @@ func (e *Engine) deferUploadCopy(ctx context.Context, fr FileResult, it uploadIt
 	return fr
 }
 
-// resolveDeferredUploadPath keeps attached sidecars beside their master
+// resolveDeferredUploadPath keeps attached sidecars and paired AAC beside their master
 // and gives different files that share a logical name separate copies.
 // The server still chooses the final upload paths.
 func (e *Engine) resolveDeferredUploadPath(it uploadItem, comparePath string) (string, bool) {
@@ -655,18 +671,22 @@ func removeEmptyUploadDirs(root, src, dst string) {
 // deferred this file: that pass left a verified local copy at the agent's
 // own rendered name, and the server may now have placed the node
 // elsewhere (a collision suffix, or a camera model it probed itself). The
-// earlier copy is moved to the server's path so the edit tree holds one
-// copy, not two -- but only when it holds exactly the uploaded bytes
-// (full BLAKE3 against wantHash, so an edited copy is never moved) and
-// nothing is at the server's path yet; a verified copy left behind is
-// logged at WARN. Returns the path the earlier copy was moved from, or ""
-// when nothing was moved (the earlier copy now sits at localPath).
+// sweep moves a matching earlier copy to the server's path only when its
+// full BLAKE3 matches the uploaded bytes and the destination is vacant.
+// If the destination is occupied, the verified candidate stays where it
+// is and the sweep logs a warning. Returns the source path of a successful
+// move, or "" when nothing was moved.
 //
-// The candidates are the names a deferred pass can have used: the card's
-// own base name (what deferUpload rendered) and, for a sidecar, the
-// master-derived upload name -- each unsuffixed and with the collision
-// suffixes (_2, _3, ...) ResolveDestination gives a copy whose name was
-// taken. The sweep Lstats each render and stops after a run of
+// Candidates are rendered with the current pass's template inputs, so
+// changes such as a different fallback capture date or camera model can
+// leave the earlier copy outside the sweep. Try the card's own base name
+// and, for a sidecar, the master-derived upload name. When following a
+// master, also render without its current directory override. For a
+// sidecar this render relies on sidecarTemplateVars retaining the master's
+// media type and metadata. For paired AAC, check the video's planned
+// directory as well. Check each candidate unsuffixed and with the
+// collision suffixes (_2, _3, ...) that ResolveDestination adds when a
+// name is taken. The sweep Lstats each render and stops after a run of
 // maxDeferredSuffixGap absent suffixes (a hand-deleted _2 doesn't hide a
 // live _3); only a regular file of the uploaded size is compared, against
 // the hash already in hand, so the card is not read again. Each comparison
@@ -675,12 +695,27 @@ func removeEmptyUploadDirs(root, src, dst string) {
 // checked (one large video may exceed the budget on its own), and once a
 // further check would overrun the budget the sweep stops with a WARN.
 func (e *Engine) moveDeferredCopy(ctx context.Context, it uploadItem, localPath, wantHash string, wantSize int64) (movedFrom string) {
-	names := []string{it.vars.OriginalName}
+	candidates := []TemplateVars{it.vars}
 	if it.uploadName != "" && it.uploadName != it.vars.OriginalName {
-		names = append(names, it.uploadName)
+		vars := it.vars
+		vars.OriginalName = it.uploadName
+		candidates = append(candidates, vars)
 	}
+	namedCandidates := candidates
+	if it.priorMasterDir != "" && it.priorMasterDir != it.vars.destinationDir {
+		vars := it.vars
+		vars.destinationDir = it.priorMasterDir
+		candidates = append(candidates, vars)
+	}
+	if it.vars.destinationDir != "" {
+		for _, vars := range namedCandidates {
+			vars.destinationDir = ""
+			candidates = append(candidates, vars)
+		}
+	}
+	checkedPaths := make(map[string]struct{})
 	var hashed int64
-	for _, name := range names {
+	for _, candidate := range candidates {
 		misses := 0
 		for counter := 1; counter <= maxCollisionSuffix; counter++ {
 			if ctx.Err() != nil {
@@ -690,8 +725,8 @@ func (e *Engine) moveDeferredCopy(ctx context.Context, it uploadItem, localPath,
 			if counter > 1 {
 				suffix = fmt.Sprintf("_%d", counter)
 			}
-			vars := it.vars
-			vars.OriginalName = SuffixedFilename(name, suffix)
+			vars := candidate
+			vars.OriginalName = SuffixedFilename(candidate.OriginalName, suffix)
 			prior := filepath.Join(e.Ingest.LocalEditRoot, RenderPath(e.Ingest.PathTemplate, vars))
 			if prior == localPath {
 				continue // placeLocalCopy keeps an identical file there
@@ -714,11 +749,16 @@ func (e *Engine) moveDeferredCopy(ctx context.Context, it uploadItem, localPath,
 			if !info.Mode().IsRegular() || info.Size() != wantSize {
 				continue
 			}
+			// A forced directory and the template can render the same path.
+			if _, checked := checkedPaths[prior]; checked {
+				continue
+			}
 			if budget := deferredSweepHashBudget.Load(); hashed > 0 && hashed+wantSize > budget {
 				slog.Warn("upload: stopped looking for an earlier deferred copy: hash budget spent; any copy not yet checked stays at its own name",
 					"local", localPath, "hashedBytes", hashed, "budgetBytes", budget, "next", prior)
 				return ""
 			}
+			checkedPaths[prior] = struct{}{}
 			hashed += wantSize
 			if vr, err := Verify(prior, wantHash, WithContext(ctx)); err != nil || !vr.Verified {
 				slog.Debug("upload: the file at the deferred name does not verify against the uploaded BLAKE3; leaving it in place",

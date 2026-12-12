@@ -59,7 +59,8 @@ func TestIngestCardStopsAtFileBoundary(t *testing.T) {
 	dir := t.TempDir()
 	cardRoot := filepath.Join(dir, "card")
 	writeUploadCardFile(t, cardRoot, "A.MP4", "video A", time.Time{})
-	writeUploadCardFile(t, cardRoot, "A.SRT", "telemetry A", time.Time{})
+	writeUploadCardFile(t, cardRoot, "A.MP4.xmp", "metadata A", time.Time{})
+	writeUploadCardFile(t, cardRoot, "A.AAC", "audio A", time.Time{})
 	writeUploadCardFile(t, cardRoot, "B.MP4", "video B", time.Time{})
 
 	ctx, stop := WithFileBoundaryCancel(context.Background())
@@ -80,19 +81,21 @@ func TestIngestCardStopsAtFileBoundary(t *testing.T) {
 	if res.Files[0].Err != nil || res.Files[0].EventID == "" {
 		t.Errorf("in-flight file = %+v, want it registered without error", res.Files[0])
 	}
-	if sidecar := res.Files[1]; filepath.Base(sidecar.SourcePath) != "A.SRT" || sidecar.Err != nil {
-		t.Errorf("second file = %+v, want A.SRT copied", sidecar)
+	if sidecar := res.Files[1]; filepath.Base(sidecar.SourcePath) != "A.MP4.xmp" || sidecar.Err != nil {
+		t.Errorf("second file = %+v, want A.MP4.xmp copied", sidecar)
 	}
 	for _, root := range []string{"local", "archive"} {
-		if got, err := os.ReadFile(filepath.Join(dir, root, "A.SRT")); string(got) != "telemetry A" || err != nil {
-			t.Errorf("%s A.SRT = %q, %v", root, got, err)
+		if got, err := os.ReadFile(filepath.Join(dir, root, "A.MP4.xmp")); string(got) != "metadata A" || err != nil {
+			t.Errorf("%s A.MP4.xmp = %q, %v", root, got, err)
 		}
 	}
 	if len(client.calls) != 1 {
 		t.Errorf("got %d registrations, want 1 -- no file after the stop may be processed", len(client.calls))
 	}
-	if _, statErr := os.Stat(filepath.Join(dir, "local", "B.MP4")); !os.IsNotExist(statErr) {
-		t.Errorf("B.MP4 was copied after the stop (stat err %v)", statErr)
+	for _, name := range []string{"A.AAC", "B.MP4"} {
+		if _, statErr := os.Stat(filepath.Join(dir, "local", name)); !os.IsNotExist(statErr) {
+			t.Errorf("%s was copied after the stop (stat err %v)", name, statErr)
+		}
 	}
 }
 

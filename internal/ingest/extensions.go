@@ -5,7 +5,7 @@ import (
 	"strings"
 )
 
-// videoExts/imageExts match branchDAM's extension sets for the
+// The video, image, and audio sets match branchDAM's extension sets for the
 // {media_type} naming token. Ingest also uses these sets for metadata
 // handling and to recognize Finder's duplicate names.
 var videoExts = map[string]bool{
@@ -22,12 +22,22 @@ var imageExts = map[string]bool{
 	"raf": true, "rw2": true, "orf": true, "pef": true, "srw": true,
 }
 
+var audioExts = map[string]bool{
+	"mp3": true, "wav": true, "flac": true, "m4a": true, "aac": true,
+	"ogg": true, "oga": true, "opus": true, "wma": true, "aif": true,
+	"aiff": true, "alac": true,
+}
+
 func isVideoExt(ext string) bool {
 	return videoExts[strings.ToLower(strings.TrimPrefix(ext, "."))]
 }
 
 func isImageExt(ext string) bool {
 	return imageExts[strings.ToLower(strings.TrimPrefix(ext, "."))]
+}
+
+func isAudioExt(ext string) bool {
+	return audioExts[strings.ToLower(strings.TrimPrefix(ext, "."))]
 }
 
 // extNoDot mirrors branchDAM's own pipeline.scan.go convention for
@@ -46,7 +56,7 @@ func isSidecarExt(ext string) bool {
 }
 
 func isKnownExt(ext string) bool {
-	return videoExts[ext] || imageExts[ext] || isSidecarExt(ext)
+	return videoExts[ext] || imageExts[ext] || audioExts[ext] || isSidecarExt(ext)
 }
 
 // splitCopySuffix recognizes Finder's space followed by ASCII digits.

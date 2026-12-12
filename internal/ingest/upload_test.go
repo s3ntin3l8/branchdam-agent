@@ -462,6 +462,70 @@ func TestUploadStreamSidecarStagesInItsMastersDirectory(t *testing.T) {
 	noAgentTemps(t, localRoot)
 }
 
+func TestUploadStreamPairedAACPlacement(t *testing.T) {
+	const video = "DJI_20260814061618_0027_D.MP4"
+	const audio = "DJI_20260814061618_0027_D.AAC"
+	const audioBytes = "audio bytes"
+	for _, mode := range []string{"server path", "no server path", "older deferred path"} {
+		t.Run(mode, func(t *testing.T) {
+			cardRoot, localRoot := t.TempDir(), t.TempDir()
+			videoTime := time.Date(2026, 8, 14, 6, 16, 18, 0, time.UTC)
+			writeUploadCardFile(t, cardRoot, video, "video bytes", videoTime)
+			writeUploadCardFile(t, cardRoot, audio, audioBytes, videoTime.AddDate(0, 0, 1))
+
+			u := &recordingUploader{relPath: func(o branchdam.UploadOptions) string {
+				if mode == "no server path" {
+					return ""
+				}
+				return "server/video/" + o.Filename
+			}}
+			e := newUploadEngine(u, localRoot)
+			e.Ingest.PathTemplate = "{media_type}/{yyyy}-{mm}-{dd}/{original_name}"
+			e.Ingest.PauseUploadOnMetered = true
+			e.IsMetered = func() (bool, error) { return true, nil }
+
+			wantDir := filepath.Join(localRoot, "video", "2026-08-14")
+			res, err := e.IngestCard(context.Background(), cardRoot)
+			if err != nil || len(res.Files) != 2 {
+				t.Fatalf("metered IngestCard: %d files, error %v", len(res.Files), err)
+			}
+			for _, fr := range res.Files {
+				if fr.Err != nil || !fr.Deferred || filepath.Dir(fr.LocalPath) != wantDir {
+					t.Fatalf("%s: local path %q, deferred %v, error %v", fr.SourcePath, fr.LocalPath, fr.Deferred, fr.Err)
+				}
+			}
+			prior := filepath.Join(wantDir, audio)
+			if mode == "older deferred path" {
+				older := filepath.Join(localRoot, "audio", "2026-08-15", audio)
+				if err := moveNoClobber(prior, older); err != nil {
+					t.Fatal(err)
+				}
+				prior = older
+			}
+
+			e.IsMetered = func() (bool, error) { return false, nil }
+			res, err = e.IngestCard(context.Background(), cardRoot)
+			if err != nil {
+				t.Fatalf("unmetered IngestCard: %v", err)
+			}
+			assertUploadCardOrder(t, cardRoot, res, u, []string{video, audio}, []string{video, audio})
+			if mode != "no server path" {
+				wantDir = filepath.Join(localRoot, "server", "video")
+			}
+			want := filepath.Join(wantDir, audio)
+			if b, err := os.ReadFile(want); err != nil || string(b) != audioBytes {
+				t.Errorf("AAC at %s = %q, %v", want, b, err)
+			}
+			if prior != want {
+				if _, err := os.Stat(prior); !errors.Is(err, fs.ErrNotExist) {
+					t.Errorf("earlier AAC copy at %s was left behind: stat error %v", prior, err)
+				}
+			}
+			noAgentTemps(t, localRoot)
+		})
+	}
+}
+
 // TestUploadStreamReinsertMovesTheDeferredCopy: a metered pass left the
 // copy at the agent's own name; when the server then places the node
 // elsewhere, the re-insert moves that copy there instead of leaving two
@@ -540,56 +604,59 @@ func TestUploadStreamReinsertMovesTheDeferredCopy(t *testing.T) {
 	}
 }
 
-// TestUploadStreamReinsertMovesADeferredSidecar: when the server suffixes
-// the master, its sidecar is uploaded under the master's new stem; the
-// sidecar's deferred copy (named after the card file) is still found and
-// moved, so no stale sidecar is left next to the master's new name.
+// TestUploadStreamReinsertMovesADeferredSidecar checks that the held
+// sidecar is moved from the agent's rendered path when the server renames
+// its master or places it in a different directory.
 func TestUploadStreamReinsertMovesADeferredSidecar(t *testing.T) {
-	dir := t.TempDir()
-	cardRoot := filepath.Join(dir, "card")
-	localRoot := filepath.Join(dir, "local")
-	writeUploadCardFile(t, cardRoot, "IMG_0001.JPG", "jpeg bytes", time.Time{})
-	writeUploadCardFile(t, cardRoot, "IMG_0001.xmp", "<xmp/>", time.Time{})
+	for _, serverDir := range []string{"2026", "server/photo/2026"} {
+		t.Run(serverDir, func(t *testing.T) {
+			dir := t.TempDir()
+			cardRoot := filepath.Join(dir, "card")
+			localRoot := filepath.Join(dir, "local")
+			writeUploadCardFile(t, cardRoot, "IMG_0001.JPG", "jpeg bytes", time.Time{})
+			writeUploadCardFile(t, cardRoot, "IMG_0001.xmp", "<xmp/>", time.Time{})
 
-	u := &recordingUploader{relPath: func(o branchdam.UploadOptions) string {
-		if o.Filename == "IMG_0001.JPG" {
-			return "2026/IMG_0001_2.JPG"
-		}
-		return "2026/" + o.Filename
-	}}
-	e := newUploadEngine(u, localRoot)
-	e.Ingest.PauseUploadOnMetered = true
-	e.IsMetered = func() (bool, error) { return true, nil }
-	if _, err := e.IngestCard(context.Background(), cardRoot); err != nil {
-		t.Fatalf("metered IngestCard: %v", err)
-	}
-	for _, name := range []string{"IMG_0001.JPG", "IMG_0001.xmp"} {
-		if _, err := os.Stat(filepath.Join(localRoot, "2026", name)); err != nil {
-			t.Fatalf("deferred copy %s: %v", name, err)
-		}
-	}
+			u := &recordingUploader{relPath: func(o branchdam.UploadOptions) string {
+				if o.Filename == "IMG_0001.JPG" {
+					return serverDir + "/IMG_0001_2.JPG"
+				}
+				return serverDir + "/" + o.Filename
+			}}
+			e := newUploadEngine(u, localRoot)
+			e.Ingest.PauseUploadOnMetered = true
+			e.IsMetered = func() (bool, error) { return true, nil }
+			if _, err := e.IngestCard(context.Background(), cardRoot); err != nil {
+				t.Fatalf("metered IngestCard: %v", err)
+			}
+			for _, name := range []string{"IMG_0001.JPG", "IMG_0001.xmp"} {
+				if _, err := os.Stat(filepath.Join(localRoot, "2026", name)); err != nil {
+					t.Fatalf("deferred copy %s: %v", name, err)
+				}
+			}
 
-	e.IsMetered = func() (bool, error) { return false, nil }
-	res, err := e.IngestCard(context.Background(), cardRoot)
-	if err != nil {
-		t.Fatalf("unmetered IngestCard: %v", err)
+			e.IsMetered = func() (bool, error) { return false, nil }
+			res, err := e.IngestCard(context.Background(), cardRoot)
+			if err != nil {
+				t.Fatalf("unmetered IngestCard: %v", err)
+			}
+			for _, fr := range res.Files {
+				if fr.Err != nil {
+					t.Fatalf("%s: %v", fr.SourcePath, fr.Err)
+				}
+			}
+			for _, name := range []string{"IMG_0001_2.JPG", "IMG_0001_2.xmp"} {
+				if _, err := os.Stat(filepath.Join(localRoot, serverDir, name)); err != nil {
+					t.Errorf("copy at the server's path %s: %v", name, err)
+				}
+			}
+			for _, name := range []string{"IMG_0001.JPG", "IMG_0001.xmp"} {
+				if _, err := os.Stat(filepath.Join(localRoot, "2026", name)); !errors.Is(err, fs.ErrNotExist) {
+					t.Errorf("deferred copy %s still at its own name (err %v); want it moved", name, err)
+				}
+			}
+			noAgentTemps(t, localRoot)
+		})
 	}
-	for _, fr := range res.Files {
-		if fr.Err != nil {
-			t.Fatalf("%s: %v", fr.SourcePath, fr.Err)
-		}
-	}
-	for _, name := range []string{"IMG_0001_2.JPG", "IMG_0001_2.xmp"} {
-		if _, err := os.Stat(filepath.Join(localRoot, "2026", name)); err != nil {
-			t.Errorf("copy at the server's path %s: %v", name, err)
-		}
-	}
-	for _, name := range []string{"IMG_0001.JPG", "IMG_0001.xmp"} {
-		if _, err := os.Stat(filepath.Join(localRoot, "2026", name)); !errors.Is(err, fs.ErrNotExist) {
-			t.Errorf("deferred copy %s still at its own name (err %v); want it moved", name, err)
-		}
-	}
-	noAgentTemps(t, localRoot)
 }
 
 // TestUploadStreamReinsertMovesASuffixedDeferredCopy: when the metered

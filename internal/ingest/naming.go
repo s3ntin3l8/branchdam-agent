@@ -26,11 +26,11 @@ type TemplateVars struct {
 	CapturedAt   time.Time // falls back to mtime from 1990 onward, then ingest time
 	CameraMake   string    // falls back to "unknown_make" when empty
 	CameraModel  string    // falls back to "unknown_camera" when empty (EXIF absent, or no exiftool)
-	MediaType    string    // "video", "photo", or "other"
+	MediaType    string    // "video", "photo", "audio", or "other"
 	LensModel    string    // falls back to "unknown_lens" when empty
 	OriginalName string    // the source file's logical base name
 
-	// A master's resolved relative directory, reused when naming a sidecar.
+	// A master's resolved relative directory, reused by sidecars and paired AAC.
 	destinationDir string
 }
 
@@ -54,6 +54,8 @@ func (e *Engine) buildTemplateVars(exif *ExifResult, srcPath string, modTime tim
 		vars.MediaType = "video"
 	case isImageExt(ext):
 		vars.MediaType = "photo"
+	case isAudioExt(ext):
+		vars.MediaType = "audio"
 	}
 	captured, ok := sourceCaptureTime(exif, modTime)
 	if !ok {
@@ -158,7 +160,7 @@ func sanitizeSegment(s string) string {
 // runs filepath.Clean on each token and falls back to "_" when the
 // cleaned segment would be ".", "..", or would still contain a literal
 // ".." substring (issue #99). When destinationDir is set, the rendered
-// basename is placed in that directory so sidecars follow their master.
+// basename is placed in that directory so sidecars and paired AAC follow their master.
 func RenderPath(tpl string, vars TemplateVars) string {
 	if tpl == "" {
 		tpl = DefaultPathTemplate
