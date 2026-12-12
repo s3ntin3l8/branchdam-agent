@@ -387,7 +387,8 @@ type CatalogSyncConfig struct {
 	Enabled bool `yaml:"enabled"`
 	// CatalogPath is the third-party application's catalog file this
 	// integration reads read-only. Must not contain '?' or '#' -- see
-	// Validate().
+	// Validate() -- except for applephotos, whose reader percent-escapes
+	// the path into its file: URI.
 	CatalogPath string `yaml:"catalogPath"`
 	// DryRun, when true, resolves and logs what a sync pass would emit
 	// without contacting the server at all. Defaults to true (see

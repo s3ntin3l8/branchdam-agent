@@ -1308,6 +1308,11 @@ function integrationIssues(iv, settings) {
   // through the node index (its builder's Ready checks Enabled only).
   if (iv.Unsupported) return ["isn't available on this computer, so it never syncs"];
   if (iv.ID === "applephotos") {
+    // Its builder's Ready also waits for the server config: even a dry run
+    // asks branchDAM which files it already has.
+    if (!settings.ServerBaseURL || !settings.ServerAPIKeySet || !settings.AgentID) {
+      return ["needs the server address, API key and agent ID set first"];
+    }
     return iv.DryRun ? ["dry run is on, so nothing is being written to branchDAM yet"] : [];
   }
   if (!isResolveAutoDetect && !iv.CatalogPathSet && !iv.CatalogPath) {

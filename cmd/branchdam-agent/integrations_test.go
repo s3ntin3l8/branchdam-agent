@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/s3ntin3l8/branchdam-agent/internal/applephotos"
 	"github.com/s3ntin3l8/branchdam-agent/internal/branchdam"
 	"github.com/s3ntin3l8/branchdam-agent/internal/config"
 	"github.com/s3ntin3l8/branchdam-agent/internal/tray"
@@ -314,23 +315,31 @@ func TestStartPeriodicVarIdlesOnNonPositiveInterval(t *testing.T) {
 	}
 }
 
-// Apple Photos resolves both ends by content, so Enabled alone registers
-// it: no catalog path (the default library) and no node index, live or dry.
+// Apple Photos resolves both ends by content, so it needs no catalog path
+// (the default library) and no node index, live or dry -- but it does need
+// the server config, because even a dry run calls check-content.
 func TestBuildIntegrationDepsApplePhotosReadiness(t *testing.T) {
 	stubApplePhotosSupported(t, true)
 	client := branchdam.New("http://localhost:8080", "0123456789abcdef0123456789abcdef")
+	server := config.ServerConfig{BaseURL: "http://localhost:8080", APIKey: "0123456789abcdef0123456789abcdef"}
 	cases := []struct {
-		name string
-		cfg  config.CatalogSyncConfig
-		want bool
+		name     string
+		cfg      config.CatalogSyncConfig
+		noServer bool
+		want     bool
 	}{
-		{"disabled", config.CatalogSyncConfig{}, false},
-		{"enabled, dry run, default library", config.CatalogSyncConfig{Enabled: true, DryRun: true}, true},
-		{"enabled, live, no node index", config.CatalogSyncConfig{Enabled: true}, true},
+		{"disabled", config.CatalogSyncConfig{}, false, false},
+		{"enabled, dry run, default library", config.CatalogSyncConfig{Enabled: true, DryRun: true}, false, true},
+		{"enabled, live, no node index", config.CatalogSyncConfig{Enabled: true}, false, true},
+		{"enabled, dry run, no server config", config.CatalogSyncConfig{Enabled: true, DryRun: true}, true, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			deps, _ := buildIntegrationDeps(config.Config{Integrations: config.IntegrationsConfig{ApplePhotos: tc.cfg}}, client)
+			cfg := config.Config{AgentID: "agent-1", Server: server, Integrations: config.IntegrationsConfig{ApplePhotos: tc.cfg}}
+			if tc.noServer {
+				cfg.Server = config.ServerConfig{}
+			}
+			deps, _ := buildIntegrationDeps(cfg, client)
 			s, got := deps[tray.IntegrationApplePhotos]
 			if got != tc.want {
 				t.Fatalf("registered = %v, want %v", got, tc.want)
@@ -420,5 +429,26 @@ func TestApplePhotosPassTimeoutAboveSettingsMax(t *testing.T) {
 	l, _ := builderFor(tray.IntegrationLuminar)
 	if got := l.passTimeout(); got != integrationSyncTimeout {
 		t.Errorf("luminar passTimeout = %v, want integrationSyncTimeout", got)
+	}
+}
+
+// Every applephotos.Stats bucket lands in exactly one of Emitted, Skipped
+// or Errors, so a new Stats bucket that the fold misses fails here.
+func TestApplePhotosSummaryAccountsEveryBucket(t *testing.T) {
+	st := applephotos.Stats{
+		EditedAssets: 28, OriginalMissing: 1, RenderMissing: 2, RenderAmbiguous: 3,
+		OriginalUnresolved: 4, RenderUnresolved: 5, Emitted: 6, Errors: 7,
+		LivePhotos: 77, LiveStillMissing: 8, LiveVideoRowCount: 9, LiveVideoMissing: 10,
+		LiveStillUnresolved: 11, LiveVideoUnresolved: 12, LiveEmitted: 13, LiveErrors: 14,
+	}
+	if st.Accounted() != st.EditedAssets || st.LiveAccounted() != st.LivePhotos {
+		t.Fatalf("fixture is not fully accounted: %d/%d, %d/%d", st.Accounted(), st.EditedAssets, st.LiveAccounted(), st.LivePhotos)
+	}
+	sum := applePhotosSummary(st, true)
+	if sum.PairsFound != sum.Emitted+sum.Skipped+sum.Errors {
+		t.Errorf("PairsFound %d != Emitted %d + Skipped %d + Errors %d", sum.PairsFound, sum.Emitted, sum.Skipped, sum.Errors)
+	}
+	if sum.PairsFound != 105 || sum.Emitted != 19 || sum.Errors != 21 || !sum.DryRun {
+		t.Errorf("summary = %+v", sum)
 	}
 }

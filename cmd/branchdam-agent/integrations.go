@@ -282,8 +282,10 @@ var integrationBuilders = []IntegrationBuilder{
 		// Enabled is enough: an empty catalogPath means the default
 		// library, and both ends resolve by content (check-content), so
 		// no node index is needed in either mode.
+		// Unlike the catalog readers, this syncer calls the server even in
+		// a dry run (check-content), so it waits for the server config too.
 		Ready: func(cfg config.Config) bool {
-			return cfg.Integrations.ApplePhotos.Enabled && !applePhotosUnsupported()
+			return cfg.Integrations.ApplePhotos.Enabled && !applePhotosUnsupported() && serverConfigured(cfg)
 		},
 		// A closure, not the var itself, so a test stub of the var applies.
 		Unsupported: func() bool { return applePhotosUnsupported() },
