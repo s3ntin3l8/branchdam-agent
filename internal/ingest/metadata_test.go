@@ -2,6 +2,7 @@ package ingest
 
 import (
 	"context"
+	"encoding/json"
 	"image"
 	"image/color"
 	"image/jpeg"
@@ -9,9 +10,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/s3ntin3l8/branchdam-agent/internal/config"
 )
 
 func TestCapturedAt(t *testing.T) {
@@ -26,6 +31,7 @@ func TestCapturedAt(t *testing.T) {
 			row: map[string]any{
 				"Composite:SubSecDateTimeOriginal": "2024:03:20 12:59:17-04:00",
 				"EXIF:DateTimeOriginal":            "2020:01:01 00:00:00",
+				"EXIF:OffsetTimeOriginal":          "+01:00",
 			},
 			want: timePtr(time.Date(2024, 3, 20, 12, 59, 17, 0, time.FixedZone("", -4*3600))),
 		},
@@ -34,13 +40,101 @@ func TestCapturedAt(t *testing.T) {
 			row: map[string]any{
 				"EXIF:DateTimeOriginal":   "2024:03:20 12:59:17",
 				"EXIF:OffsetTimeOriginal": "-04:00",
+				"XML:CreationDateValue":   "2020-01-01T00:00:00Z",
 			},
 			want: timePtr(time.Date(2024, 3, 20, 12, 59, 17, 0, time.FixedZone("", -4*3600))),
+		},
+		{
+			name: "Sony XML wins over QuickTime CreationDate",
+			row: map[string]any{
+				"XML:CreationDateValue":  "2024-03-20T12:59:17.125Z",
+				"QuickTime:CreationDate": "2020:01:01 00:00:00+00:00",
+			},
+			want: timePtr(time.Date(2024, 3, 20, 12, 59, 17, 125000000, utc)),
+		},
+		{
+			name: "QuickTime CreationDate wins over Keys",
+			row: map[string]any{
+				"QuickTime:CreationDate": "2024:03:20 12:59:17Z",
+				"Keys:CreationDate":      "2020:01:01 00:00:00+00:00",
+			},
+			want: timePtr(time.Date(2024, 3, 20, 12, 59, 17, 0, utc)),
+		},
+		{
+			name: "Keys CreationDate requires an offset and wins over XMP",
+			row: map[string]any{
+				"QuickTime:CreationDate": "2020:01:01 00:00:00",
+				"Keys:CreationDate":      "2024:03:20 12:59:17-04:00",
+				"XMP:DateTimeOriginal":   "2020:01:01 00:00:00",
+			},
+			want: timePtr(time.Date(2024, 3, 20, 16, 59, 17, 0, utc)),
+		},
+		{
+			name: "XMP with an offset wins over XMP-exif",
+			row: map[string]any{
+				"XMP:DateTimeOriginal":      "2024-03-20T12:59:17+04:00",
+				"XMP-exif:DateTimeOriginal": "2020:01:01 00:00:00",
+			},
+			want: timePtr(time.Date(2024, 3, 20, 8, 59, 17, 0, utc)),
+		},
+		{
+			name: "XMP-exif without offset wins over bare EXIF",
+			row: map[string]any{
+				"XMP-exif:DateTimeOriginal": "2024-03-20T12:59:17",
+				"EXIF:DateTimeOriginal":     "2020:01:01 00:00:00",
+			},
+			want: timePtr(time.Date(2024, 3, 20, 12, 59, 17, 0, utc)),
 		},
 		{
 			name: "falls back to bare DateTimeOriginal parsed as UTC",
 			row: map[string]any{
 				"EXIF:DateTimeOriginal": "2024:03:20 12:59:17",
+				"QuickTime:CreateDate":  "2020:01:01 00:00:00",
+			},
+			want: timePtr(time.Date(2024, 3, 20, 12, 59, 17, 0, utc)),
+		},
+		{
+			name: "DJI video with only CreateDate",
+			row:  map[string]any{"QuickTime:CreateDate": "2024:03:20 12:59:17"},
+			want: timePtr(time.Date(2024, 3, 20, 12, 59, 17, 0, utc)),
+		},
+		{
+			name: "zero QuickTime date is ignored",
+			row:  map[string]any{"QuickTime:CreateDate": "0000:00:00 00:00:00"},
+		},
+		{
+			name: "pre-1990 CreateDate falls through to MediaCreateDate in UTC",
+			row: map[string]any{
+				"QuickTime:CreateDate":      "1989:12:31 23:59:59",
+				"QuickTime:MediaCreateDate": "2024:03:20 12:59:17-04:00",
+			},
+			want: timePtr(time.Date(2024, 3, 20, 16, 59, 17, 0, utc)),
+		},
+		{
+			name: "Android version applies rounded duration to CreateDate",
+			row: map[string]any{
+				"QuickTime:CreateDate":      "2024:03:20 12:59:17",
+				"QuickTime:MediaCreateDate": "2020:01:01 00:00:00",
+				"QuickTime:AndroidVersion":  "14",
+				"QuickTime:Duration":        10.6,
+			},
+			want: timePtr(time.Date(2024, 3, 20, 12, 59, 6, 0, utc)),
+		},
+		{
+			name: "Android model applies a duration of exactly seven days",
+			row: map[string]any{
+				"QuickTime:MediaCreateDate": "2024:03:20 12:59:17",
+				"QuickTime:AndroidModel":    "Pixel",
+				"QuickTime:Duration":        "604800 s",
+			},
+			want: timePtr(time.Date(2024, 3, 13, 12, 59, 17, 0, utc)),
+		},
+		{
+			name: "Android duration over seven days is ignored",
+			row: map[string]any{
+				"QuickTime:CreateDate":   "2024:03:20 12:59:17",
+				"QuickTime:AndroidModel": "Pixel",
+				"QuickTime:Duration":     604801.0,
 			},
 			want: timePtr(time.Date(2024, 3, 20, 12, 59, 17, 0, utc)),
 		},
@@ -60,6 +154,77 @@ func TestCapturedAt(t *testing.T) {
 				t.Errorf("capturedAt() = %v, want %v", got, c.want)
 			}
 		})
+	}
+}
+
+func TestExiftoolArgsReadOnly(t *testing.T) {
+	for _, path := range []string{"clip.mp4", "-EXIF:Model=changed"} {
+		want := []string{"-j", "-n", "-G", "-api", "LargeFileSupport=1"}
+		if strings.HasPrefix(path, "-") {
+			want = append(want, "--")
+		}
+		want = append(want, path)
+		if got := exiftoolArgs(path); !slices.Equal(got, want) {
+			t.Errorf("exiftoolArgs(%q) = %q, want %q", path, got, want)
+		}
+	}
+}
+
+func TestEngineExiftoolDiscovery(t *testing.T) {
+	t.Setenv("PATH", "")
+	original := exiftoolFallbackPaths
+	t.Cleanup(func() { exiftoolFallbackPaths = original })
+
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "exiftool")
+	if runtime.GOOS == "windows" {
+		bin += ".exe"
+	}
+	if err := os.WriteFile(bin, []byte("fake executable"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	missing := filepath.Join(dir, "missing")
+	directory := filepath.Join(dir, "directory.exe")
+	if err := os.Mkdir(directory, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	exiftoolFallbackPaths = []string{missing, directory, bin}
+	if path, err := LookExiftool(missing); err == nil || path != "" {
+		t.Fatalf("explicitly configured missing path resolved to %q, err = %v", path, err)
+	}
+
+	logs := captureSlog(t)
+	e := NewEngine(nil, "", config.IngestConfig{}, nil)
+	t.Cleanup(e.Close)
+	if !e.Exiftool.HasExiftool() || e.Exiftool.Path() != bin {
+		t.Fatalf("exiftool path = %q, want %q", e.Exiftool.Path(), bin)
+	}
+	var entry map[string]any
+	if err := json.Unmarshal(logs.Bytes(), &entry); err != nil {
+		t.Fatal(err)
+	}
+	if entry["level"] != "INFO" || entry["path"] != bin {
+		t.Errorf("exiftool selection log = %v", entry)
+	}
+
+	logs.Reset()
+	exiftoolFallbackPaths = []string{missing}
+	unavailable := NewEngine(nil, "", config.IngestConfig{}, nil)
+	t.Cleanup(unavailable.Close)
+	if unavailable.Exiftool.HasExiftool() {
+		t.Fatal("found exiftool with an empty PATH and no executable fallback")
+	}
+	for range 2 {
+		if got := unavailable.readExif(context.Background(), "clip.mp4"); got != nil {
+			t.Fatalf("metadata without exiftool = %+v", got)
+		}
+	}
+	entry = nil
+	if err := json.Unmarshal(logs.Bytes(), &entry); err != nil {
+		t.Fatalf("expected one warning log entry: %v\n%s", err, logs)
+	}
+	if msg, _ := entry["msg"].(string); entry["level"] != "WARN" || !strings.Contains(msg, "file modification times") {
+		t.Errorf("exiftool unavailable log = %v", entry)
 	}
 }
 

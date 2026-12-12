@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
+	"os"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -41,16 +43,15 @@ type ExifResult struct {
 	GPSLongitude *float64
 }
 
-// exiftoolArgs is the same fixed allowlist flags as branchDAM's
-// probe.exiftoolArgs -- JSON output, grouped tag names, numeric values --
-// plus a "--" path-injection guard, added only when path actually needs it
-// (see exiftool.NeedsSeparator: an unconditional "--" would be safe for a
-// one-shot fork but permanently wedges a pooled -stay_open process).
+// exiftoolArgs uses read-only flags for JSON, grouped tag names, numeric
+// values, and large QuickTime atoms. The path separator is only for one-shot
+// forks (see exiftool.NeedsSeparator), since it wedges a stay-open process.
 func exiftoolArgs(path string) []string {
+	args := []string{"-j", "-n", "-G", "-api", "LargeFileSupport=1"}
 	if exiftool.NeedsSeparator(path) {
-		return []string{"-j", "-n", "-G", "--", path}
+		args = append(args, "--")
 	}
-	return []string{"-j", "-n", "-G", path}
+	return append(args, path)
 }
 
 // sidecarPath looks for an XMP sidecar with the same logical stem.
@@ -82,34 +83,151 @@ func mergeSidecarRow(row, sidecar map[string]any) {
 	}
 }
 
-// exifTimeLayout/exifTimeLayoutNoOffset/capturedAt are ported verbatim from
-// probe.go, including parsing an offset-less DateTimeOriginal as UTC (Go's
-// default for an unzoned layout) -- getting this "wrong" relative to local
-// time is required for parity with the server, which does the same thing.
-const (
-	exifTimeLayout         = "2006:01:02 15:04:05-07:00"
-	exifTimeLayoutNoOffset = "2006:01:02 15:04:05"
-)
+// Capture date parsing follows branchDAM's internal/probe, including
+// Go's UTC interpretation of dates without a zone.
+const exifTimeLayout = "2006:01:02 15:04:05Z07:00"
 
+// exifTimeLayoutNoOffset is used when a tag carries no UTC offset.
+const exifTimeLayoutNoOffset = "2006:01:02 15:04:05"
+
+const isoTimeLayoutNoOffset = "2006-01-02T15:04:05"
+
+func parseExifOffsetTime(s string) (time.Time, bool) {
+	if t, err := time.Parse(exifTimeLayout, s); err == nil {
+		return t, true
+	}
+	if t, err := time.Parse(time.RFC3339Nano, s); err == nil {
+		return t, true
+	}
+	return time.Time{}, false
+}
+
+func parseExifLocalTime(s string) (time.Time, bool) {
+	if t, err := time.Parse(exifTimeLayoutNoOffset, s); err == nil {
+		return t, true
+	}
+	if t, err := time.Parse(isoTimeLayoutNoOffset, s); err == nil {
+		return t, true
+	}
+	return time.Time{}, false
+}
+
+func parseQuickTimeUTCTime(s string) (time.Time, bool) {
+	if t, ok := parseExifLocalTime(s); ok {
+		return t, true
+	}
+	if t, ok := parseExifOffsetTime(s); ok {
+		return t.UTC(), true
+	}
+	return time.Time{}, false
+}
+
+func isAndroidVideo(row map[string]any) bool {
+	return valString(row, "QuickTime:AndroidVersion") != "" || valString(row, "QuickTime:AndroidModel") != ""
+}
+
+func valDurationSeconds(row map[string]any, key string) (float64, bool) {
+	v, ok := row[key]
+	if !ok || v == nil {
+		return 0, false
+	}
+	var dur float64
+	switch t := v.(type) {
+	case float64:
+		dur = t
+	case int:
+		dur = float64(t)
+	case int64:
+		dur = float64(t)
+	case string:
+		s := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(t), "s"))
+		f, err := strconv.ParseFloat(s, 64)
+		if err != nil {
+			return 0, false
+		}
+		dur = f
+	default:
+		return 0, false
+	}
+	if math.IsNaN(dur) || math.IsInf(dur, 0) {
+		return 0, false
+	}
+	return dur, true
+}
+
+// maxPlausibleVideoDurationSeconds bounds QuickTime:Duration before
+// subtracting it from an Android video's end-of-recording CreateDate.
+// Corrupt mvhd headers can report huge durations that would overflow
+// time.Duration or shift the timestamp by decades.
+const maxPlausibleVideoDurationSeconds = 7 * 24 * 60 * 60
+
+// capturedAt uses the server's tag precedence and Android duration correction.
 func capturedAt(row map[string]any) *time.Time {
+	// 1. Composite:SubSecDateTimeOriginal already combines DateTimeOriginal and
+	// OffsetTimeOriginal (and sub-seconds, when present) into one string.
 	if s := valString(row, "Composite:SubSecDateTimeOriginal"); s != "" {
-		if t, err := time.Parse(exifTimeLayout, s); err == nil {
+		if t, ok := parseExifOffsetTime(s); ok {
 			return &t
 		}
 	}
 
+	// 2. EXIF:DateTimeOriginal + EXIF:OffsetTimeOriginal.
 	dto := valString(row, "EXIF:DateTimeOriginal")
-	if dto == "" {
-		return nil
+	if dto != "" {
+		if offset := valString(row, "EXIF:OffsetTimeOriginal"); offset != "" {
+			if t, ok := parseExifOffsetTime(dto + offset); ok {
+				return &t
+			}
+		}
 	}
-	if offset := valString(row, "EXIF:OffsetTimeOriginal"); offset != "" {
-		if t, err := time.Parse(exifTimeLayout, dto+offset); err == nil {
+
+	// 3. Sony XAVC NRT XML (XML:CreationDateValue) and Apple QuickTime/Keys
+	// CreationDate (both carry an explicit offset).
+	for _, key := range []string{"XML:CreationDateValue", "QuickTime:CreationDate", "Keys:CreationDate"} {
+		if s := valString(row, key); s != "" {
+			if t, ok := parseExifOffsetTime(s); ok {
+				return &t
+			}
+		}
+	}
+
+	// 4. XMP:DateTimeOriginal / XMP-exif:DateTimeOriginal (offset if present).
+	for _, key := range []string{"XMP:DateTimeOriginal", "XMP-exif:DateTimeOriginal"} {
+		if s := valString(row, key); s != "" {
+			if t, ok := parseExifOffsetTime(s); ok {
+				return &t
+			}
+			if t, ok := parseExifLocalTime(s); ok {
+				return &t
+			}
+		}
+	}
+
+	// 5. EXIF:DateTimeOriginal without an offset (UTC fallback until zone resolution).
+	if dto != "" {
+		if t, ok := parseExifLocalTime(dto); ok {
 			return &t
 		}
 	}
-	if t, err := time.Parse(exifTimeLayoutNoOffset, dto); err == nil {
+
+	// 6. QuickTime:CreateDate, falling back to QuickTime:MediaCreateDate, as UTC.
+	for _, key := range []string{"QuickTime:CreateDate", "QuickTime:MediaCreateDate"} {
+		s := valString(row, key)
+		if s == "" || s == "0000:00:00 00:00:00" {
+			continue
+		}
+		t, ok := parseQuickTimeUTCTime(s)
+		if !ok || t.Year() < earliestFileTimeYear {
+			continue
+		}
+		if isAndroidVideo(row) {
+			if dur, ok := valDurationSeconds(row, "QuickTime:Duration"); ok && dur > 0 && dur <= maxPlausibleVideoDurationSeconds {
+				t = t.Add(-time.Duration(math.Round(dur)) * time.Second)
+			}
+		}
 		return &t
 	}
+
 	return nil
 }
 
@@ -189,35 +307,42 @@ type Exiftool struct {
 	pool *exiftool.Pool
 }
 
-// NewExiftool resolves exiftool via exec.LookPath. A missing binary is not
-// an error here -- HasExiftool tells callers to skip metadata extraction
-// and fall back to fast_hash-only indexing, matching probe.go's own
-// graceful-skip contract.
-func NewExiftool() *Exiftool {
+// Finder-launched macOS apps have a minimal PATH that omits Homebrew.
+var exiftoolFallbackPaths = []string{"/opt/homebrew/bin/exiftool", "/usr/local/bin/exiftool"}
+
+// LookExiftool resolves a configured executable, or searches PATH and then
+// the standard Homebrew locations when configuredPath is empty.
+func LookExiftool(configuredPath string) (string, error) {
+	if configuredPath != "" {
+		return exec.LookPath(configuredPath)
+	}
 	path, err := exec.LookPath("exiftool")
-	if err != nil {
-		return &Exiftool{}
+	if err == nil {
+		return path, nil
 	}
-	return newExiftoolAtResolvedPath(path)
+	for _, candidate := range exiftoolFallbackPaths {
+		path, err := exec.LookPath(candidate)
+		if err != nil {
+			continue
+		}
+		if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() {
+			return path, nil
+		}
+	}
+	return "", err
 }
 
-// NewExiftoolAt builds an Exiftool bound to configuredPath (e.g.
-// config.IngestConfig.ExiftoolPath). A bare command name is resolved
-// through PATH via exec.LookPath, same as NewExiftool; an absolute path is
-// used as-is if it exists and is executable. An empty configuredPath falls
-// back to NewExiftool's own PATH discovery.
+// NewExiftool resolves exiftool via PATH, then the Homebrew locations.
+func NewExiftool() *Exiftool {
+	return NewExiftoolAt("")
+}
+
+// NewExiftoolAt creates a pool for the executable resolved by LookExiftool.
 func NewExiftoolAt(configuredPath string) *Exiftool {
-	if configuredPath == "" {
-		return NewExiftool()
-	}
-	path, err := exec.LookPath(configuredPath)
+	path, err := LookExiftool(configuredPath)
 	if err != nil {
 		return &Exiftool{}
 	}
-	return newExiftoolAtResolvedPath(path)
-}
-
-func newExiftoolAtResolvedPath(path string) *Exiftool {
 	return &Exiftool{path: path, pool: exiftool.NewPool(path)}
 }
 

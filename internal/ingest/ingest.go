@@ -185,6 +185,11 @@ func NewEngine(client nodeCreator, agentID string, ingestCfg config.IngestConfig
 		},
 		IsMetered: netgate.IsMetered,
 	}
+	if e.Exiftool.HasExiftool() {
+		slog.Info("ingest: using exiftool", "path", e.Exiftool.Path())
+	} else {
+		slog.Warn("ingest: exiftool unavailable; capture dates come from file modification times or ingest time")
+	}
 	if u, ok := client.(uploader); ok {
 		e.Uploader = u
 	}
@@ -394,10 +399,10 @@ func (e *Engine) ingestFile(ctx context.Context, srcPath string, master *cardMas
 	var exif *ExifResult
 	var vars TemplateVars
 	if fr.IsSidecar {
-		vars = sidecarTemplateVars(srcPath, srcInfo.ModTime(), master)
+		vars = e.sidecarTemplateVars(srcPath, srcInfo.ModTime(), master)
 	} else {
 		exif = e.readExif(ctx, srcPath)
-		vars = buildTemplateVars(exif, srcPath, srcInfo.ModTime())
+		vars = e.buildTemplateVars(exif, srcPath, srcInfo.ModTime())
 		self = &cardMaster{vars: vars}
 	}
 	fr.Exif = exif

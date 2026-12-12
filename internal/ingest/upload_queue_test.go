@@ -297,6 +297,57 @@ func TestDrainUploadsAQueuedDeferralWithoutTheCard(t *testing.T) {
 	}
 }
 
+func TestDrainUploadRemovesOnlyEmptySourceDirectories(t *testing.T) {
+	for _, tc := range []struct {
+		name, staging string
+		sibling       bool
+	}{
+		{name: "empty tree", staging: "2026/08"},
+		{name: "sibling keeps directory", staging: "2026/08", sibling: true},
+		{name: "staged directly in edit root"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			card, localRoot := filepath.Join(dir, "card"), filepath.Join(dir, "local")
+			writeUploadCardFile(t, card, "clip.mp4", "queued bytes", time.Time{})
+			store, _ := openUploadQueue(t)
+			e := meteredQueueEngine(t, localRoot, store)
+			e.Ingest.PathTemplate = filepath.ToSlash(filepath.Join(tc.staging, "{original_name}"))
+			deferred := ingestOne(t, e, card)[0]
+			stagingDir := filepath.Join(localRoot, filepath.FromSlash(tc.staging))
+			if want := filepath.Join(stagingDir, "clip.mp4"); deferred.LocalPath != want {
+				t.Fatalf("deferred path = %q, want %q", deferred.LocalPath, want)
+			}
+			if tc.sibling {
+				writeUploadCardFile(t, stagingDir, "keep.txt", "keep me", time.Time{})
+			}
+			c := &drainUploadClient{relPath: func(o branchdam.UploadOptions) string { return "server/" + o.Filename }}
+			stats, err := Drain(context.Background(), c, store, "agent-1", nil)
+			if err != nil || stats.UploadsDone != 1 || stats.UploadsFailed != 0 {
+				t.Fatalf("drain stats = %+v, err = %v", stats, err)
+			}
+			if _, err := os.Stat(deferred.LocalPath); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("old copy still at its deferred path: %v", err)
+			}
+			if b, err := os.ReadFile(filepath.Join(localRoot, "server", "clip.mp4")); err != nil || string(b) != "queued bytes" {
+				t.Errorf("moved copy: %q, %v", b, err)
+			}
+			if info, err := os.Stat(localRoot); err != nil || !info.IsDir() {
+				t.Errorf("local edit root missing: %v", err)
+			}
+			if tc.sibling {
+				if b, err := os.ReadFile(filepath.Join(stagingDir, "keep.txt")); err != nil || string(b) != "keep me" {
+					t.Errorf("sibling file: %q, %v", b, err)
+				}
+			} else if tc.staging != "" {
+				if _, err := os.Stat(filepath.Dir(stagingDir)); !errors.Is(err, os.ErrNotExist) {
+					t.Errorf("old empty tree still present: %v", err)
+				}
+			}
+		})
+	}
+}
+
 // TestDrainUploadKeepsACopyWhoseServerPathIsTaken: nothing is ever
 // overwritten -- the upload still counts, the file stays, and the row records
 // where it actually is.

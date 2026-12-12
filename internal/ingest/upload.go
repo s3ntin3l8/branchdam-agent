@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync/atomic"
+	"time"
 	"unicode"
 
 	"github.com/s3ntin3l8/branchdam-agent/internal/branchdam"
@@ -176,6 +177,15 @@ func uploadCameraModel(model string) string {
 	}, uploadCameraModelReplacer.Replace(model))
 }
 
+// Leave the upload timestamp unset when the local path used the ingest
+// clock. This lets the server probe for a capture date of its own.
+func uploadCaptureTimestamp(exif *ExifResult, modTime time.Time) int64 {
+	if captured, ok := sourceCaptureTime(exif, modTime); ok {
+		return captured.Unix()
+	}
+	return 0
+}
+
 // uploadItem is one file's upload-mode input.
 type uploadItem struct {
 	srcPath          string
@@ -222,16 +232,13 @@ func (e *Engine) ingestFileUpload(ctx context.Context, srcPath string, pass *upl
 	exif := e.readExif(ctx, srcPath)
 	fr.Exif = exif
 
-	captureTimestamp := srcInfo.ModTime().Unix()
-	if exif != nil && exif.CapturedAt != nil {
-		captureTimestamp = exif.CapturedAt.Unix()
-	}
 	var cameraModel string
 	if exif != nil {
 		cameraModel = uploadCameraModel(exif.CameraModel)
 	}
 
-	vars := buildTemplateVars(exif, srcPath, srcInfo.ModTime())
+	vars := e.buildTemplateVars(exif, srcPath, srcInfo.ModTime())
+	captureTimestamp := uploadCaptureTimestamp(exif, srcInfo.ModTime())
 	fr = e.uploadFile(ctx, fr, uploadItem{
 		srcPath:          srcPath,
 		info:             srcInfo,
@@ -267,13 +274,13 @@ func (e *Engine) uploadSidecar(ctx context.Context, srcPath string, pass *upload
 		fr.Err = fmt.Errorf("stat source: %w", err)
 		return fr
 	}
-	vars := buildTemplateVars(nil, srcPath, srcInfo.ModTime())
+	vars := e.sidecarTemplateVars(srcPath, srcInfo.ModTime(), master)
 	it := uploadItem{
 		srcPath:          srcPath,
 		info:             srcInfo,
 		isSidecar:        true,
 		uploadName:       vars.OriginalName,
-		captureTimestamp: srcInfo.ModTime().Unix(),
+		captureTimestamp: uploadCaptureTimestamp(nil, srcInfo.ModTime()),
 		vars:             vars,
 		pass:             pass,
 		rt:               rt,
@@ -297,10 +304,6 @@ func (e *Engine) uploadSidecar(ctx context.Context, srcPath string, pass *upload
 		}
 		it.cameraModel = master.cameraModel
 		it.captureTimestamp = master.captureTimestamp
-		// Render the master's directory, not an exif-less sidecar's
-		// ("unknown_camera"): the temp copy is staged there, and the
-		// deferred-copy lookup resolves there.
-		it.vars = sidecarTemplateVars(srcPath, srcInfo.ModTime(), master)
 		if master.deferred || master.queueID != "" {
 			it.forceDefer = true
 			it.holdReason = master.holdReason
@@ -570,6 +573,7 @@ func (e *Engine) streamUpload(ctx context.Context, fr FileResult, it uploadItem)
 		rel, err := safeRelativePath(upResp.RelativePath)
 		if err != nil {
 			_ = os.Remove(tmpPath)
+			removeEmptyUploadDirs(e.Ingest.LocalEditRoot, tmpPath, "")
 			e.reconcileQueuedUpload(ctx, it, fr.Write, upResp, "", "")
 			fr.Err = fmt.Errorf("place local copy of %s (node %s uploaded): %w", it.srcPath, upResp.NodeUUID, err)
 			return fr
@@ -580,12 +584,17 @@ func (e *Engine) streamUpload(ctx context.Context, fr FileResult, it uploadItem)
 
 	if movedFrom := e.moveDeferredCopy(ctx, it, localPath, fr.Write.FullHash, fr.Write.SizeBytes); movedFrom != "" {
 		_ = os.Remove(tmpPath)
+		removeEmptyUploadDirs(e.Ingest.LocalEditRoot, movedFrom, localPath)
+		if filepath.Dir(tmpPath) != filepath.Dir(movedFrom) {
+			removeEmptyUploadDirs(e.Ingest.LocalEditRoot, tmpPath, localPath)
+		}
 		e.reconcileQueuedUpload(ctx, it, fr.Write, upResp, localPath, movedFrom)
 		e.localPHash(ctx, &fr, localPath)
 		return fr
 	}
 
 	placed, err := placeLocalCopy(ctx, tmpPath, localPath, fr.Write.FullHash)
+	removeEmptyUploadDirs(e.Ingest.LocalEditRoot, tmpPath, localPath)
 	// The upload landed whether or not the copy could be placed, so a queued
 	// deferral of this file is finished either way.
 	e.reconcileQueuedUpload(ctx, it, fr.Write, upResp, localPath, "")
@@ -601,6 +610,45 @@ func (e *Engine) streamUpload(ctx context.Context, fr FileResult, it uploadItem)
 	}
 	e.localPHash(ctx, &fr, localPath)
 	return fr
+}
+
+// removeEmptyUploadDirs runs after the source copy is moved or discarded.
+// It only removes directories below the edit root, which may be a symlink.
+func removeEmptyUploadDirs(root, src, dst string) {
+	dir := filepath.Dir(src)
+	if root == "" || dir == filepath.Dir(dst) {
+		return
+	}
+	rel, err := filepath.Rel(root, dir)
+	if err != nil || rel == "." || !filepath.IsLocal(rel) {
+		return
+	}
+	resolvedRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		slog.Debug("upload: could not resolve the local edit root for cleanup", "root", root, "err", err)
+		return
+	}
+	dir = filepath.Join(resolvedRoot, rel)
+	resolvedDir, err := filepath.EvalSymlinks(dir)
+	if err != nil || resolvedDir != dir {
+		slog.Debug("upload: could not resolve the staging directory without following symlinks", "dir", dir, "err", err)
+		return
+	}
+	for dir != resolvedRoot {
+		info, err := os.Lstat(dir)
+		if err != nil {
+			slog.Debug("upload: could not inspect the staging directory", "dir", dir, "err", err)
+			return
+		}
+		if !info.IsDir() {
+			return
+		}
+		if err := os.Remove(dir); err != nil {
+			slog.Debug("upload: could not remove the staging directory", "dir", dir, "err", err)
+			return
+		}
+		dir = filepath.Dir(dir)
+	}
 }
 
 // moveDeferredCopy handles a card re-inserted after a metered pass
