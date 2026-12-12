@@ -28,12 +28,7 @@ func Eject(mountPath string) error {
 		return fmt.Errorf("read /proc/mounts: %w", err)
 	}
 
-	// /proc/mounts lists resolved paths, so follow symlinked parents
-	// (e.g. a symlinked cardRoots entry) before matching.
-	if resolved, err := filepath.EvalSymlinks(mountPath); err == nil {
-		mountPath = resolved
-	}
-	dev, err := resolveDeviceFromMounts(mountPath, mountsData)
+	dev, err := resolveDeviceFromMounts(resolveMountTarget(mountPath), mountsData)
 	if err != nil {
 		return err
 	}
@@ -49,6 +44,16 @@ func Eject(mountPath string) error {
 	}
 
 	return nil
+}
+
+// resolveMountTarget follows symlinks in path, because /proc/mounts lists
+// resolved paths (a cardRoots entry may be reached through a symlink). A
+// path that cannot be resolved is returned unchanged.
+func resolveMountTarget(path string) string {
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		return resolved
+	}
+	return path
 }
 
 // resolveDeviceFromMounts parses /proc/mounts content and returns the device

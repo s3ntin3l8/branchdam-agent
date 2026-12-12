@@ -3,8 +3,42 @@
 package eject
 
 import (
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 )
+
+func TestResolveMountTargetFollowsSymlinkedParent(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	card := filepath.Join(base, "media", "CARD")
+	if err := os.MkdirAll(card, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(base, "cards")
+	if err := os.Symlink(filepath.Join(base, "media"), link); err != nil {
+		t.Fatal(err)
+	}
+
+	got := resolveMountTarget(filepath.Join(link, "CARD"))
+	if got != card {
+		t.Fatalf("resolveMountTarget = %q, want %q", got, card)
+	}
+
+	mounts := []byte("/dev/sdb1 " + strings.ReplaceAll(card, " ", `\040`) + " vfat rw 0 0\n")
+	dev, err := resolveDeviceFromMounts(got, mounts)
+	if err != nil || dev != "/dev/sdb1" {
+		t.Errorf("resolveDeviceFromMounts(%q) = %q, %v, want /dev/sdb1", got, dev, err)
+	}
+
+	missing := filepath.Join(base, "missing")
+	if got := resolveMountTarget(missing); got != missing {
+		t.Errorf("resolveMountTarget(%q) = %q, want it unchanged", missing, got)
+	}
+}
 
 func TestResolveDeviceFromMounts(t *testing.T) {
 	mounts := []byte(`/dev/sda1 / ext4 rw,relatime 0 0

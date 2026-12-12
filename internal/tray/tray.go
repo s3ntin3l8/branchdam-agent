@@ -131,10 +131,10 @@ func (s IngestSummary) OK() bool {
 	return s.Err == nil && s.Failed == 0 && s.Deferred == 0
 }
 
-// shouldAutoEject is triggerIngest's whole eject decision, kept pure so it
-// can be table-tested. Ejecting is only ever right for a camera card the
-// detector found and the operator (or the autoImportPaths allow-list)
-// accepted: isDetection must be true and cardPath must be exactly a card
+// shouldAutoEject is triggerIngest's whole eject decision, kept free of
+// Runner state so it can be table-tested. Ejecting is only ever right for a
+// camera card the detector found and the operator (or the autoImportPaths
+// allow-list) accepted: isDetection must be true and cardPath must be exactly a card
 // volume root (an immediate subdirectory of a cardRoots parent that holds
 // no ingest destination -- see isCardVolumeRoot). "Ingest now", "Import
 // from folder…" and POST /api/actions/ingest are manual (isDetection
@@ -145,12 +145,16 @@ func (s IngestSummary) OK() bool {
 // cardPath must also be a mount point (isMountPoint): a cardRoots entry may
 // be an ordinary folder the operator copies cards into, and ejecting one of
 // its subfolders would take the disk holding it offline. An error from the
-// check means no eject.
+// check means no eject, and is logged.
 func shouldAutoEject(autoEject, isDetection bool, cardPath string, cardRoots []string, destRoots []string, summary IngestSummary, isMountPoint func(string) (bool, error)) bool {
 	if !autoEject || !isDetection || !summary.OK() || !isCardVolumeRoot(cardPath, cardRoots, destRoots...) {
 		return false
 	}
 	mounted, err := isMountPoint(cardPath)
+	if err != nil {
+		slog.Warn("auto-eject skipped: cannot tell whether the card path is a mount point",
+			"card", agentlog.Sanitize(cardPath), "err", agentlog.Sanitize(err.Error()))
+	}
 	return err == nil && mounted
 }
 
