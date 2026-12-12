@@ -671,20 +671,22 @@ func removeEmptyUploadDirs(root, src, dst string) {
 // deferred this file: that pass left a verified local copy at the agent's
 // own rendered name, and the server may now have placed the node
 // elsewhere (a collision suffix, or a camera model it probed itself). The
-// earlier copy is moved to the server's path so the edit tree holds one
-// copy, not two -- but only when it holds exactly the uploaded bytes
-// (full BLAKE3 against wantHash, so an edited copy is never moved) and
-// nothing is at the server's path yet; a verified copy left behind is
-// logged at WARN. Returns the path the earlier copy was moved from, or ""
-// when nothing was moved (the earlier copy now sits at localPath).
+// sweep moves a matching earlier copy to the server's path only when its
+// full BLAKE3 matches the uploaded bytes and the destination is vacant.
+// If the destination is occupied, the verified candidate stays where it
+// is and the sweep logs a warning. Returns the source path of a successful
+// move, or "" when nothing was moved.
 //
-// The candidates are the names a deferred pass can have used: the card's
-// own base name (what deferUpload rendered) and, for a sidecar, the
-// master-derived upload name. When following a master, also check the
-// renders without its current directory override. For paired AAC, check
-// the video's planned directory as well. Check each candidate
-// unsuffixed and with the collision suffixes (_2, _3, ...) ResolveDestination gives a copy whose name was
-// taken. The sweep Lstats each render and stops after a run of
+// Candidates are rendered with the current pass's template inputs, so
+// changes such as a different fallback capture date or camera model can
+// leave the earlier copy outside the sweep. Try the card's own base name
+// and, for a sidecar, the master-derived upload name. When following a
+// master, also render without its current directory override. For a
+// sidecar this render relies on sidecarTemplateVars retaining the master's
+// media type and metadata. For paired AAC, check the video's planned
+// directory as well. Check each candidate unsuffixed and with the
+// collision suffixes (_2, _3, ...) that ResolveDestination adds when a
+// name is taken. The sweep Lstats each render and stops after a run of
 // maxDeferredSuffixGap absent suffixes (a hand-deleted _2 doesn't hide a
 // live _3); only a regular file of the uploaded size is compared, against
 // the hash already in hand, so the card is not read again. Each comparison
