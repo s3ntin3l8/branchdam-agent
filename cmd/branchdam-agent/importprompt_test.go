@@ -155,8 +155,17 @@ func TestTrayIngestGatePromptFallsBackWhenCountFails(t *testing.T) {
 				return dialog.Run(ctx, args...)
 			}
 
-			seen := promptArgs(t, gate, dialog, t.TempDir())
+			card := t.TempDir()
+			if err := os.Mkdir(filepath.Join(card, "DCIM"), 0o755); err != nil {
+				t.Fatal(err)
+			}
 
+			seen := promptArgs(t, gate, dialog, card)
+
+			// A DCIM check that answered in time still titles the prompt.
+			if seen["-title"] != "Camera card detected" {
+				t.Errorf("got -title %q", seen["-title"])
+			}
 			want := "New volume detected: EOS_DIGITAL (64 GB)"
 			if seen["-message"] != want {
 				t.Errorf("got -message %q, want %q", seen["-message"], want)
@@ -168,5 +177,22 @@ func TestTrayIngestGatePromptFallsBackWhenCountFails(t *testing.T) {
 				t.Errorf("dialog got a dead context: %v", dialogCtxErr)
 			}
 		})
+	}
+}
+
+func TestTrayIngestGatePromptStalledDCIMCheckDoesNotBlock(t *testing.T) {
+	stalled := make(chan struct{})
+	t.Cleanup(func() { close(stalled) })
+	gate, dialog := newPromptGate(t, nil)
+	gate.countTimeout = 20 * time.Millisecond
+	gate.hasDCIM = func(string) bool {
+		<-stalled
+		return true
+	}
+
+	seen := promptArgs(t, gate, dialog, t.TempDir())
+
+	if seen["-title"] != "New drive detected" || seen["-message"] != "New volume detected: EOS_DIGITAL (64 GB)" {
+		t.Errorf("got -title %q -message %q", seen["-title"], seen["-message"])
 	}
 }

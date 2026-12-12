@@ -107,6 +107,8 @@ type trayIngestGate struct {
 	// bounded by countTimeout.
 	count        func(ctx context.Context, root string, allowed []string) (ingest.ImportableCounts, error)
 	countTimeout time.Duration
+	// hasDCIM picks the prompt title; it shares countTimeout.
+	hasDCIM func(root string) bool
 }
 
 // cardCountTimeout bounds the pre-count shown in the card import prompt.
@@ -120,6 +122,7 @@ func newTrayIngestGate(dialog dialogRunner, settings *configSettings) *trayInges
 
 		count:        ingest.CountImportable,
 		countTimeout: cardCountTimeout,
+		hasDCIM:      hasDCIMDir,
 	}
 }
 
@@ -147,13 +150,14 @@ func (g *trayIngestGate) Confirm(ctx context.Context, volumePath, volumeName str
 		label = volumeName
 	}
 
+	counts, dcim, err := g.inspectVolume(ctx, volumePath, cfg.Ingest.AllowedExtensions)
 	title := "New drive detected"
-	if st, err := os.Stat(filepath.Join(volumePath, "DCIM")); err == nil && st.IsDir() {
+	if dcim {
 		title = "Camera card detected"
 	}
 
 	var msg string
-	if counts, err := g.countVolume(ctx, volumePath, cfg.Ingest.AllowedExtensions); err != nil {
+	if err != nil {
 		slog.Warn("could not count the volume's files for the import prompt", "volume", volumePath, "err", err)
 		display := label
 		if size != "" {
@@ -199,10 +203,11 @@ func (g *trayIngestGate) Confirm(ctx context.Context, volumePath, volumeName str
 	}
 }
 
-// countVolume runs g.count under g.countTimeout. The count runs on its own
-// goroutine because it can only notice ctx between directory entries: a read
-// stalled on a bad card must not hold back the prompt.
-func (g *trayIngestGate) countVolume(ctx context.Context, root string, allowed []string) (ingest.ImportableCounts, error) {
+// inspectVolume runs g.hasDCIM and g.count under g.countTimeout. Both run on
+// their own goroutine: a stat or directory read stalled on a bad card cannot
+// be interrupted, and must not hold back the prompt. dcim is false if the
+// check had not answered in time.
+func (g *trayIngestGate) inspectVolume(ctx context.Context, root string, allowed []string) (counts ingest.ImportableCounts, dcim bool, err error) {
 	ctx, cancel := context.WithTimeout(ctx, g.countTimeout)
 	defer cancel()
 
@@ -210,17 +215,29 @@ func (g *trayIngestGate) countVolume(ctx context.Context, root string, allowed [
 		counts ingest.ImportableCounts
 		err    error
 	}
+	dcimFound := make(chan bool, 1)
 	done := make(chan result, 1)
 	go func() {
-		counts, err := g.count(ctx, root, allowed)
-		done <- result{counts, err}
+		dcimFound <- g.hasDCIM(root)
+		c, err := g.count(ctx, root, allowed)
+		done <- result{c, err}
 	}()
 	select {
 	case r := <-done:
-		return r.counts, r.err
+		counts, err = r.counts, r.err
 	case <-ctx.Done():
-		return ingest.ImportableCounts{}, ctx.Err()
+		err = ctx.Err()
 	}
+	select {
+	case dcim = <-dcimFound:
+	default:
+	}
+	return counts, dcim, err
+}
+
+func hasDCIMDir(root string) bool {
+	st, err := os.Stat(filepath.Join(root, "DCIM"))
+	return err == nil && st.IsDir()
 }
 
 // importPromptMessage describes what an import of the volume would pick up

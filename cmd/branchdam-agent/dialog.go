@@ -45,7 +45,7 @@ type dialogFuncs struct {
 	// didn't render). okLabel, cancelLabel, and extraButton are
 	// optional custom button labels (empty string keeps the platform
 	// default) and feed zenity.OKLabel / zenity.CancelLabel /
-	// zenity.ExtraButton.
+	// zenity.ExtraButton. icon is the dialog's stock icon.
 	question func(title, message, okLabel, cancelLabel, extraButton string, icon zenity.DialogIcon) error
 	// notify shows an OS desktop notification (toast/bubble/notification
 	// banner) with title and message. Pass an empty title to skip
