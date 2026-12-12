@@ -243,6 +243,11 @@ catalog readers': one pass a day (`syncIntervalMinutes: 0` → 1440) and a 30-mi
 (`timeoutSecs: 0` → 1800). The library is opened per pass, so a missing Full Disk Access grant
 shows up as that pass's error in the tray's status.
 
+Off macOS the integration never registers a syncer, even when enabled, and Settings says it is
+unavailable. A scheduled pass is bounded only by its own `timeoutSecs` (the timer's outer bound is
+3 hours, above the 2-hour maximum Settings offers), and the window's "Sync now" waits up to
+2 h 15 min for the result; the agent finishes a pass the window stopped waiting for.
+
 ## Full Disk Access
 
 macOS protects the whole library bundle. Without Full Disk Access, every read inside it,

@@ -317,6 +317,7 @@ func TestStartPeriodicVarIdlesOnNonPositiveInterval(t *testing.T) {
 // Apple Photos resolves both ends by content, so Enabled alone registers
 // it: no catalog path (the default library) and no node index, live or dry.
 func TestBuildIntegrationDepsApplePhotosReadiness(t *testing.T) {
+	stubApplePhotosSupported(t, true)
 	client := branchdam.New("http://localhost:8080", "0123456789abcdef0123456789abcdef")
 	cases := []struct {
 		name string
@@ -383,5 +384,41 @@ func TestApplePhotosSyncerMissingLibrary(t *testing.T) {
 	}
 	if !sum.DryRun {
 		t.Error("summary DryRun = false, want true")
+	}
+}
+
+func stubApplePhotosSupported(t *testing.T, supported bool) {
+	t.Helper()
+	orig := applePhotosUnsupported
+	applePhotosUnsupported = func() bool { return !supported }
+	t.Cleanup(func() { applePhotosUnsupported = orig })
+}
+
+// Off macOS an enabled Apple Photos integration registers no syncer, and
+// the Settings snapshot says why.
+func TestApplePhotosUnsupportedOS(t *testing.T) {
+	stubApplePhotosSupported(t, false)
+	cfg := config.Config{Integrations: config.IntegrationsConfig{ApplePhotos: config.CatalogSyncConfig{Enabled: true}}}
+	deps, _ := buildIntegrationDeps(cfg, branchdam.New("http://localhost:8080", "0123456789abcdef0123456789abcdef"))
+	if _, ok := deps[tray.IntegrationApplePhotos]; ok {
+		t.Error("registered on an unsupported OS")
+	}
+	s := &configSettings{cfg: cfg}
+	iv, ok := s.Snapshot().Integration(tray.IntegrationApplePhotos)
+	if !ok || !iv.Unsupported {
+		t.Errorf("Snapshot IntegrationView = %+v, want Unsupported", iv)
+	}
+}
+
+// The timer's outer bound must not cut an Apple Photos pass short of the
+// longest timeout the Settings form offers (2 hours).
+func TestApplePhotosPassTimeoutAboveSettingsMax(t *testing.T) {
+	b, _ := builderFor(tray.IntegrationApplePhotos)
+	if got := b.passTimeout(); got <= 2*time.Hour {
+		t.Errorf("passTimeout = %v, want above 2h", got)
+	}
+	l, _ := builderFor(tray.IntegrationLuminar)
+	if got := l.passTimeout(); got != integrationSyncTimeout {
+		t.Errorf("luminar passTimeout = %v, want integrationSyncTimeout", got)
 	}
 }

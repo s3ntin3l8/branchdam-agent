@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"runtime"
 	"strings"
 	"time"
 
@@ -89,6 +90,25 @@ type IntegrationBuilder struct {
 	// ApplyRewrites parses a "from:to, from:to" string and applies it to
 	// the integration's config. Nil for integrations without pathRewrites.
 	ApplyRewrites func(cfg *config.Config, v string) error
+
+	// Unsupported reports that this integration cannot run on this OS
+	// (Apple Photos off macOS). Ready returns false then, and Snapshot
+	// passes it to the Settings form so it can say why. Nil means
+	// supported everywhere.
+	Unsupported func() bool
+	// PassTimeout is the outer bound runTrayCmd's timer puts on one
+	// scheduled pass. Zero means integrationSyncTimeout. It must sit above
+	// every timeout the Settings form offers for this integration, so the
+	// syncer's own configured timeout is what actually binds.
+	PassTimeout time.Duration
+}
+
+// passTimeout is PassTimeout with its integrationSyncTimeout default.
+func (b IntegrationBuilder) passTimeout() time.Duration {
+	if b.PassTimeout > 0 {
+		return b.PassTimeout
+	}
+	return integrationSyncTimeout
 }
 
 // ConfigKey builds the dotted config.yaml key for one of this
@@ -263,8 +283,12 @@ var integrationBuilders = []IntegrationBuilder{
 		// library, and both ends resolve by content (check-content), so
 		// no node index is needed in either mode.
 		Ready: func(cfg config.Config) bool {
-			return cfg.Integrations.ApplePhotos.Enabled
+			return cfg.Integrations.ApplePhotos.Enabled && !applePhotosUnsupported()
 		},
+		Unsupported: applePhotosUnsupported,
+		// Above the 2-hour maximum the Settings form offers; the syncer's
+		// own timeoutSecs (default 30 minutes) is the real bound.
+		PassTimeout: 3 * time.Hour,
 		New: func(cfg config.Config, client *branchdam.Client) tray.IntegrationSyncer {
 			a := cfg.Integrations.ApplePhotos
 			libraryPath := a.CatalogPath
@@ -293,6 +317,11 @@ const (
 	applePhotosDefaultTimeoutSecs     = 30 * 60
 	applePhotosDefaultIntervalMinutes = 24 * 60
 )
+
+// applePhotosUnsupported reports that the Photos library only exists on
+// macOS, so enabling the integration elsewhere could only fail every pass.
+// A var so tests can run the builder on any OS.
+var applePhotosUnsupported = func() bool { return runtime.GOOS != "darwin" }
 
 // applePhotosTimeoutSecs is CatalogSyncConfig.TimeoutSecsOrDefault with
 // Apple Photos' own default.

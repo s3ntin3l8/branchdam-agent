@@ -456,7 +456,7 @@ func runTrayCmd(args []string) int {
 		id, interval := b.ID, b.Interval
 		go startPeriodicVar(ctx, integrationSyncCheckInterval, func() time.Duration {
 			return interval(settings.currentConfig())
-		}, integrationSyncTimeout, func(pctx context.Context) {
+		}, b.passTimeout(), func(pctx context.Context) {
 			runner.TriggerSync(pctx, id)
 		})
 	}

@@ -48,6 +48,12 @@ var errAgentNoAnswer = errors.New("branchDAM didn't answer in time (no connectio
 // reports the pass's own result rather than its own timeout.
 const passHTTPTimeout = 3 * time.Minute
 
+// syncHTTPTimeout bounds the window's "Sync now" request, which waits for a
+// whole integration pass. Apple Photos hashes its whole library and the
+// Settings form offers up to a 2-hour pass timeout, so this sits above
+// that; the agent keeps running a pass the window stopped waiting for.
+const syncHTTPTimeout = 2*time.Hour + 15*time.Minute
+
 // App is the Wails-bound backend for the status and settings views, kept
 // deliberately thin: every settings/status method below round-trips a raw
 // JSON string to and from the agent's loopback API rather than decoding
@@ -65,12 +71,15 @@ type App struct {
 	// passClient is client's counterpart for the two calls that wait on a
 	// whole drain or prune pass (passHTTPTimeout).
 	passClient *http.Client
+	// syncClient is client's counterpart for "Sync now" (syncHTTPTimeout).
+	syncClient *http.Client
 }
 
 func NewApp() *App {
 	return &App{
 		client:     &http.Client{Timeout: httpTimeout},
 		passClient: &http.Client{Timeout: passHTTPTimeout},
+		syncClient: &http.Client{Timeout: syncHTTPTimeout},
 	}
 }
 
@@ -266,7 +275,7 @@ func (a *App) TriggerSync(id string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	body, err := a.agentRequest(http.MethodPost, "/api/actions/sync", reqBody)
+	body, err := a.agentRequestWith(a.syncClient, http.MethodPost, "/api/actions/sync", reqBody)
 	if err != nil {
 		return "", err
 	}

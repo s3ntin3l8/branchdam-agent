@@ -346,3 +346,22 @@ func TestPruneIntervalMinutesOrDefault(t *testing.T) {
 		t.Errorf("got %d, want the explicit 10", got)
 	}
 }
+
+// Apple Photos percent-escapes its library path, so '?'/'#' are legal
+// there, but an unexpanded ${VAR} is still reported.
+func TestValidateApplePhotosCatalogPath(t *testing.T) {
+	cfg := Config{Integrations: IntegrationsConfig{ApplePhotos: CatalogSyncConfig{CatalogPath: "/Users/x/Pho#tos?.photoslibrary"}}}
+	if problems := cfg.Validate(); len(problems) != 0 {
+		t.Errorf("expected no problems for '?'/'#' in an Apple Photos path, got %v", problems)
+	}
+	cfg = Config{Integrations: IntegrationsConfig{ApplePhotos: CatalogSyncConfig{CatalogPath: "${BRANCHDAM_TEST_UNSET_PHOTOS_LIB}"}}}
+	found := false
+	for _, p := range cfg.Validate() {
+		if p.Field == "integrations.applephotos.catalogPath" {
+			found = true
+		}
+	}
+	if !found {
+		t.Error("expected a placeholder problem for integrations.applephotos.catalogPath")
+	}
+}

@@ -986,6 +986,7 @@ func (c Config) Validate() []Problem {
 	checkPlaceholder("selfUpdate.repo", c.SelfUpdate.Repo)
 	checkPlaceholder("integrations.nodeIndexPath", c.Integrations.NodeIndexPath)
 	checkPlaceholder("integrations.luminar.catalogPath", c.Integrations.Luminar.CatalogPath)
+	checkPlaceholder("integrations.applephotos.catalogPath", c.Integrations.ApplePhotos.CatalogPath)
 	checkPlaceholder("integrations.resolve.scriptsDir", c.Integrations.Resolve.ScriptsDir)
 	checkPlaceholder("integrations.resolvedb.databaseUrl", c.Integrations.ResolveDB.DatabaseURL)
 	for i, m := range c.PathMappings {
@@ -1030,12 +1031,12 @@ func (c Config) Validate() []Problem {
 	applePhotos := c.Integrations.ApplePhotos
 	applePhotos.CatalogPath = ""
 	problems = append(problems, checkCatalogSync("integrations.applephotos", applePhotos)...)
-	// When lrcat (#47) / applephotos (#46) land, their CatalogSyncConfig
-	// fields go through this SAME checkCatalogSync call (one per
-	// integration, field-prefixed by its own key) -- not a hand-copied
-	// pair of checks -- so a future integration can't silently ship
-	// without the '?'/#' catalog-path safety net or the timeoutSecs
-	// sanity check.
+	// When lrcat (#47) lands, its CatalogSyncConfig goes through this
+	// SAME checkCatalogSync call (one per integration, field-prefixed by
+	// its own key) -- not a hand-copied pair of checks -- so it can't
+	// silently ship without the '?'/#' catalog-path safety net (unless,
+	// like applephotos above, it escapes the path itself) or the
+	// timeoutSecs sanity check.
 
 	if c.Integrations.ResolveDB.TimeoutSecs < 0 {
 		problems = append(problems, Problem{Field: "integrations.resolvedb.timeoutSecs", Message: "must not be negative"})

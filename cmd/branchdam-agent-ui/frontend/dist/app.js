@@ -1306,6 +1306,7 @@ function integrationIssues(iv, settings) {
   // applephotos needs neither: an empty library path means the default
   // library, and both ends resolve by content hash through branchDAM, not
   // through the node index (its builder's Ready checks Enabled only).
+  if (iv.Unsupported) return ["isn't available on this computer, so it never syncs"];
   if (iv.ID === "applephotos") {
     return iv.DryRun ? ["dry run is on, so nothing is being written to branchDAM yet"] : [];
   }
@@ -3425,6 +3426,14 @@ function renderIntegrationBlock(iv) {
   // literal) still renders the raw ID instead of going blank (issue #221).
   h3.textContent = iv.Title || iv.ID;
   block.appendChild(h3);
+  if (iv.Unsupported) {
+    const p = document.createElement("p");
+    p.className = "empty";
+    p.textContent = isApplePhotos
+      ? "Apple Photos is only available on macOS, so this integration never syncs here."
+      : "Not available on this computer, so this integration never syncs here.";
+    block.appendChild(p);
+  }
 
   // detail holds every field below Enabled -- hidden whenever the
   // integration is disabled, since Dry run/Catalog path/Path rewrites/

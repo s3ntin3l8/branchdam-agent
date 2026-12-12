@@ -251,6 +251,7 @@ func (s *configSettings) Snapshot() tray.SettingsView {
 			TimeoutSecs:         c.TimeoutSecs,
 			PathRewrites:        pathRewrites,
 			PathRewritesSet:     pathRewritesSet,
+			Unsupported:         b.Unsupported != nil && b.Unsupported(),
 		})
 	}
 
