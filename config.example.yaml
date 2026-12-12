@@ -61,7 +61,8 @@ ingest:
   # Capture date and time placeholders {yyyy}, {mm}, {dd}, {hh}, {min}, and
   # {ss} use UTC. The template also supports {camera_make}, {camera_model},
   # {media_type}, {lens_model}, {original_name}, {stem}, and {ext}.
-  # Media type is "video", "photo", or "other".
+  # Media type is "video", "photo", "audio", or "other".
+  # A same-stem .aac beside a video is placed in that video's directory.
   # Missing camera make, camera model, and lens model use "unknown_make",
   # "unknown_camera", and "unknown_lens", respectively. Both
   # archiveRoot and localEditRoot derive their destination path from this

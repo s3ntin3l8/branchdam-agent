@@ -94,10 +94,9 @@ func walkEntryError(root, path string, err error) (entryErr, fatal error) {
 var readSourceSiblingsFn = os.ReadDir
 
 // walkCard reads each directory once in lexical order. The listing also
-// supplies the sidecar matches, so a sidecar can follow its master even if
-// it sorts earlier or the operator requests a stop during the master.
-// ingest returns what a master hands its sidecars, if anything. Attached
-// sidecars receive that and the kind of match from the listing.
+// supplies the companion matches, so a sidecar or paired AAC can follow
+// its master even if it sorts earlier. Attached files receive the master's
+// ingest result and the kind of match from the listing.
 // report records a skipped or unreadable entry without ingesting it.
 func walkCard(ctx context.Context, root string, allowed []string, ingest func(path string, master *cardMaster, byName, duplicate bool) *cardMaster, report func(path, skipReason string, err error, duplicate bool)) error {
 	if err := stopRequested(ctx); err != nil {
@@ -112,8 +111,28 @@ func walkCard(ctx context.Context, root string, allowed []string, ingest func(pa
 		duplicate bool
 	}
 	var orphans []orphan
-	var visit func(string, bool, []sidecarMatch, map[string]bool) error
-	visit = func(path string, isDir bool, sidecars []sidecarMatch, names map[string]bool) error {
+	var ingestGroup func(string, *cardMaster, bool, map[string][]cardMatch, map[string]bool) error
+	ingestGroup = func(path string, master *cardMaster, byName bool, matches map[string][]cardMatch, names map[string]bool) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		// An operator stop lets the current file's sidecars finish. A
+		// paired AAC starts a new media file and has its own boundary.
+		if !isSidecarExt(cardFileExt(path)) {
+			if err := operatorStopRequested(ctx); err != nil {
+				return err
+			}
+		}
+		self := ingest(path, master, byName, isDuplicateCardName(path, names))
+		for _, match := range matches[filepath.Base(path)] {
+			if err := ingestGroup(filepath.Join(filepath.Dir(path), match.name), self, match.byName, matches, names); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	var visit func(string, bool, map[string][]cardMatch, map[string]bool) error
+	visit = func(path string, isDir bool, matches map[string][]cardMatch, names map[string]bool) error {
 		if err := stopRequested(ctx); err != nil {
 			return err
 		}
@@ -133,39 +152,28 @@ func walkCard(ctx context.Context, root string, allowed []string, ingest func(pa
 				}
 				report(path, "", entryErr, false)
 			}
-			byMaster, attached := matchSidecars(entries, allowed)
+			byMaster, attached := matchCardCompanions(entries, allowed)
 			names := cardFileNames(entries)
 			for _, entry := range entries {
 				if attached[entry.Name()] {
 					continue // handled with its master
 				}
-				if err := visit(filepath.Join(path, entry.Name()), entry.IsDir(), byMaster[entry.Name()], names); err != nil {
+				if err := visit(filepath.Join(path, entry.Name()), entry.IsDir(), byMaster, names); err != nil {
 					return err
 				}
 			}
 			return nil
 		}
 
-		duplicate := isDuplicateCardName(path, names)
 		if reason := cardFileSkipReason(path, allowed); reason != "" {
-			report(path, reason, nil, duplicate)
+			report(path, reason, nil, isDuplicateCardName(path, names))
 			return nil
 		}
 		if isSidecarExt(cardFileExt(path)) {
-			orphans = append(orphans, orphan{path, duplicate})
+			orphans = append(orphans, orphan{path, isDuplicateCardName(path, names)})
 			return nil
 		}
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		master := ingest(path, nil, false, duplicate)
-		for _, sidecar := range sidecars {
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-			ingest(filepath.Join(filepath.Dir(path), sidecar.name), master, sidecar.byName, isDuplicateCardName(sidecar.name, names))
-		}
-		return nil
+		return ingestGroup(path, nil, false, matches, names)
 	}
 	var names map[string]bool
 	if !info.IsDir() {
@@ -327,18 +335,20 @@ func countCard(ctx context.Context, root string, allowed []string) (cardCounts, 
 	return counts, nil
 }
 
-type sidecarMatch struct {
+type cardMatch struct {
 	name   string
 	byName bool
 }
 
-// matchSidecars uses the sorted directory entries to pick one master per
-// sidecar. A full filename wins over a stem match, and proxies are only
-// fallback candidates for stem matches.
-func matchSidecars(entries []os.DirEntry, allowed []string) (byMaster map[string][]sidecarMatch, attached map[string]bool) {
+// matchCardCompanions uses the sorted directory entries to pick one master
+// per companion. A sidecar prefers a full filename over a stem match. AAC
+// only matches a video by stem. Proxies are fallback candidates by stem.
+func matchCardCompanions(entries []os.DirEntry, allowed []string) (byMaster map[string][]cardMatch, attached map[string]bool) {
 	byName := make(map[string]string)
 	byStem := make(map[string]string)
+	videoByStem := make(map[string]string)
 	var sidecars []string
+	var aacFiles []string
 	for _, entry := range entries {
 		raw := entry.Name()
 		if entry.IsDir() || cardFileSkipReason(raw, allowed) != "" {
@@ -358,8 +368,17 @@ func matchSidecars(entries []os.DirEntry, allowed []string) (byMaster map[string
 		if first == "" || cardFileExt(first) == "lrf" && ext != "lrf" {
 			byStem[stem] = raw
 		}
+		if ext == "aac" {
+			aacFiles = append(aacFiles, raw)
+		}
+		if isVideoExt(ext) {
+			first := videoByStem[stem]
+			if first == "" || cardFileExt(first) == "lrf" && ext != "lrf" {
+				videoByStem[stem] = raw
+			}
+		}
 	}
-	byMaster = make(map[string][]sidecarMatch)
+	byMaster = make(map[string][]cardMatch)
 	attached = make(map[string]bool)
 	for _, raw := range sidecars {
 		name, _ := logicalCardName(raw)
@@ -370,7 +389,15 @@ func matchSidecars(entries []os.DirEntry, allowed []string) (byMaster map[string
 			master = byStem[stem]
 		}
 		if master != "" {
-			byMaster[master] = append(byMaster[master], sidecarMatch{name: raw, byName: matchedByName})
+			byMaster[master] = append(byMaster[master], cardMatch{name: raw, byName: matchedByName})
+			attached[raw] = true
+		}
+	}
+	for _, raw := range aacFiles {
+		name, _ := logicalCardName(raw)
+		stem, _ := splitBase(name)
+		if master := videoByStem[stem]; master != "" {
+			byMaster[master] = append(byMaster[master], cardMatch{name: raw})
 			attached[raw] = true
 		}
 	}

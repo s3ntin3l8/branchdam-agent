@@ -127,17 +127,17 @@ type uploadPass struct {
 	hold HoldReason
 }
 
-// cardMaster is what a sidecar needs from its master. Copy-to-archive and
+// cardMaster is what a sidecar or paired AAC needs from its master. Copy-to-archive and
 // offline mode set only the template input; the other fields are upload
 // mode's.
 type cardMaster struct {
 	srcPath          string
 	cameraModel      string
 	captureTimestamp int64
-	// vars supplies the master's directory tokens when naming a sidecar.
+	// vars supplies the master's directory when naming a dependent file.
 	vars TemplateVars
 	// loadVars, when set, produces vars on first use: a resumed offline
-	// master reads no metadata unless a sidecar still needs it.
+	// master reads no metadata unless a dependent file still needs it.
 	loadVars func() TemplateVars
 	// finalName is the base name the master ended up with: the server's
 	// (possibly collision-suffixed) name, or the deferred local copy's.

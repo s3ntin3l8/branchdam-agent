@@ -179,6 +179,57 @@ func TestSidecarLandsWithItsMaster(t *testing.T) {
 	}
 }
 
+func TestAudioCardIngest(t *testing.T) {
+	const stem = "DJI_20260814061618_0027_D"
+	type cardFile struct {
+		name, dir string
+		day       int
+		event     bool
+	}
+	cases := []struct {
+		name  string
+		files []cardFile
+	}{
+		{"paired AAC", []cardFile{
+			{stem + ".MP4", "video/2026-08-14", 14, true},
+			{stem + ".AAC", "video/2026-08-14", 15, true},
+			{stem + ".AAC.xmp", "video/2026-08-14", 15, false},
+		}},
+		{"standalone WAV", []cardFile{{"recording.WAV", "audio/2026-08-15", 15, true}}},
+		{"AAC beside a photo", []cardFile{
+			{"IMG.JPG", "photo/2026-08-14", 14, true},
+			{"IMG.AAC", "audio/2026-08-15", 15, true},
+		}},
+	}
+	for _, mode := range cardModes {
+		for _, c := range cases {
+			t.Run(mode.name+"/"+c.name, func(t *testing.T) {
+				card := t.TempDir()
+				for _, f := range c.files {
+					writeUploadCardFile(t, card, f.name, f.name, time.Date(2026, 8, f.day, 12, 0, 0, 0, time.UTC))
+				}
+				client := &fakeClient{}
+				paths := mode.ingest(t, card, func(e *Engine) {
+					e.Client = client
+					e.Ingest.PathTemplate = "{media_type}/{yyyy}-{mm}-{dd}/{original_name}"
+				})
+				events := make(map[string]int)
+				for _, payload := range client.calls {
+					events[payload.FileName]++
+				}
+				for _, f := range c.files {
+					if got, want := paths[f.name], f.dir+"/"+f.name; got != want {
+						t.Errorf("%s placed at %q, want %q", f.name, got, want)
+					}
+					if count := events[f.name]; count > 1 || (count == 1) != f.event {
+						t.Errorf("%s submitted %d node-created events, want event: %t", f.name, count, f.event)
+					}
+				}
+			})
+		}
+	}
+}
+
 // A run interrupted between a master and its sidecar resumes the master
 // from queue.db. The sidecar follows the recorded directory even if the
 // same template would render it differently after an agent upgrade.
@@ -204,6 +255,32 @@ func TestOfflineResumedMasterStillPlacesNewSidecar(t *testing.T) {
 	}
 	if got, want := relTo(t, local, res.Files[1].LocalPath), "2026-03-10_NEO2/DJI_0001.SRT"; got != want {
 		t.Errorf("sidecar placed at %q, want %q", got, want)
+	}
+}
+
+func TestOfflineResumedVideoStillPlacesNewAAC(t *testing.T) {
+	card, local := t.TempDir(), t.TempDir()
+	client := &fakeClient{}
+	e := newOfflineTestEngine(t, client, t.TempDir(), local, "/storage/tier0", openStoreT(t))
+	e.Ingest.PathTemplate = "{media_type}/{yyyy}-{mm}-{dd}/{original_name}"
+	n := 0
+	e.NewNodeUUID = func() (string, error) { n++; return fmt.Sprintf("node-%d", n), nil }
+	writeUploadCardFile(t, card, "DJI_0001.MP4", "video", time.Date(2026, 8, 14, 12, 0, 0, 0, time.UTC))
+	first, err := e.IngestCardOffline(t.Context(), card)
+	if err != nil || len(first.Files) != 1 || !first.Files[0].SubmittedInline {
+		t.Fatalf("first run: %+v, %v", first, err)
+	}
+	e.Ingest.PathTemplate = "new/{media_type}/{original_name}"
+	writeUploadCardFile(t, card, "DJI_0001.AAC", "audio", time.Date(2026, 8, 15, 12, 0, 0, 0, time.UTC))
+	res, err := e.IngestCardOffline(t.Context(), card)
+	if err != nil || len(res.Files) != 2 || !res.Files[0].AlreadyQueued || !res.Files[1].SubmittedInline {
+		t.Fatalf("second run: %+v, %v", res, err)
+	}
+	if got, want := relTo(t, local, res.Files[1].LocalPath), "video/2026-08-14/DJI_0001.AAC"; got != want {
+		t.Errorf("AAC placed at %q, want %q", got, want)
+	}
+	if len(client.calls) != 2 || client.calls[1].FileName != "DJI_0001.AAC" {
+		t.Errorf("expected a single new event for the AAC: %+v", client.calls)
 	}
 }
 

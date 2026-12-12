@@ -84,13 +84,16 @@ func TestRenderPathMediaType(t *testing.T) {
 	}{
 		{"video", "mp4 mov m4v mkv avi webm wmv mts m2ts ts 3gp flv mpg mpeg lrf braw r3d crm ari mxf"},
 		{"photo", "jpg jpeg png gif webp tif tiff bmp heic heif arw cr2 cr3 nef dng raf rw2 orf pef srw"},
+		{"audio", "mp3 wav flac m4a aac ogg oga opus wma aif aiff alac"},
 		{"other", "srt xmp txt"},
 	} {
 		for _, ext := range strings.Fields(tt.extensions) {
-			name := "file." + strings.ToUpper(ext)
-			vars := (&Engine{}).buildTemplateVars(nil, name, time.Time{})
-			if got := RenderPath("{media_type}/{original_name}", vars); got != tt.mediaType+"/"+name {
-				t.Errorf("%s: RenderPath() = %q, want media type %q", name, got, tt.mediaType)
+			for _, spelling := range []string{ext, strings.ToUpper(ext)} {
+				name := "file." + spelling
+				vars := (&Engine{}).buildTemplateVars(nil, name, time.Time{})
+				if got := RenderPath("{media_type}/{original_name}", vars); got != tt.mediaType+"/"+name {
+					t.Errorf("%s: RenderPath() = %q, want media type %q", name, got, tt.mediaType)
+				}
 			}
 		}
 	}

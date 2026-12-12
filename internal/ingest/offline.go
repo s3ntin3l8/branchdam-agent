@@ -311,6 +311,9 @@ func (e *Engine) ingestFileOffline(ctx context.Context, srcPath string, master *
 	} else {
 		exif = e.readExif(ctx, srcPath)
 		vars = e.buildTemplateVars(exif, srcPath, srcInfo.ModTime())
+		if master != nil {
+			vars.destinationDir = master.templateVars().destinationDir
+		}
 		self = &cardMaster{vars: vars}
 	}
 

@@ -375,8 +375,8 @@ func (e *Engine) IngestCard(ctx context.Context, cardRoot string) (CardResult, e
 // copies already in place does not take that as proof of registration
 // (confirmRegistered).
 //
-// master is the file a sidecar belongs to, if any. self is what this file
-// hands its own sidecars, nil for a sidecar or an unreadable source.
+// master is the file a sidecar or paired AAC belongs to, if any. self is
+// what this file hands its dependents, nil for a sidecar or an unreadable source.
 func (e *Engine) ingestFile(ctx context.Context, srcPath string, master *cardMaster, stemSuffix map[string]string, dedup *dedupState, rt *runTracker) (fr FileResult, self *cardMaster) {
 	fr = FileResult{SourcePath: srcPath}
 
@@ -403,6 +403,9 @@ func (e *Engine) ingestFile(ctx context.Context, srcPath string, master *cardMas
 	} else {
 		exif = e.readExif(ctx, srcPath)
 		vars = e.buildTemplateVars(exif, srcPath, srcInfo.ModTime())
+		if master != nil {
+			vars.destinationDir = master.templateVars().destinationDir
+		}
 		self = &cardMaster{vars: vars}
 	}
 	fr.Exif = exif
