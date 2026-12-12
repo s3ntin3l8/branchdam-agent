@@ -1443,7 +1443,14 @@ func rejectCardAsCardRoot(roots []string) error {
 		if root == "" {
 			continue
 		}
-		expanded := config.ExpandEnv(root)
+		expanded := filepath.Clean(config.ExpandEnv(root))
+		// Only an absolute path with no ".." substring reaches the
+		// filesystem; anything else is accepted unchecked. This is the
+		// CodeQL go/path-injection sanitizer, as for resolve.scriptsDir
+		// above -- do not drop it.
+		if !filepath.IsAbs(expanded) || strings.Contains(expanded, "..") {
+			continue
+		}
 		st, err := os.Stat(filepath.Join(expanded, "DCIM"))
 		if err != nil || !st.IsDir() {
 			continue
