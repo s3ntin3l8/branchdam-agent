@@ -360,7 +360,11 @@ func TestImportReporterTruncatesLongSourceAndFile(t *testing.T) {
 				BytesDone:  10,
 				TotalBytes: 100,
 			})
-			time.Sleep(40 * time.Millisecond)
+			// Finishing the ingest clears CurrentFile, so wait for the progress snapshot first.
+			progress := cs.waitForState(t, branchdam.ImportStateRunning)
+			if got := utf8.RuneCountInString(progress.snap.CurrentFile); got != 1024 {
+				t.Errorf("CurrentFile len = %d, want 1024", got)
+			}
 			return ingest.CardResult{}, nil
 		},
 	}
@@ -375,19 +379,6 @@ func TestImportReporterTruncatesLongSourceAndFile(t *testing.T) {
 
 	if utf8.RuneCountInString(fin.snap.Source) != 1024 {
 		t.Errorf("Source len = %d, want 1024", utf8.RuneCountInString(fin.snap.Source))
-	}
-	calls := cs.snapshotCalls()
-	var sawFile bool
-	for _, c := range calls {
-		if c.snap.CurrentFile != "" {
-			sawFile = true
-			if utf8.RuneCountInString(c.snap.CurrentFile) != 1024 {
-				t.Errorf("CurrentFile len = %d, want 1024", utf8.RuneCountInString(c.snap.CurrentFile))
-			}
-		}
-	}
-	if !sawFile {
-		t.Fatal("expected at least one snapshot with non-empty CurrentFile")
 	}
 }
 
