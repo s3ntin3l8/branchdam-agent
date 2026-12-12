@@ -359,6 +359,12 @@ tray menu's "Ingest now" and its automatic card-insertion trigger both call the 
 each card volume currently mounted under `ingest.cardRoots` (honouring `ingest.requireDCIM`), never
 the `cardRoots` directories themselves, and skips any volume holding the archive or local edit root.
 
+A `cardRoots` entry is the parent folder the OS mounts cards under, not a card itself: every
+immediate subdirectory of it counts as a card volume. A newly created starter config sets it per
+platform: `["/Volumes"]` on macOS, `["/media/${USER}", "/run/media/${USER}"]` on Linux when `USER`
+is set (`[]` otherwise; the tray itself does not run on Linux), and `[]` on Windows, where removable
+drives are detected directly. An existing `config.yaml` is left as it is.
+
 **Offline queue.** When `offline.queueDbPath` is set, the tray opens `queue.db` itself and runs
 drain and prune passes on their own background timers (`offline.drainIntervalSecs`, default 5s;
 `prune.intervalMinutes`, default 30, only when `prune.enabled: true`) -- no separate

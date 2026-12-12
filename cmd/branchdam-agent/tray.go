@@ -334,11 +334,8 @@ func runTrayCmd(args []string) int {
 
 	// First-run: if no config file exists, write a starter config so
 	// the tray can start and the user can configure via Settings.
-	if _, statErr := os.Stat(resolvedPath); errors.Is(statErr, os.ErrNotExist) {
-		slog.Info("no config found, writing starter config", "path", resolvedPath)
-		if err := writeStarterConfig(resolvedPath); err != nil {
-			return fail("write starter config: %v", err)
-		}
+	if err := ensureStarterConfig(resolvedPath); err != nil {
+		return fail("write starter config: %v", err)
 	}
 
 	cfg, err := config.Load(resolvedPath)
