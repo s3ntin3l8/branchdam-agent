@@ -43,8 +43,10 @@ func fakeDialogFuncs() dialogFuncs {
 		file: func(title, defaultPath string, patterns []string) (string, error) {
 			return "/chosen/file.db", nil
 		},
-		question: func(title, message, okLabel, cancelLabel, extraButton string) error { return nil },
-		notify:   func(title, message string) error { return nil },
+		question: func(title, message, okLabel, cancelLabel, extraButton string, icon zenity.DialogIcon) error {
+			return nil
+		},
+		notify: func(title, message string) error { return nil },
 	}
 }
 
@@ -219,7 +221,9 @@ func TestRunDialogCmdQuestionOK(t *testing.T) {
 // without logging it as a render failure.
 func TestRunDialogCmdQuestionCanceled(t *testing.T) {
 	dlg := fakeDialogFuncs()
-	dlg.question = func(title, message, okLabel, cancelLabel, extraButton string) error { return zenity.ErrCanceled }
+	dlg.question = func(title, message, okLabel, cancelLabel, extraButton string, icon zenity.DialogIcon) error {
+		return zenity.ErrCanceled
+	}
 	got := runDialogCmd([]string{"-kind", "question", "-title", "T", "-message", "M"}, dlg)
 	if got != dialogExitCanceled {
 		t.Errorf("got exit %d, want %d (canceled)", got, dialogExitCanceled)
@@ -229,7 +233,9 @@ func TestRunDialogCmdQuestionCanceled(t *testing.T) {
 // TestRunDialogCmdQuestionExtraButton tests that ErrExtraButton is mapped to dialogExitExtraButton.
 func TestRunDialogCmdQuestionExtraButton(t *testing.T) {
 	dlg := fakeDialogFuncs()
-	dlg.question = func(title, message, okLabel, cancelLabel, extraButton string) error { return zenity.ErrExtraButton }
+	dlg.question = func(title, message, okLabel, cancelLabel, extraButton string, icon zenity.DialogIcon) error {
+		return zenity.ErrExtraButton
+	}
 	got := runDialogCmd([]string{
 		"-kind", "question",
 		"-title", "New volume detected",
@@ -253,7 +259,9 @@ func TestRunDialogCmdQuestionExtraButton(t *testing.T) {
 // can't show a dialog."
 func TestRunDialogCmdQuestionFailure(t *testing.T) {
 	dlg := fakeDialogFuncs()
-	dlg.question = func(title, message, okLabel, cancelLabel, extraButton string) error { return errors.New("no display") }
+	dlg.question = func(title, message, okLabel, cancelLabel, extraButton string, icon zenity.DialogIcon) error {
+		return errors.New("no display")
+	}
 	got := runDialogCmd([]string{"-kind", "question", "-title", "T", "-message", "M"}, dlg)
 	if got != dialogExitFailed {
 		t.Errorf("got exit %d, want %d (failed)", got, dialogExitFailed)
@@ -268,7 +276,7 @@ func TestRunDialogCmdQuestionFailure(t *testing.T) {
 func TestRunDialogCmdQuestionPassesTitleAndMessage(t *testing.T) {
 	var gotTitle, gotMessage, gotOK, gotCancel, gotExtra string
 	dlg := fakeDialogFuncs()
-	dlg.question = func(title, message, okLabel, cancelLabel, extraButton string) error {
+	dlg.question = func(title, message, okLabel, cancelLabel, extraButton string, icon zenity.DialogIcon) error {
 		gotTitle, gotMessage, gotOK, gotCancel, gotExtra = title, message, okLabel, cancelLabel, extraButton
 		return nil
 	}
@@ -294,6 +302,38 @@ func TestRunDialogCmdQuestionPassesTitleAndMessage(t *testing.T) {
 	}
 	if gotExtra != "Always" {
 		t.Errorf("got extra-button %q, want %q", gotExtra, "Always")
+	}
+}
+
+// TestRunDialogCmdQuestionIcon pins -icon's mapping: info for the card import
+// prompt, warning for every caller that passes nothing.
+func TestRunDialogCmdQuestionIcon(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		args     []string
+		wantExit int
+		wantIcon zenity.DialogIcon
+	}{
+		{"default", nil, dialogExitOK, zenity.WarningIcon},
+		{"info", []string{"-icon", "info"}, dialogExitOK, zenity.InfoIcon},
+		{"warning", []string{"-icon", "warning"}, dialogExitOK, zenity.WarningIcon},
+		{"unknown", []string{"-icon", "nope"}, 2, zenity.NoIcon},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := zenity.NoIcon
+			dlg := fakeDialogFuncs()
+			dlg.question = func(_, _, _, _, _ string, icon zenity.DialogIcon) error {
+				got = icon
+				return nil
+			}
+			exit := runDialogCmd(append([]string{"-kind", "question", "-message", "M"}, tc.args...), dlg)
+			if exit != tc.wantExit {
+				t.Errorf("got exit %d, want %d", exit, tc.wantExit)
+			}
+			if got != tc.wantIcon {
+				t.Errorf("got icon %v, want %v", got, tc.wantIcon)
+			}
+		})
 	}
 }
 
