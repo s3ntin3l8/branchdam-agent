@@ -729,6 +729,81 @@ func TestConfigSettingsSnapshotExposesCardRoots(t *testing.T) {
 	}
 }
 
+// TestConfigSettingsRejectsCardAsCardRoot covers both wire forms the status
+// API's settings write uses for ingest.cardRoots (SetString and
+// SetStringSlice): a folder holding DCIM/ is a card, not a mount folder.
+func TestConfigSettingsRejectsCardAsCardRoot(t *testing.T) {
+	mounts := t.TempDir()
+	card := filepath.Join(mounts, "EOS_DIGITAL")
+	if err := os.MkdirAll(filepath.Join(card, "DCIM"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CARD_MOUNTS", mounts)
+
+	setters := map[string]func(*configSettings, string) error{
+		"string": func(s *configSettings, v string) error { return s.SetString("ingest.cardRoots", v) },
+		"slice": func(s *configSettings, v string) error {
+			return s.SetStringSlice("ingest.cardRoots", []string{v})
+		},
+	}
+	cases := []struct {
+		name, value string
+		wantParent  string // empty: accepted
+	}{
+		{"card", card, mounts},
+		{"card with trailing separator", card + string(filepath.Separator), mounts},
+		{"card via placeholder", "${CARD_MOUNTS}/EOS_DIGITAL", "${CARD_MOUNTS}"},
+		{"mount folder", mounts, ""},
+		{"nonexistent", filepath.Join(mounts, "not-there"), ""},
+	}
+	for form, set := range setters {
+		for _, tc := range cases {
+			t.Run(form+"/"+tc.name, func(t *testing.T) {
+				path, cfg, runner := settingsTestFixture(t)
+				s := newConfigSettings(path, cfg, runner)
+
+				err := set(s, tc.value)
+				reloaded, loadErr := config.Load(path)
+				if loadErr != nil {
+					t.Fatal(loadErr)
+				}
+				if tc.wantParent == "" {
+					if err != nil {
+						t.Fatalf("set %q: %v", tc.value, err)
+					}
+					if !slices.Equal(reloaded.Ingest.CardRoots, []string{tc.value}) {
+						t.Errorf("persisted cardRoots = %v, want [%s]", reloaded.Ingest.CardRoots, tc.value)
+					}
+					return
+				}
+				want := "choose the folder it is mounted in (\"" + tc.wantParent + "\") instead"
+				if err == nil || !strings.Contains(err.Error(), want) {
+					t.Fatalf("set %q: error = %v, want it to contain %q", tc.value, err, want)
+				}
+				if !slices.Equal(reloaded.Ingest.CardRoots, cfg.Ingest.CardRoots) {
+					t.Errorf("rejected value was persisted: cardRoots = %v", reloaded.Ingest.CardRoots)
+				}
+			})
+		}
+	}
+}
+
+// A removable drive root (E:\ on Windows) with a card in it holds DCIM/ and
+// is still a supported cardRoots entry: the detector treats it as the card.
+func TestRejectCardAsCardRootAcceptsRemovableDriveRoot(t *testing.T) {
+	drive := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(drive, "DCIM"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	orig := isRemovableDriveRoot
+	t.Cleanup(func() { isRemovableDriveRoot = orig })
+	isRemovableDriveRoot = func(path string) bool { return path == drive }
+
+	if err := rejectCardAsCardRoot([]string{drive}); err != nil {
+		t.Errorf("removable drive root rejected: %v", err)
+	}
+}
+
 // TestConfigSettingsSetPathMappingsRoundTripsCommaAndDriveLetterPaths is
 // the whole point of the structured route: the retired comma/colon string
 // format could not represent a container path containing a comma, but
