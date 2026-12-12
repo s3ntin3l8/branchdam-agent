@@ -680,8 +680,9 @@ func removeEmptyUploadDirs(root, src, dst string) {
 //
 // The candidates are the names a deferred pass can have used: the card's
 // own base name (what deferUpload rendered) and, for a sidecar, the
-// master-derived upload name. For paired AAC, also check the video's
-// planned directory and the earlier standalone render. Check each candidate
+// master-derived upload name. When following a master, also check the
+// renders without its current directory override. For paired AAC, check
+// the video's planned directory as well. Check each candidate
 // unsuffixed and with the collision suffixes (_2, _3, ...) ResolveDestination gives a copy whose name was
 // taken. The sweep Lstats each render and stops after a run of
 // maxDeferredSuffixGap absent suffixes (a hand-deleted _2 doesn't hide a
@@ -698,15 +699,19 @@ func (e *Engine) moveDeferredCopy(ctx context.Context, it uploadItem, localPath,
 		vars.OriginalName = it.uploadName
 		candidates = append(candidates, vars)
 	}
-	if it.priorMasterDir != "" {
+	namedCandidates := candidates
+	if it.priorMasterDir != "" && it.priorMasterDir != it.vars.destinationDir {
 		vars := it.vars
 		vars.destinationDir = it.priorMasterDir
-		if vars.destinationDir != it.vars.destinationDir {
-			candidates = append(candidates, vars)
-		}
-		vars.destinationDir = ""
 		candidates = append(candidates, vars)
 	}
+	if it.vars.destinationDir != "" {
+		for _, vars := range namedCandidates {
+			vars.destinationDir = ""
+			candidates = append(candidates, vars)
+		}
+	}
+	checkedPaths := make(map[string]struct{})
 	var hashed int64
 	for _, candidate := range candidates {
 		misses := 0
@@ -742,11 +747,16 @@ func (e *Engine) moveDeferredCopy(ctx context.Context, it uploadItem, localPath,
 			if !info.Mode().IsRegular() || info.Size() != wantSize {
 				continue
 			}
+			// A forced directory and the template can render the same path.
+			if _, checked := checkedPaths[prior]; checked {
+				continue
+			}
 			if budget := deferredSweepHashBudget.Load(); hashed > 0 && hashed+wantSize > budget {
 				slog.Warn("upload: stopped looking for an earlier deferred copy: hash budget spent; any copy not yet checked stays at its own name",
 					"local", localPath, "hashedBytes", hashed, "budgetBytes", budget, "next", prior)
 				return ""
 			}
+			checkedPaths[prior] = struct{}{}
 			hashed += wantSize
 			if vr, err := Verify(prior, wantHash, WithContext(ctx)); err != nil || !vr.Verified {
 				slog.Debug("upload: the file at the deferred name does not verify against the uploaded BLAKE3; leaving it in place",
