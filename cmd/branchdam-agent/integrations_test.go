@@ -321,7 +321,7 @@ func TestStartPeriodicVarIdlesOnNonPositiveInterval(t *testing.T) {
 func TestBuildIntegrationDepsApplePhotosReadiness(t *testing.T) {
 	stubApplePhotosSupported(t, true)
 	client := branchdam.New("http://localhost:8080", "0123456789abcdef0123456789abcdef")
-	server := config.ServerConfig{BaseURL: "http://localhost:8080", APIKey: "0123456789abcdef0123456789abcdef"}
+	server := config.ServerConfig{BaseURL: "http://localhost:8080", APIKey: "0123456789abcdef0123456789abcdef"} // pragma: allowlist secret
 	cases := []struct {
 		name     string
 		cfg      config.CatalogSyncConfig
