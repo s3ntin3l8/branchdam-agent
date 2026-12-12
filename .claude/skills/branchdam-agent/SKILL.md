@@ -69,7 +69,7 @@ description: Correctness invariants for branchdam-agent (SD-card ingest, dual-wr
   - The menu loop must never call the probe. It reads the cached value in `metered.go`.
   - `UploadGate` returns `metered = true` along with the probe error, and also holds while paused.
 - **Handshake timestamp:** a failed drain carries forward the prior non-zero `LastHandshakeAt`. The startup seed from the runtime state file sets `HandshakeOK=false`. A state-file write failure is only `slog.Warn` and must never block a drain.
-- **Auto-eject** happens only for a detection-triggered ingest of exactly a card volume root, and only when the summary is `OK()`. Manual paths never eject. `OK()` is false while any upload is `Deferred`.
+- **Auto-eject** happens only for a detection-triggered ingest of exactly a card volume root that is itself a mount point (`eject.IsMountPoint`; an error means no eject), and only when the summary is `OK()`. Manual paths never eject. `OK()` is false while any upload is `Deferred`.
 - Failed rows are re-queued with `ResetFailedNode`/`ResetFailed`. This takes no lock, because a drain never selects a FAILED row.
 - The loopback status server rejects any non-loopback `Host` (protection against DNS rebinding). Do not relax that check.
 - **Status API (`statusapi.go`):** `/api/*` routes are registered only when the configured address is loopback and the bound address is a loopback IP. Every route is wrapped in `withAPIAuth`: `originAllowed` rejects `Sec-Fetch-Site: cross-site` and any foreign `Origin`, then a constant-time Bearer token compare runs. An empty `Token` rejects everything; it never means "auth off".

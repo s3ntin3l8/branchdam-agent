@@ -112,10 +112,10 @@ func TestRemovableDriveRootIsCardVolumeRoot(t *testing.T) {
 		t.Error("a removable drive holding the archive root counted as a card volume root")
 	}
 	ok := IngestSummary{CardPath: card, Submitted: 1}
-	if !shouldAutoEject(true, true, card, nil, []string{archive}, ok) {
+	if !shouldAutoEject(true, true, card, nil, []string{archive}, ok, mountPoint) {
 		t.Error("shouldAutoEject = false for a verified detection ingest of a removable drive root")
 	}
-	if shouldAutoEject(true, false, card, nil, []string{archive}, ok) {
+	if shouldAutoEject(true, false, card, nil, []string{archive}, ok, mountPoint) {
 		t.Error("shouldAutoEject = true for a manual ingest")
 	}
 }

@@ -131,18 +131,31 @@ func (s IngestSummary) OK() bool {
 	return s.Err == nil && s.Failed == 0 && s.Deferred == 0
 }
 
-// shouldAutoEject is triggerIngest's whole eject decision, kept pure so it
-// can be table-tested. Ejecting is only ever right for a camera card the
-// detector found and the operator (or the autoImportPaths allow-list)
-// accepted: isDetection must be true and cardPath must be exactly a card
+// shouldAutoEject is triggerIngest's whole eject decision, kept free of
+// Runner state so it can be table-tested. Ejecting is only ever right for a
+// camera card the detector found and the operator (or the autoImportPaths
+// allow-list) accepted: isDetection must be true and cardPath must be exactly a card
 // volume root (an immediate subdirectory of a cardRoots parent that holds
 // no ingest destination -- see isCardVolumeRoot). "Ingest now", "Import
 // from folder…" and POST /api/actions/ingest are manual (isDetection
 // false) and never eject, whatever path they were given -- a picked folder
 // on the edit SSD or the NAS must not take its whole disk offline. And the
 // ingest itself must be OK(): nothing failed and nothing deferred.
-func shouldAutoEject(autoEject, isDetection bool, cardPath string, cardRoots []string, destRoots []string, summary IngestSummary) bool {
-	return autoEject && isDetection && summary.OK() && isCardVolumeRoot(cardPath, cardRoots, destRoots...)
+//
+// cardPath must also be a mount point (isMountPoint): a cardRoots entry may
+// be an ordinary folder the operator copies cards into, and ejecting one of
+// its subfolders would take the disk holding it offline. An error from the
+// check means no eject, and is logged.
+func shouldAutoEject(autoEject, isDetection bool, cardPath string, cardRoots []string, destRoots []string, summary IngestSummary, isMountPoint func(string) (bool, error)) bool {
+	if !autoEject || !isDetection || !summary.OK() || !isCardVolumeRoot(cardPath, cardRoots, destRoots...) {
+		return false
+	}
+	mounted, err := isMountPoint(cardPath)
+	if err != nil {
+		slog.Warn("auto-eject skipped: cannot tell whether the card path is a mount point",
+			"card", agentlog.Sanitize(cardPath), "err", agentlog.Sanitize(err.Error()))
+	}
+	return err == nil && mounted
 }
 
 // Outcome is why Run returned -- specifically, whether the operator asked
@@ -688,6 +701,9 @@ type Runner struct {
 	// autoEject gates OS-level safe eject after verified ingest (issue #87).
 	autoEject bool
 	ejectFn   func(mountPath string) error
+	// isMountPointFn gates ejectFn: only a path that is itself a mount
+	// point is ever ejected.
+	isMountPointFn func(path string) (bool, error)
 
 	// configIncomplete tracks whether required config fields are missing.
 	// The tray starts anyway in "setup mode" -- ingest is blocked, and
@@ -718,6 +734,7 @@ func NewRunner(ingester Ingester, watchDirs []string, scratchDir string) *Runner
 		hookInFlight:     map[HookID]bool{},
 		hookState:        map[HookID]*HookState{},
 		ejectFn:          eject.Eject,
+		isMountPointFn:   eject.IsMountPoint,
 	}
 	r.wireProgress(ingester, CardPosition{Index: 1, Count: 1})
 	return r
@@ -1251,17 +1268,21 @@ func (r *Runner) triggerIngest(ctx context.Context, cardPath string, isDetection
 	notifier := r.notifier
 	autoEject := r.autoEject
 	ejectFn := r.ejectFn
+	isMountPointFn := r.isMountPointFn
 	cardRoots := append([]string(nil), r.watchDirs...)
 	destRoots := []string{r.archiveRoot, r.scratchDir}
 	r.mu.Unlock()
 
 	volName := volumeName(cardPath)
+	if isMountPointFn == nil {
+		isMountPointFn = eject.IsMountPoint
+	}
 
 	if summary.Deferred > 0 && notifier != nil {
 		notifier("branchDAM Agent", deferredNotice(summary, volName))
 	}
 
-	if shouldAutoEject(autoEject, isDetection, cardPath, cardRoots, destRoots, summary) {
+	if shouldAutoEject(autoEject, isDetection, cardPath, cardRoots, destRoots, summary, isMountPointFn) {
 		if ejectFn == nil {
 			ejectFn = eject.Eject
 		}
@@ -2059,6 +2080,17 @@ func (r *Runner) SetEjectFunc(fn func(mountPath string) error) {
 		fn = eject.Eject
 	}
 	r.ejectFn = fn
+}
+
+// SetMountPointFunc overrides the check that a card path is itself a mount
+// point before it is auto-ejected (used for tests).
+func (r *Runner) SetMountPointFunc(fn func(path string) (bool, error)) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if fn == nil {
+		fn = eject.IsMountPoint
+	}
+	r.isMountPointFn = fn
 }
 
 // ForgetSkipped clears a volume path from the session-scoped skip set

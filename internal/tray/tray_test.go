@@ -293,6 +293,7 @@ func TestTriggerIngestOfflineCountsResumedSeparately(t *testing.T) {
 		{SourcePath: "d.jpg"}, // neither written nor resumed
 	}}
 	r.SetAutoEject(true)
+	r.SetMountPointFunc(mountPoint)
 	ejected := false
 	r.SetEjectFunc(func(string) error { ejected = true; return nil })
 	summary = r.TriggerIngest(context.Background(), "/media/card")
@@ -3952,6 +3953,7 @@ func TestAutoEjectOnSuccessfulIngest(t *testing.T) {
 	}}}
 	r := NewRunner(fi, []string{"/media"}, "/scratch")
 	r.SetAutoEject(true)
+	r.SetMountPointFunc(mountPoint)
 
 	var ejectedPath string
 	r.SetEjectFunc(func(mountPath string) error {
@@ -3987,6 +3989,7 @@ func TestAutoEjectFailureNotification(t *testing.T) {
 	}}}
 	r := NewRunner(fi, []string{"/media"}, "/scratch")
 	r.SetAutoEject(true)
+	r.SetMountPointFunc(mountPoint)
 
 	r.SetEjectFunc(func(mountPath string) error {
 		return errors.New("device busy")
@@ -4016,6 +4019,7 @@ func TestAutoEjectFailureSanitizesLogAttributes(t *testing.T) {
 	fi := &fakeIngester{result: ingest.CardResult{Files: []ingest.FileResult{{SourcePath: "photo.jpg"}}}}
 	r := NewRunner(fi, []string{"/media"}, "/scratch")
 	r.SetAutoEject(true)
+	r.SetMountPointFunc(mountPoint)
 	r.SetEjectFunc(func(string) error { return errors.New("device busy\nforged entry") })
 
 	r.TriggerDetectedIngest(context.Background(), "/media/card\r\nforged entry")
@@ -4038,6 +4042,7 @@ func TestAutoEjectSkippedOnIngestErrors(t *testing.T) {
 	r := NewRunner(fi, []string{"/media"}, "/scratch")
 	r.SetAutoEject(true)
 
+	r.SetMountPointFunc(mountPoint)
 	ejected := false
 	r.SetEjectFunc(func(mountPath string) error {
 		ejected = true
@@ -4071,6 +4076,7 @@ func TestAutoEjectDisabledByDefault(t *testing.T) {
 		t.Error("expected AutoEject()=false by default")
 	}
 
+	r.SetMountPointFunc(mountPoint)
 	ejected := false
 	r.SetEjectFunc(func(mountPath string) error {
 		ejected = true
