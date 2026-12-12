@@ -1,1 +1,1 @@
-branchdam 9126f2fab4e309dee2c3d2b5ceda41025bffd995 feat(agent): list storage locations in the handshake and accept a target on the single-request upload
+branchdam 4a26b949099653e856702e822e79e691ddd0b089 feat(upload): keep a timelapse or panorama's camera folder when naming an upload

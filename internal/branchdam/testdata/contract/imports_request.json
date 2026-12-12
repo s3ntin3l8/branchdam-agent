@@ -1,0 +1,15 @@
+{
+  "source": "/Users/me/Videos/card-01",
+  "state": "running",
+  "startedAt": "2026-12-09T23:11:27Z",
+  "filesDone": 6,
+  "filesTotal": 68,
+  "filesFailed": 1,
+  "filesQueued": 61,
+  "bytesDone": 1300000000,
+  "bytesTotal": 5600000000,
+  "currentFile": "A001_C002.MOV",
+  "currentPhase": "uploading",
+  "currentBytesDone": 138000000,
+  "currentBytesTotal": 193000000
+}

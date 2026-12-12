@@ -319,10 +319,11 @@ func (e *Engine) IngestCard(ctx context.Context, cardRoot string) (CardResult, e
 	}
 	stemSuffix := make(map[string]string)
 	var dedup dedupState
+	frames := make(frameSets)
 	var result CardResult
 	var upload *uploadPass
 	if e.Ingest.EffectiveUploadStream() {
-		upload = &uploadPass{hold: uploadHoldFrom(ctx)}
+		upload = &uploadPass{hold: uploadHoldFrom(ctx), frames: frames}
 	}
 	err := walkCard(ctx, cardRoot, e.Ingest.AllowedExtensions, func(path string, master *cardMaster, byName, duplicate bool) *cardMaster {
 		var fr FileResult
@@ -330,7 +331,7 @@ func (e *Engine) IngestCard(ctx context.Context, cardRoot string) (CardResult, e
 		rt.startFile(path, 3)
 		switch {
 		case upload == nil:
-			fr, self = e.ingestFile(ctx, path, master, stemSuffix, &dedup, rt)
+			fr, self = e.ingestFile(ctx, path, master, stemSuffix, frames, &dedup, rt)
 		case isSidecarExt(cardFileExt(path)):
 			fr = e.uploadSidecar(ctx, path, upload, master, byName, rt)
 		default:
@@ -377,7 +378,7 @@ func (e *Engine) IngestCard(ctx context.Context, cardRoot string) (CardResult, e
 //
 // master is the file a sidecar or paired AAC belongs to, if any. self is
 // what this file hands its dependents, nil for a sidecar or an unreadable source.
-func (e *Engine) ingestFile(ctx context.Context, srcPath string, master *cardMaster, stemSuffix map[string]string, dedup *dedupState, rt *runTracker) (fr FileResult, self *cardMaster) {
+func (e *Engine) ingestFile(ctx context.Context, srcPath string, master *cardMaster, stemSuffix map[string]string, frames frameSets, dedup *dedupState, rt *runTracker) (fr FileResult, self *cardMaster) {
 	fr = FileResult{SourcePath: srcPath}
 
 	ext := cardFileExt(srcPath)
@@ -406,6 +407,9 @@ func (e *Engine) ingestFile(ctx context.Context, srcPath string, master *cardMas
 		if master != nil {
 			vars.destinationDir = master.templateVars().destinationDir
 		}
+	}
+	frames.pin(e.Ingest.PathTemplate, &vars)
+	if !fr.IsSidecar {
 		self = &cardMaster{vars: vars}
 	}
 	fr.Exif = exif

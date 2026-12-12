@@ -61,6 +61,7 @@ func contractCases() map[string]contractCase {
 		"check_content_response":    {newDTO: func() any { return &ContentCheckResult{} }},
 		"resolve_snapshot_request":  {newDTO: func() any { return &ResolveSnapshot{} }},
 		"resolve_snapshot_response": {newDTO: func() any { return &ResolveSnapshotResponse{} }},
+		"imports_request":           {newDTO: func() any { return &ImportSnapshot{} }},
 		"telemetry_request":         {newDTO: func() any { return &AgentTelemetryInput{} }},
 		"telemetry_response":        {newDTO: func() any { return &AgentTelemetryOutput{} }},
 		"upload_response":           {newDTO: func() any { return &UploadResponse{} }},
@@ -76,6 +77,7 @@ var contractNotUsed = map[string]string{
 	"source_status_response": "the agent never calls GET /api/v1/agent/source-status",
 	"check_content_query":    "checked by TestContractCheckContentQuery",
 	"upload_request_headers": "checked by TestContractUploadHeaders",
+	"frame_set_paths":        "path-rule cases, checked by internal/ingest's TestFrameSetContract",
 }
 
 func readContractFixture(t *testing.T, name string) []byte {
@@ -296,6 +298,7 @@ func TestContractUploadHeaders(t *testing.T) {
 		CaptureTimestamp:  ts,
 		Blake3Hash:        fx["X-Blake3-Hash"],
 		SourcePathHash:    fx["X-Source-Path-Hash"],
+		SourceFolder:      fx["X-Source-Folder"],
 		SizeBytes:         4,
 		StorageLocationID: locID,
 	}

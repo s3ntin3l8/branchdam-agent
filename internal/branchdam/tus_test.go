@@ -199,6 +199,7 @@ func TestTusCreateThenPatch(t *testing.T) {
 		CaptureTimestamp: 1700000000,
 		Blake3Hash:       strings.ToUpper(tusTestBlake3),
 		SourcePathHash:   tusTestSrcSHA,
+		SourceFolder:     "001_0189",
 	}
 
 	uploadURL, err := c.TusCreate(context.Background(), int64(len(data)), opts)
@@ -216,6 +217,7 @@ func TestTusCreateThenPatch(t *testing.T) {
 		"capturedAt":     "1700000000",
 		"blake3":         tusTestBlake3, // lower-cased
 		"sourcePathHash": tusTestSrcSHA,
+		"sourceFolder":   "001_0189",
 	}
 	if got := ts.uploads["up1"].meta; fmt.Sprint(got) != fmt.Sprint(wantMeta) {
 		t.Fatalf("metadata = %v, want %v (cameraModel omitted when empty)", got, wantMeta)
