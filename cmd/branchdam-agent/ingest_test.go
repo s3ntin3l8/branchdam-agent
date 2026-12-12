@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"github.com/s3ntin3l8/branchdam-agent/internal/config"
+	"github.com/s3ntin3l8/branchdam-agent/internal/eject"
 	"github.com/s3ntin3l8/branchdam-agent/internal/ingest"
 	"github.com/s3ntin3l8/branchdam-agent/internal/queue"
 )
@@ -540,12 +542,48 @@ func TestMaybeAutoEjectOnlyEjectsCardVolumeRoots(t *testing.T) {
 			c.Ingest.CardRoots = tc.cardRoots
 			ejected := false
 			var buf bytes.Buffer
-			maybeAutoEject(&buf, "ingest", c, tc.path, func(string) error { ejected = true; return nil })
+			mounted := func(string) (bool, error) { return true, nil }
+			maybeAutoEject(&buf, "ingest", c, tc.path, mounted, func(string) error { ejected = true; return nil })
 			if ejected != tc.want {
 				t.Errorf("ejected = %v, want %v (output %q)", ejected, tc.want, buf.String())
 			}
 			if tc.autoEject && !tc.want && !strings.Contains(buf.String(), "auto-eject skipped") {
 				t.Errorf("a refused eject should say why, got %q", buf.String())
+			}
+		})
+	}
+}
+
+// TestMaybeAutoEjectSkipsNonMountPoints: a folder under a cardRoots entry
+// that is not itself a mount point is never ejected, and neither is a path
+// whose check fails.
+func TestMaybeAutoEjectSkipsNonMountPoints(t *testing.T) {
+	root := t.TempDir()
+	card := filepath.Join(root, "2026-12-12_A7IV")
+	if err := os.Mkdir(card, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Config{}
+	cfg.Ingest.AutoEject = true
+	cfg.Ingest.CardRoots = []string{root}
+
+	cases := []struct {
+		name  string
+		check func(string) (bool, error)
+		want  string
+	}{
+		{"plain folder", eject.IsMountPoint, "is not a mount point"},
+		{"check fails", func(string) (bool, error) { return true, errors.New("stat failed") }, "stat failed"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			maybeAutoEject(&buf, "ingest", cfg, card, tc.check, func(string) error {
+				t.Error("ejected a path that is not a mount point")
+				return nil
+			})
+			if got := buf.String(); !strings.Contains(got, "auto-eject skipped") || !strings.Contains(got, tc.want) {
+				t.Errorf("output %q, want a skip line naming %q", got, tc.want)
 			}
 		})
 	}

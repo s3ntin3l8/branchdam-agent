@@ -16,7 +16,7 @@ import (
 
 const ejectTimeout = 15 * time.Second
 
-// Eject resolves the block device backing mountPath from /proc/mounts,
+// Eject resolves the block device mounted at mountPath from /proc/mounts,
 // unmounts it with udisksctl unmount -b <dev>, and then powers it off
 // with udisksctl power-off -b <dev>.
 func Eject(mountPath string) error {
@@ -28,6 +28,11 @@ func Eject(mountPath string) error {
 		return fmt.Errorf("read /proc/mounts: %w", err)
 	}
 
+	// /proc/mounts lists resolved paths, so follow symlinked parents
+	// (e.g. a symlinked cardRoots entry) before matching.
+	if resolved, err := filepath.EvalSymlinks(mountPath); err == nil {
+		mountPath = resolved
+	}
 	dev, err := resolveDeviceFromMounts(mountPath, mountsData)
 	if err != nil {
 		return err
@@ -47,45 +52,29 @@ func Eject(mountPath string) error {
 }
 
 // resolveDeviceFromMounts parses /proc/mounts content and returns the device
-// backing mountPath. Handles octal escapes (e.g. \040 for space).
+// mounted at mountPath. Handles octal escapes (e.g. \040 for space).
+// mountPath must be a mount point itself: a path below one is an error, so
+// ejecting a folder never unmounts the disk that holds it.
 func resolveDeviceFromMounts(mountPath string, mountsData []byte) (string, error) {
 	if mountPath == "" {
 		return "", fmt.Errorf("mount path is empty")
 	}
 	target := filepath.Clean(mountPath)
-	lines := bytes.Split(mountsData, []byte("\n"))
 
-	var bestDev string
-	var bestLen int
-
-	for _, line := range lines {
-		fields := bytes.Fields(line)
-		if len(fields) < 2 {
-			continue
-		}
-		dev := string(fields[0])
-		mp := unescapeOctal(string(fields[1]))
-		cleanMP := filepath.Clean(mp)
-
-		// Never match root "/" as a removable volume mount point
-		if cleanMP == "/" {
-			continue
-		}
-
-		if cleanMP == target {
-			return dev, nil
-		}
-		prefix := cleanMP + string(filepath.Separator)
-		if strings.HasPrefix(target, prefix) && len(cleanMP) > bestLen {
-			bestDev = dev
-			bestLen = len(cleanMP)
+	// Never match root "/" as a removable volume mount point
+	if target != "/" {
+		for _, line := range bytes.Split(mountsData, []byte("\n")) {
+			fields := bytes.Fields(line)
+			if len(fields) < 2 {
+				continue
+			}
+			if filepath.Clean(unescapeOctal(string(fields[1]))) == target {
+				return string(fields[0]), nil
+			}
 		}
 	}
 
-	if bestDev != "" {
-		return bestDev, nil
-	}
-	return "", fmt.Errorf("device not found in /proc/mounts for mount path %q", mountPath)
+	return "", fmt.Errorf("%q is not a mount point in /proc/mounts", mountPath)
 }
 
 func unescapeOctal(s string) string {

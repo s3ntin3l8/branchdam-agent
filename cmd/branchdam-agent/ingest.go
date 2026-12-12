@@ -135,7 +135,7 @@ func runIngestCmd(args []string) int {
 	if !ok {
 		return 1
 	}
-	maybeAutoEject(os.Stderr, "branchdam-agent ingest", cfg, *cardPath, eject.Eject)
+	maybeAutoEject(os.Stderr, "branchdam-agent ingest", cfg, *cardPath, eject.IsMountPoint, eject.Eject)
 	return 0
 }
 
@@ -145,12 +145,22 @@ func runIngestCmd(args []string) int {
 // archive nor the local edit root -- the same structural check the tray
 // applies (tray.IsCardVolumeRoot). `ingest -card` takes any path, so
 // without it `-card /Volumes/NAS` would unmount the archive share.
-func maybeAutoEject(w io.Writer, prefix string, cfg config.Config, cardPath string, ejectFn func(string) error) {
+// cardPath must also be a mount point (isMountPoint; an error counts as
+// "not one"), so a plain folder under a cardRoots entry never takes the
+// disk holding it offline.
+func maybeAutoEject(w io.Writer, prefix string, cfg config.Config, cardPath string, isMountPoint func(string) (bool, error), ejectFn func(string) error) {
 	if !cfg.Ingest.AutoEject {
 		return
 	}
 	if !tray.IsCardVolumeRoot(cardPath, cfg.Ingest.CardRoots, cfg.Ingest.ArchiveRoot, cfg.Ingest.LocalEditRoot) {
 		_, _ = fmt.Fprintf(w, "%s: auto-eject skipped: %s is not a card volume under ingest.cardRoots (or it holds the archive or local edit root)\n", prefix, cardPath)
+		return
+	}
+	if mounted, err := isMountPoint(cardPath); err != nil {
+		_, _ = fmt.Fprintf(w, "%s: auto-eject skipped: cannot tell whether %s is a mount point: %v\n", prefix, cardPath, err)
+		return
+	} else if !mounted {
+		_, _ = fmt.Fprintf(w, "%s: auto-eject skipped: %s is not a mount point\n", prefix, cardPath)
 		return
 	}
 	if err := ejectFn(cardPath); err != nil {
@@ -200,7 +210,7 @@ func runIngestOffline(ctx context.Context, engine *ingest.Engine, cfg config.Con
 
 	exitCode := printOfflineIngestReport(os.Stdout, cardPath, result, time.Since(start))
 	if exitCode == 0 {
-		maybeAutoEject(os.Stderr, "branchdam-agent ingest -offline", cfg, cardPath, eject.Eject)
+		maybeAutoEject(os.Stderr, "branchdam-agent ingest -offline", cfg, cardPath, eject.IsMountPoint, eject.Eject)
 	}
 	return exitCode
 }

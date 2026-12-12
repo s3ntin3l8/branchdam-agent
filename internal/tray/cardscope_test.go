@@ -2,6 +2,7 @@ package tray
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -159,7 +160,7 @@ func TestShouldAutoEject(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := shouldAutoEject(tc.autoEject, tc.isDetection, tc.cardPath, cardRoots, destRoots, tc.summary); got != tc.want {
+			if got := shouldAutoEject(tc.autoEject, tc.isDetection, tc.cardPath, cardRoots, destRoots, tc.summary, mountPoint); got != tc.want {
 				t.Errorf("shouldAutoEject = %v, want %v", got, tc.want)
 			}
 		})
@@ -202,6 +203,7 @@ func TestTriggerIngestEjectScope(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			r := NewRunner(&fakeIngester{result: tc.result}, []string{"/media"}, "/scratch")
 			r.SetAutoEject(true)
+			r.SetMountPointFunc(mountPoint)
 			var ejected []string
 			r.SetEjectFunc(func(p string) error { ejected = append(ejected, p); return nil })
 			var notes []string
@@ -253,5 +255,49 @@ func TestIngestNowEmptyMessage(t *testing.T) {
 	}
 	if got := ingestNowEmptyMessage([]string{"/Volumes"}); got != "No camera card found to ingest" {
 		t.Errorf("ingestNowEmptyMessage([/Volumes]) = %q, want the no-card message", got)
+	}
+}
+
+// mountPoint stands in for eject.IsMountPoint where a test's card path is
+// meant to be a mounted volume.
+func mountPoint(string) (bool, error) { return true, nil }
+
+// TestTriggerDetectedIngestEjectsOnlyMountPoints: a subfolder of a cardRoots
+// entry that is an ordinary folder is imported but never ejected, and a
+// failed mount-point check also means no eject.
+func TestTriggerDetectedIngestEjectsOnlyMountPoints(t *testing.T) {
+	root := t.TempDir()
+	card := filepath.Join(root, "2026-12-12_A7IV")
+	if err := os.Mkdir(card, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		name      string
+		check     func(string) (bool, error) // nil keeps the real one
+		wantEject bool
+	}{
+		{"plain folder, real check", nil, false},
+		{"mount point", mountPoint, true},
+		{"not a mount point", func(string) (bool, error) { return false, nil }, false},
+		{"check fails", func(string) (bool, error) { return true, errors.New("stat failed") }, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := NewRunner(&fakeIngester{result: ingest.CardResult{Files: []ingest.FileResult{
+				{SourcePath: filepath.Join(card, "IMG_0001.JPG")},
+			}}}, []string{root}, t.TempDir())
+			r.SetAutoEject(true)
+			if tc.check != nil {
+				r.SetMountPointFunc(tc.check)
+			}
+			ejected := false
+			r.SetEjectFunc(func(string) error { ejected = true; return nil })
+			if sum := r.TriggerDetectedIngest(context.Background(), card); !sum.OK() {
+				t.Fatalf("expected OK()=true, got %+v", sum)
+			}
+			if ejected != tc.wantEject {
+				t.Errorf("ejected = %v, want %v", ejected, tc.wantEject)
+			}
+		})
 	}
 }

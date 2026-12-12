@@ -1330,7 +1330,9 @@ appropriate:
 15. **Safe eject after verified ingest (#87):** with `autoEject: true` set,
     insert a camera card -- confirm the volume unmounts/ejects after the
     verified ingest completes and an OS notification appears. Only a
-    detected card volume is ever ejected: "Ingest now", "Import from
+    detected card volume that is itself a mount point is ever ejected (point
+    `cardRoots` at an ordinary folder and copy a subfolder into it: it is
+    imported but the disk holding it stays mounted): "Ingest now", "Import from
     folder…" and `POST /api/actions/ingest` never eject, and neither does
     an ingest that deferred an upload on a metered connection without queueing it (no
     queue -- `offline.queueEnabled: false` -- or the queue insert failed -- a queued deferral is reported as queued

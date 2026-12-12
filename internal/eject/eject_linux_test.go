@@ -8,6 +8,7 @@ import (
 
 func TestResolveDeviceFromMounts(t *testing.T) {
 	mounts := []byte(`/dev/sda1 / ext4 rw,relatime 0 0
+/dev/sdd1 /home ext4 rw,relatime 0 0
 /dev/sdb1 /media/user/CANON\040R5 vfat rw,nosuid,nodev,relatime,uid=1000 0 0
 /dev/sdc1 /media/user/SONY_A7IV vfat rw,nosuid,nodev 0 0
 tmpfs /run/user/1000 tmpfs rw,nosuid,nodev 0 0
@@ -34,8 +35,20 @@ tmpfs /run/user/1000 tmpfs rw,nosuid,nodev 0 0
 		{
 			name:      "subdirectory within mount",
 			mountPath: "/media/user/CANON R5/DCIM/100CANON",
-			wantDev:   "/dev/sdb1",
-			wantErr:   false,
+			wantDev:   "",
+			wantErr:   true,
+		},
+		{
+			name:      "folder on a mounted disk",
+			mountPath: "/home/u/CardDumps/x",
+			wantDev:   "",
+			wantErr:   true,
+		},
+		{
+			name:      "root",
+			mountPath: "/",
+			wantDev:   "",
+			wantErr:   true,
 		},
 		{
 			name:      "unmounted path",
