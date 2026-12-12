@@ -788,6 +788,22 @@ func TestConfigSettingsRejectsCardAsCardRoot(t *testing.T) {
 	}
 }
 
+// A removable drive root (E:\ on Windows) with a card in it holds DCIM/ and
+// is still a supported cardRoots entry: the detector treats it as the card.
+func TestRejectCardAsCardRootAcceptsRemovableDriveRoot(t *testing.T) {
+	drive := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(drive, "DCIM"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	orig := isRemovableDriveRoot
+	t.Cleanup(func() { isRemovableDriveRoot = orig })
+	isRemovableDriveRoot = func(path string) bool { return path == drive }
+
+	if err := rejectCardAsCardRoot([]string{drive}); err != nil {
+		t.Errorf("removable drive root rejected: %v", err)
+	}
+}
+
 // TestConfigSettingsSetPathMappingsRoundTripsCommaAndDriveLetterPaths is
 // the whole point of the structured route: the retired comma/colon string
 // format could not represent a container path containing a comma, but

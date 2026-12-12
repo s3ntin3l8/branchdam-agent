@@ -1432,12 +1432,18 @@ func splitCommaPaths(s string) []string {
 	return out
 }
 
+// isRemovableDriveRoot is indirected so a test can script a Windows drive
+// root on any OS.
+var isRemovableDriveRoot = ingest.IsRemovableDriveRoot
+
 // rejectCardAsCardRoot rejects a cardRoots entry that is itself a card (it
 // holds a DCIM/ directory): the detector treats each subdirectory of an entry
 // as a card, so the entry must be the folder cards are mounted in. A path that
 // doesn't exist or can't be read is accepted -- the folder may only appear once
 // a card is mounted. This runs on settings saves only, not in config.Validate,
-// so an already-saved value still loads.
+// so an already-saved value still loads. A removable drive root (`E:\` on
+// Windows) is accepted too: the detector already treats such an entry as the
+// card itself rather than walking it (ingest.ListCardVolumes).
 func rejectCardAsCardRoot(roots []string) error {
 	for _, root := range roots {
 		if root == "" {
@@ -1449,6 +1455,9 @@ func rejectCardAsCardRoot(roots []string) error {
 		// CodeQL go/path-injection sanitizer, as for resolve.scriptsDir
 		// above -- do not drop it.
 		if !filepath.IsAbs(expanded) || strings.Contains(expanded, "..") {
+			continue
+		}
+		if isRemovableDriveRoot(expanded) {
 			continue
 		}
 		st, err := os.Stat(filepath.Join(expanded, "DCIM"))

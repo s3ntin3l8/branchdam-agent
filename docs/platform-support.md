@@ -1147,9 +1147,8 @@ to say "verified."
     and `branchdam-agent-tray.exe` show the real icon in Explorer's icon view (not just the list
     view, which can mask a missing icon resource by falling back to the file-type default).
 13. Native app UI settings form (Track 3d): in the same window as item 11, confirm the Settings
-    section loads with every field pre-filled from the current config (except the API key, the
-    node-index path's own "not shown" fields, and card mount folders, which are deliberately never
-    pre-filled -- see `app.js`'s `FREE_TEXT_FIELDS`). Edit a text field and tab away; confirm
+    section loads with every field pre-filled from the current config (except the API key and the
+    node-index path's own "not shown" fields). Edit a text field and tab away; confirm
     "Saving…" then "Saved" appears next to it and the change actually lands in `config.yaml`.
     Click "Browse…" on the archive root field and confirm a native folder picker opens (not a
     frozen window -- this blocks on Wails' own dialog, which needs the window's message loop

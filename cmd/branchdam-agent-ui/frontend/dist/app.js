@@ -1382,7 +1382,7 @@ function cardMountSetupText(platform) {
   }
   const examples = { darwin: "/Volumes", linux: "/media/<you> or /run/media/<you>" };
   const example = examples[platform] ? ` (${examples[platform]})` : "";
-  return `No card mount folders yet — add the folder where this computer mounts cards${example} to import them automatically. Pick the folder that contains the card, not the card itself. Or use “Import from folder…” from the tray menu.`;
+  return `No card mount folders yet — add the folder where this computer mounts cards${example}, so that newly inserted cards import automatically. Pick the folder that contains the card, not the card itself. Or use “Import from folder…” from the tray menu.`;
 }
 
 function renderOverview(status, settings) {

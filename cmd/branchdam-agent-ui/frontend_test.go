@@ -325,6 +325,11 @@ let ingestSpeedRunKey = null;
 const assert = require("node:assert/strict");
 assert.strictEqual(INGEST_SPEED_WINDOW_MS, 10000);
 
+assert.ok(cardMountSetupText("darwin").includes("/Volumes"));
+assert.ok(cardMountSetupText("linux").includes("/run/media/"));
+assert.ok(cardMountSetupText("windows").includes("Removable drives are detected automatically"));
+assert.ok(cardMountSetupText("plan9").includes("mounts cards, so that"), cardMountSetupText("plan9"));
+
 const MB = 1024 * 1024;
 const snap = (bytesDone, filesDone = 6, failed = 1, queued = 2) => ({
   busy: true,
