@@ -285,7 +285,8 @@ var integrationBuilders = []IntegrationBuilder{
 		Ready: func(cfg config.Config) bool {
 			return cfg.Integrations.ApplePhotos.Enabled && !applePhotosUnsupported()
 		},
-		Unsupported: applePhotosUnsupported,
+		// A closure, not the var itself, so a test stub of the var applies.
+		Unsupported: func() bool { return applePhotosUnsupported() },
 		// Above the 2-hour maximum the Settings form offers; the syncer's
 		// own timeoutSecs (default 30 minutes) is the real bound.
 		PassTimeout: 3 * time.Hour,
