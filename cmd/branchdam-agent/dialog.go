@@ -45,8 +45,8 @@ type dialogFuncs struct {
 	// didn't render). okLabel, cancelLabel, and extraButton are
 	// optional custom button labels (empty string keeps the platform
 	// default) and feed zenity.OKLabel / zenity.CancelLabel /
-	// zenity.ExtraButton.
-	question func(title, message, okLabel, cancelLabel, extraButton string) error
+	// zenity.ExtraButton. icon is the dialog's stock icon.
+	question func(title, message, okLabel, cancelLabel, extraButton string, icon zenity.DialogIcon) error
 	// notify shows an OS desktop notification (toast/bubble/notification
 	// banner) with title and message. Pass an empty title to skip
 	// zenity.Title entirely; zenity.Notify on some Linux backends
@@ -94,7 +94,7 @@ var realDialogFuncs = dialogFuncs{
 		// this from the directory func above.
 		return zenity.SelectFile(opts...)
 	},
-	question: func(title, message, okLabel, cancelLabel, extraButton string) error {
+	question: func(title, message, okLabel, cancelLabel, extraButton string, icon zenity.DialogIcon) error {
 		var opts []zenity.Option
 		if title != "" {
 			opts = append(opts, zenity.Title(title))
@@ -108,7 +108,7 @@ var realDialogFuncs = dialogFuncs{
 		if extraButton != "" {
 			opts = append(opts, zenity.ExtraButton(extraButton))
 		}
-		opts = append(opts, zenity.WarningIcon)
+		opts = append(opts, icon)
 		return zenity.Question(message, opts...)
 	},
 	notify: func(title, message string) error {
@@ -145,6 +145,7 @@ func runDialogCmd(args []string, dlg dialogFuncs) int {
 	okLabel := fs.String("ok-label", "", "custom OK button label (question only)")
 	cancelLabel := fs.String("cancel-label", "", "custom Cancel button label (question only)")
 	extraButton := fs.String("extra-button", "", "extra button label (question only)")
+	icon := fs.String("icon", "warning", "dialog icon: info or warning (question only)")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -172,7 +173,17 @@ func runDialogCmd(args []string, dlg dialogFuncs) int {
 	case "question":
 		// Issue #108 / E3 #S2-14: yes/no confirmation prompt for the
 		// tray's destructive-action gate, and issue #79 card import confirmation.
-		if err := dlg.question(*title, *message, *okLabel, *cancelLabel, *extraButton); err != nil {
+		var dialogIcon zenity.DialogIcon
+		switch *icon {
+		case "info":
+			dialogIcon = zenity.InfoIcon
+		case "warning":
+			dialogIcon = zenity.WarningIcon
+		default:
+			fmt.Fprintf(os.Stderr, "branchdam-agent dialog: -icon must be info or warning (got %q)\n", *icon)
+			return 2
+		}
+		if err := dlg.question(*title, *message, *okLabel, *cancelLabel, *extraButton, dialogIcon); err != nil {
 			if errors.Is(err, zenity.ErrCanceled) {
 				return dialogExitCanceled
 			}

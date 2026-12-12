@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 
+	"net/url"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -102,13 +103,26 @@ type trayIngestGate struct {
 	dialog   dialogRunner
 	settings *configSettings
 	lookup   func(ctx context.Context, path string) (label string, size string)
+	// count pre-counts what an import would pick up, for the prompt text,
+	// bounded by countTimeout.
+	count        func(ctx context.Context, root string, allowed []string) (ingest.ImportableCounts, error)
+	countTimeout time.Duration
+	// hasDCIM picks the prompt title; it shares countTimeout.
+	hasDCIM func(root string) bool
 }
+
+// cardCountTimeout bounds the pre-count shown in the card import prompt.
+const cardCountTimeout = 3 * time.Second
 
 func newTrayIngestGate(dialog dialogRunner, settings *configSettings) *trayIngestGate {
 	return &trayIngestGate{
 		dialog:   dialog,
 		settings: settings,
 		lookup:   lookupVolumeLabelAndSize,
+
+		count:        ingest.CountImportable,
+		countTimeout: cardCountTimeout,
+		hasDCIM:      hasDCIMDir,
 	}
 }
 
@@ -136,15 +150,28 @@ func (g *trayIngestGate) Confirm(ctx context.Context, volumePath, volumeName str
 		label = volumeName
 	}
 
-	display := label
-	if size != "" {
-		display = fmt.Sprintf("%s (%s)", label, size)
+	counts, dcim, err := g.inspectVolume(ctx, volumePath, cfg.Ingest.AllowedExtensions)
+	title := "New drive detected"
+	if dcim {
+		title = "Camera card detected"
 	}
 
-	msg := fmt.Sprintf("New volume detected: %s", display)
+	var msg string
+	if err != nil {
+		slog.Warn("could not count the volume's files for the import prompt", "volume", volumePath, "err", err)
+		display := label
+		if size != "" {
+			display = fmt.Sprintf("%s (%s)", label, size)
+		}
+		msg = fmt.Sprintf("New volume detected: %s", display)
+	} else {
+		msg = importPromptMessage(label, counts, cfg)
+	}
+
 	_, exitCode, err := g.dialog(ctx,
 		"-kind", "question",
-		"-title", "New volume detected",
+		"-icon", "info",
+		"-title", title,
 		"-message", msg,
 		"-ok-label", "Import",
 		"-cancel-label", "Skip this time",
@@ -174,6 +201,108 @@ func (g *trayIngestGate) Confirm(ctx context.Context, volumePath, volumeName str
 		slog.Warn("ingest confirm dialog returned unexpected exit; skipping ingest", "volume", volumePath, "exit", exitCode)
 		return false, fmt.Errorf("dialog exit %d", exitCode)
 	}
+}
+
+// inspectVolume runs g.hasDCIM and g.count under g.countTimeout. Each has its
+// own goroutine: a stat or directory read stalled on a bad card cannot be
+// interrupted, and must neither hold back the prompt nor keep the other from
+// running. dcim is false if the check had not answered in time.
+func (g *trayIngestGate) inspectVolume(ctx context.Context, root string, allowed []string) (counts ingest.ImportableCounts, dcim bool, err error) {
+	ctx, cancel := context.WithTimeout(ctx, g.countTimeout)
+	defer cancel()
+
+	type result struct {
+		counts ingest.ImportableCounts
+		err    error
+	}
+	dcimFound := make(chan bool, 1)
+	done := make(chan result, 1)
+	go func() {
+		dcimFound <- g.hasDCIM(root)
+	}()
+	go func() {
+		c, err := g.count(ctx, root, allowed)
+		done <- result{c, err}
+	}()
+	select {
+	case r := <-done:
+		counts, err = r.counts, r.err
+	case <-ctx.Done():
+		err = ctx.Err()
+	}
+	select {
+	case dcim = <-dcimFound:
+	case <-ctx.Done():
+		// Keep an answer that is already there.
+		select {
+		case dcim = <-dcimFound:
+		default:
+		}
+	}
+	return counts, dcim, err
+}
+
+func hasDCIMDir(root string) bool {
+	st, err := os.Stat(filepath.Join(root, "DCIM"))
+	return err == nil && st.IsDir()
+}
+
+// importPromptMessage describes what an import of the volume would pick up
+// and where it would go.
+func importPromptMessage(label string, counts ingest.ImportableCounts, cfg config.Config) string {
+	var msg string
+	switch {
+	case counts.Files == 0:
+		msg = label + " — No photos or videos found."
+	case counts.Photos+counts.Videos == 0:
+		// Extension-less names and sidecars are still imported.
+		msg = fmt.Sprintf("%s — No photos or videos found (%s).", label, plural(counts.Files, "other file"))
+	default:
+		msg = fmt.Sprintf("%s — %s, %s (%s), %s.",
+			label,
+			plural(counts.Photos, "photo"),
+			plural(counts.Videos, "video"),
+			formatByteSize(uint64(counts.Bytes)),
+			formatDateRange(counts.Oldest, counts.Newest))
+	}
+
+	var dests []string
+	if cfg.Ingest.EffectiveUploadStream() {
+		// Host only: the base URL may carry credentials.
+		if u, err := url.Parse(cfg.Server.BaseURL); err == nil && u.Host != "" {
+			dests = append(dests, u.Host)
+		}
+	} else if cfg.Ingest.ArchiveRoot != "" {
+		dests = append(dests, cfg.Ingest.ArchiveRoot)
+	}
+	if cfg.Ingest.LocalEditRoot != "" {
+		dests = append(dests, cfg.Ingest.LocalEditRoot)
+	}
+	if len(dests) > 0 {
+		msg += " Imports to " + strings.Join(dests, " and ") + "."
+	}
+	return msg
+}
+
+func plural(n int, noun string) string {
+	if n != 1 {
+		noun += "s"
+	}
+	return fmt.Sprintf("%d %s", n, noun)
+}
+
+// formatDateRange renders oldest..newest in local time, naming the year once
+// when both ends share it.
+func formatDateRange(oldest, newest time.Time) string {
+	oldest, newest = oldest.Local(), newest.Local()
+	const full = "2 Jan 2006"
+	switch {
+	case oldest.Format(full) == newest.Format(full):
+		return newest.Format(full)
+	case oldest.Year() == newest.Year():
+		return oldest.Format("2 Jan") + " – " + newest.Format(full)
+	}
+	return oldest.Format(full) + " – " + newest.Format(full)
 }
 
 func lookupVolumeLabelAndSize(ctx context.Context, path string) (label string, sizeStr string) {

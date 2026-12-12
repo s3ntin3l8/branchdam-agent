@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // shouldSkipByName reports whether path's basename matches an
@@ -255,9 +256,59 @@ func cardFileSkipReason(path string, allowed []string) string {
 }
 
 type cardCounts struct {
-	files int
-	bytes int64
-	sizes map[string]int64
+	files  int
+	bytes  int64
+	sizes  map[string]int64
+	photos int
+	videos int
+	oldest time.Time
+	newest time.Time
+}
+
+// ImportableCounts describes what an ingest of a card would pick up.
+type ImportableCounts struct {
+	// Files and Bytes cover every non-skipped file, sidecars included.
+	Files int
+	Bytes int64
+	// Photos and Videos count the files with a known image or video extension.
+	Photos int
+	Videos int
+	// Oldest and Newest are the range of the counted files' mtimes; both are
+	// zero when Files is 0.
+	Oldest time.Time
+	Newest time.Time
+}
+
+// CountImportable counts what an ingest of root would pick up under the
+// allowed extension list, using the same filters as the card walk. It reads
+// directory metadata only, never file content. Unreadable entries below root
+// are left out of the counts; an unreadable root is an error. ctx is checked
+// between entries only, so a caller that must not block on a stalled device
+// has to stop waiting on its own.
+func CountImportable(ctx context.Context, root string, allowed []string) (ImportableCounts, error) {
+	info, err := os.Lstat(root)
+	if err != nil {
+		return ImportableCounts{}, fmt.Errorf("count card: %w", err)
+	}
+	// countCard ignores read errors, which would report an unreadable card
+	// as an empty one.
+	if info.IsDir() {
+		if _, err := os.ReadDir(root); err != nil {
+			return ImportableCounts{}, fmt.Errorf("count card: %w", err)
+		}
+	}
+	c, err := countCard(ctx, root, allowed)
+	if err != nil {
+		return ImportableCounts{}, fmt.Errorf("count card: %w", err)
+	}
+	return ImportableCounts{
+		Files:  c.files,
+		Bytes:  c.bytes,
+		Photos: c.photos,
+		Videos: c.videos,
+		Oldest: c.oldest,
+		Newest: c.newest,
+	}, nil
 }
 
 // countCard pre-walks root using the same directory and file filters as
@@ -319,6 +370,19 @@ func countCard(ctx context.Context, root string, allowed []string) (cardCounts, 
 		counts.files++
 		counts.bytes += sz
 		counts.sizes[path] = sz
+		switch ext := cardFileExt(path); {
+		case isImageExt(ext):
+			counts.photos++
+		case isVideoExt(ext):
+			counts.videos++
+		}
+		mtime := fi.ModTime()
+		if counts.oldest.IsZero() || mtime.Before(counts.oldest) {
+			counts.oldest = mtime
+		}
+		if mtime.After(counts.newest) {
+			counts.newest = mtime
+		}
 		return nil
 	}
 	if err := visit(root, info.IsDir(), nil); err != nil {

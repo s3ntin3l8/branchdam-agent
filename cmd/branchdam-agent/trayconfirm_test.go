@@ -220,8 +220,8 @@ func TestTrayIngestGateForwardsLabelsAndVolumeInfo(t *testing.T) {
 	if got := seen["-kind"]; got != "question" {
 		t.Errorf("got -kind %q, want %q", got, "question")
 	}
-	if got := seen["-title"]; got != "New volume detected" {
-		t.Errorf("got -title %q, want %q", got, "New volume detected")
+	if got := seen["-title"]; got != "New drive detected" {
+		t.Errorf("got -title %q, want %q", got, "New drive detected")
 	}
 	if got := seen["-message"]; got != "New volume detected: CANON R5 (32 GB)" {
 		t.Errorf("got -message %q, want %q", got, "New volume detected: CANON R5 (32 GB)")
