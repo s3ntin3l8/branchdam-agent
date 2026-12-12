@@ -543,9 +543,13 @@ type IngestConfig struct {
 	// "{yyyy}/{yyyy}-{mm}-{dd}_{camera_model}/{original_name}" when empty.
 	PathTemplate string `yaml:"pathTemplate"`
 	// CardRoots are the parent directories polled for newly mounted
-	// removable volumes (e.g. "/media/$USER", "/run/media/$USER" on Linux,
-	// "/Volumes" on macOS). Only used by the `ingest --watch` poll loop, not
-	// by a direct `ingest --card <path>` invocation.
+	// removable volumes (e.g. "/media/${USER}", "/run/media/${USER}" on
+	// Linux, "/Volumes" on macOS); each immediate subdirectory is one card
+	// volume. Read by the tray's card detector
+	// (tray.Runner.ReconfigureDetector) and "Ingest now"
+	// (selectCardVolumes, internal/tray/cardscope.go). A direct
+	// `ingest -card <path>` does not take its source from here; it reads
+	// this only to decide whether that path may be auto-ejected.
 	CardRoots []string `yaml:"cardRoots"`
 	// PollIntervalSecs is the card-detection poll interval; defaults to 2
 	// (matching the plan's "poll every ~2s is sufficient") when <= 0.

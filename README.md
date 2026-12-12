@@ -241,9 +241,11 @@ claude mcp add branchdam-agent -- branchdam-agent mcp -config config.yaml
 ```
 
 Or skip hand-copying the example: `branchdam-agent init` writes a starter config with empty
-required fields (never `config.example.yaml`'s `${VAR}` placeholders, which would immediately trip
+required fields (not `config.example.yaml`'s `${VAR}` placeholders, which would immediately trip
 `preflight`'s validation) to the same default location described below, and prints what to edit
-next. Refuses to overwrite an existing file unless `-force` is passed.
+next. The one placeholder it can write is `${USER}`, in the Linux `ingest.cardRoots` default, only
+when `USER` is set; `config.Load` expands it while `USER` stays set. Refuses to overwrite an
+existing file unless `-force` is passed.
 
 Every example below passes `-config` explicitly, which always takes precedence. Omitting it
 entirely also works: every subcommand then falls back to `./config.yaml` if one exists in the
@@ -359,6 +361,12 @@ tray menu's "Ingest now" and its automatic card-insertion trigger both call the 
 `internal/ingest.Engine.IngestCard` the headless `ingest` subcommand uses. "Ingest now" ingests
 each card volume currently mounted under `ingest.cardRoots` (honouring `ingest.requireDCIM`), never
 the `cardRoots` directories themselves, and skips any volume holding the archive or local edit root.
+
+A `cardRoots` entry is the parent folder the OS mounts cards under, not a card itself: every
+immediate subdirectory of it counts as a card volume. A newly created starter config sets it per
+platform: `["/Volumes"]` on macOS, `["/media/${USER}", "/run/media/${USER}"]` on Linux when `USER`
+is set (`[]` otherwise; the tray itself does not run on Linux), and `[]` on Windows, where removable
+drives are detected directly. An existing `config.yaml` is left as it is.
 
 **Offline queue.** When `offline.queueDbPath` is set, the tray opens `queue.db` itself and runs
 drain and prune passes on their own background timers (`offline.drainIntervalSecs`, default 5s;

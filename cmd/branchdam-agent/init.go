@@ -1,11 +1,15 @@
 package main
 
 import (
+	"bytes"
 	_ "embed"
+	"errors"
 	"flag"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 
 	"github.com/s3ntin3l8/branchdam-agent/internal/config"
 )
@@ -14,7 +18,9 @@ import (
 // bootstrap (tray.go). Deliberately not config.example.yaml -- that
 // file's ${VAR} placeholders would immediately trip config.Validate's
 // unexpanded-placeholder check, which exists to catch a real
-// misconfiguration, not a freshly bootstrapped one.
+// misconfiguration, not a freshly bootstrapped one. The one placeholder
+// written is ${USER} in the Linux cardRoots default, and only where USER
+// is set (see starterConfigFor).
 //
 //go:embed assets/config.starter.yaml
 var starterConfigYAML []byte
@@ -66,17 +72,60 @@ func runInitCmd(args []string) int {
 	return 0
 }
 
+// starterCardRootsLine is the line of starterConfigYAML that
+// starterConfigFor replaces. It has no line ending, so a CRLF checkout of
+// the embedded file still matches.
+const starterCardRootsLine = "  cardRoots: []"
+
+// starterConfigFor returns the starter config for goos: starterConfigYAML
+// with ingest.cardRoots set to the folders that OS mounts cards under.
+// Windows keeps the empty list, since removable drives are polled
+// directly. ${USER} is written literally; config.Load expands it. With
+// USER unset or empty (a container, cron, a system unit) Linux keeps the
+// empty list too: `pair` rejects an unexpanded placeholder.
+func starterConfigFor(goos string) []byte {
+	var roots string
+	switch goos {
+	case "darwin":
+		roots = `["/Volumes"]`
+	case "linux":
+		if os.Getenv("USER") == "" {
+			return starterConfigYAML
+		}
+		roots = `["/media/${USER}", "/run/media/${USER}"]`
+	default:
+		return starterConfigYAML
+	}
+	return bytes.Replace(starterConfigYAML, []byte(starterCardRootsLine), []byte("  cardRoots: "+roots), 1)
+}
+
+// ensureStarterConfig is the tray's first-run bootstrap: it writes a
+// starter config only when nothing exists at path.
+func ensureStarterConfig(path string) error {
+	if _, statErr := os.Stat(path); !errors.Is(statErr, os.ErrNotExist) {
+		return nil
+	}
+	slog.Info("no config found, writing starter config", "path", path)
+	return writeStarterConfig(path)
+}
+
 // writeStarterConfig creates path's parent directory (config.Load and
 // config.DefaultPath deliberately never do this themselves -- see
-// DefaultPath's doc comment) and writes starterConfigYAML to it at mode
-// 0600, matching config.Patch's policy: an operator who runs `init` and
-// then hand-edits a real server.apiKey into the same file should never
-// find it world-readable just because it started out with no secret in it.
+// DefaultPath's doc comment) and writes this platform's starter config to
+// it at mode 0600, matching config.Patch's policy: an operator who runs
+// `init` and then hand-edits a real server.apiKey into the same file
+// should never find it world-readable just because it started out with no
+// secret in it.
 func writeStarterConfig(path string) error {
+	return writeStarterConfigFor(path, runtime.GOOS)
+}
+
+// writeStarterConfigFor is writeStarterConfig with the platform injected.
+func writeStarterConfigFor(path, goos string) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return fmt.Errorf("create config directory %s: %w", filepath.Dir(path), err)
 	}
-	if err := os.WriteFile(path, starterConfigYAML, 0o600); err != nil {
+	if err := os.WriteFile(path, starterConfigFor(goos), 0o600); err != nil {
 		return fmt.Errorf("write %s: %w", path, err)
 	}
 	return nil
