@@ -420,11 +420,21 @@ func trayNotifyOS(run dialogRunner) func(ctx context.Context, title, message str
 	}
 }
 
-// ensureCardRootsDefault backfills ingest.cardRoots to ["/Volumes"] once on
+// ensureCardRootsDefault backfills ingest.cardRoots to [macOSCardRoots] once on
 // existing macOS installs where it is absent or empty, so card auto-detection
 // works after upgrading from pre-1.24.0 starter configs. It returns true when
 // config.yaml was modified. Any read, patch, or marker error is logged and
 // ignored so it never blocks tray startup.
+//
+// Ordering: this must run before config.Load, newConfigSettings, and
+// tray.NewRunner so the detector and the settings RestartRequired baseline are
+// both built from the backfilled roots (moving it after config.Load would
+// leave the detector with empty roots while RestartRequired reports
+// ingest.cardRoots).
+//
+// Side effects: writing through config.Patch rewrites config.yaml at mode
+// 0600 (a 0644 hand-edited config becomes 0600) and collapses blank lines
+// between top-level sections.
 func ensureCardRootsDefault(configPath string) bool {
 	return ensureCardRootsDefaultFor(configPath, trayGOOS)
 }
@@ -451,7 +461,7 @@ func ensureCardRootsDefaultFor(configPath, goos string) bool {
 	changed := false
 	if len(cfg.Ingest.CardRoots) == 0 {
 		if err := config.Patch(configPath, map[string]any{
-			"ingest.cardRoots": []string{"/Volumes"},
+			"ingest.cardRoots": []string{macOSCardRoots},
 		}); err != nil {
 			slog.Warn("failed to backfill default macOS card mount folder", "path", configPath, "err", err)
 			return false
@@ -520,12 +530,16 @@ func runTrayCmd(args []string) int {
 	}
 
 	if ensureCardRootsDefault(resolvedPath) {
-		slog.Info("enabled default macOS card mount folder", "path", resolvedPath, "cardRoots", []string{"/Volumes"})
-		trayNotifyOS(dialog)(
-			context.Background(),
-			"Card auto-detection enabled",
-			"New cards and drives under /Volumes will now be offered for import (already-mounted disks and shares are offered once on startup). To turn this off, clear /Volumes in Settings -> Storage -> Card mount folders.",
-		)
+		slog.Info("enabled default macOS card mount folder", "path", resolvedPath, "cardRoots", []string{macOSCardRoots})
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			trayNotifyOS(dialog)(
+				ctx,
+				"Card auto-detection enabled",
+				fmt.Sprintf("New cards and drives under %s will now be offered for import (already-mounted disks and shares are offered once on startup). To turn this off, clear %s in Settings -> Storage -> Card mount folders.", macOSCardRoots, macOSCardRoots),
+			)
+		}()
 	}
 
 	cfg, err := config.Load(resolvedPath)

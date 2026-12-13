@@ -11,8 +11,10 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/s3ntin3l8/branchdam-agent/internal/branchdam"
 	"github.com/s3ntin3l8/branchdam-agent/internal/config"
@@ -764,15 +766,20 @@ func TestRunTrayCardRootsBackfillNotifiesAndIgnoresErrors(t *testing.T) {
 	}
 
 	t.Run("darwin backfills and notifies", func(t *testing.T) {
+		notified := make(chan struct{})
+		var notifyOnce sync.Once
 		var notifyTitle, notifyMsg string
 		stubTrayDialog(t, func(_ context.Context, args ...string) (string, int, error) {
-			for i := 0; i+1 < len(args); i++ {
-				if args[i] == "-title" {
-					notifyTitle = args[i+1]
+			if slices.Contains(args, "notify") {
+				for i := 0; i+1 < len(args); i++ {
+					if args[i] == "-title" {
+						notifyTitle = args[i+1]
+					}
+					if args[i] == "-message" {
+						notifyMsg = args[i+1]
+					}
 				}
-				if args[i] == "-message" {
-					notifyMsg = args[i+1]
-				}
+				notifyOnce.Do(func() { close(notified) })
 			}
 			return "", dialogExitOK, nil
 		})
@@ -786,6 +793,12 @@ func TestRunTrayCardRootsBackfillNotifiesAndIgnoresErrors(t *testing.T) {
 		_ = run([]string{"tray", "-config", cfgPath})
 		if stubTrayRunCalls.Load() != 1 {
 			t.Fatalf("trayRun calls = %d, want 1", stubTrayRunCalls.Load())
+		}
+
+		select {
+		case <-notified:
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for backfill notification")
 		}
 
 		cfg, err := config.LoadUnexpanded(cfgPath)
@@ -838,10 +851,13 @@ func TestRunTrayCardRootsBackfillNotifiesAndIgnoresErrors(t *testing.T) {
 		if os.Geteuid() == 0 {
 			t.Skip("root bypasses 0555 directory permissions")
 		}
+		notified := make(chan struct{})
+		var notifyOnce sync.Once
 		var notifyCalls atomic.Int32
 		stubTrayDialog(t, func(_ context.Context, args ...string) (string, int, error) {
 			if slices.Contains(args, "notify") {
 				notifyCalls.Add(1)
+				notifyOnce.Do(func() { close(notified) })
 			}
 			return "", dialogExitOK, nil
 		})
@@ -867,6 +883,11 @@ func TestRunTrayCardRootsBackfillNotifiesAndIgnoresErrors(t *testing.T) {
 		_ = run([]string{"tray", "-config", linkCfg})
 		if stubTrayRunCalls.Load() != 1 {
 			t.Fatalf("trayRun calls = %d, want 1; failed marker write blocked tray startup", stubTrayRunCalls.Load())
+		}
+		select {
+		case <-notified:
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for backfill notification")
 		}
 		cfg, err := config.LoadUnexpanded(targetCfg)
 		if err != nil {
