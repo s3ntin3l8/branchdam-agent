@@ -2054,6 +2054,7 @@ func TestRequireDCIMChangeWaitsForDetectedIngest(t *testing.T) {
 	}
 	r := NewRunner(fi, []string{root}, "")
 	r.SetDetectorInterval(10 * time.Millisecond)
+	r.SetMountPointFunc(mountPoint)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	r.ReconfigureDetector(ctx, []string{root})
@@ -2377,6 +2378,7 @@ func TestReconfigureDetectorInvokesOnCardIngested(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
+	r.SetMountPointFunc(mountPoint)
 	r.ReconfigureDetector(ctx, []string{dir})
 
 	// Create a subdirectory to trigger detector
@@ -2609,6 +2611,7 @@ func TestReconfigureDetectorWithRequireDCIM(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
+	r.SetMountPointFunc(mountPoint)
 	r.ReconfigureDetector(ctx, []string{dir})
 
 	// Create a subdirectory without DCIM -> should not trigger ingest
@@ -2844,6 +2847,7 @@ func TestDetectorWatchForgetsSkippedOnRemoval(t *testing.T) {
 	dir := t.TempDir()
 	r := NewRunner(fi, nil, "")
 	r.SetDetectorInterval(10 * time.Millisecond)
+	r.SetMountPointFunc(mountPoint)
 
 	gate := &fakeIngestGate{proceed: false}
 	r.SetIngestGate(gate)
@@ -3074,6 +3078,7 @@ func TestReconfigureDetectorDropsEventsWhenPaused(t *testing.T) {
 	dir := t.TempDir()
 	r := NewRunner(fi, nil, "")
 	r.SetDetectorInterval(10 * time.Millisecond)
+	r.SetMountPointFunc(mountPoint)
 	r.SetPaused(true)
 
 	var hit int32
@@ -4205,6 +4210,7 @@ func TestDetectedTwoVolumesReportsCardPosition(t *testing.T) {
 	engine, cardRoot, local := newBatchTestEngine(t, client, 2, false)
 	r := NewRunner(engine, []string{cardRoot}, local)
 	r.SetDetectorInterval(200 * time.Millisecond)
+	r.SetMountPointFunc(mountPoint)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

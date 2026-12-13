@@ -66,6 +66,7 @@ func TestDetectorWatchesRemovableDrivesWithoutCardRoots(t *testing.T) {
 	fi := &fakeIngester{}
 	r := NewRunner(fi, nil, "")
 	r.SetDetectorInterval(5 * time.Millisecond)
+	r.SetMountPointFunc(mountPoint)
 	var hits int32
 	r.SetOnCardIngested(func() { atomic.AddInt32(&hits, 1) })
 

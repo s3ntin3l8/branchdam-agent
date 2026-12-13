@@ -31,6 +31,10 @@ type Detector struct {
 	// Inserted only if they weren't known, and as Removed if they are
 	// gone. Empty means every volume present at the first poll is new.
 	Known []string
+	// OnTick, if non-nil, is called after every poll (even when Diff is
+	// empty), on the Watch goroutine. Used by the tray runner to re-check
+	// non-mount-point folders that are waiting to settle.
+	OnTick func()
 }
 
 // NewDetector builds a Detector over cardRoots (parent directories to scan
@@ -123,6 +127,9 @@ func (d *Detector) Watch(ctx context.Context, onDiff func(Diff)) error {
 		prev = curSet
 		if len(diff.Inserted) > 0 || len(diff.Removed) > 0 {
 			onDiff(diff)
+		}
+		if d.OnTick != nil {
+			d.OnTick()
 		}
 		return nil
 	}

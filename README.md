@@ -368,6 +368,16 @@ platform: `["/Volumes"]` on macOS, `["/media/${USER}", "/run/media/${USER}"]` on
 is set (`[]` otherwise; the tray itself does not run on Linux), and `[]` on Windows, where removable
 drives are detected directly. An existing `config.yaml` is left as it is.
 
+If you copy cards yourself into a plain watched folder (for example `~/CardDumps`), any new
+subfolder that is not itself a mount point waits until its file count, total size, and newest
+modification time stay unchanged across two checks `ingest.settleSecs` apart (default 10 s; `0`
+disables the wait) and its newest modification time is at least that old. While waiting, the
+status endpoint reports the folder in `settlingVolumes` and the Overview shows
+"Waiting for copy to finish". Real camera cards and Windows removable drive roots are mount points
+and skip this wait. Tip: moving a finished folder into the watched folder on the same filesystem
+(a rename) preserves its old timestamps and is seen as complete as soon as the settle interval
+passes.
+
 **Offline queue.** When `offline.queueDbPath` is set, the tray opens `queue.db` itself and runs
 drain and prune passes on their own background timers (`offline.drainIntervalSecs`, default 5s;
 `prune.intervalMinutes`, default 30, only when `prune.enabled: true`) -- no separate
