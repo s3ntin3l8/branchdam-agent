@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
 	"github.com/s3ntin3l8/branchdam-agent/internal/ingest"
 )
 
