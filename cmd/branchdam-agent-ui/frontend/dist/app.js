@@ -511,6 +511,10 @@ function renderIngest(status, nowMs = Date.now()) {
   if (status.paused) {
     html += `<p>${pill("paused — cards are not ingested and the queue is not drained until you resume", "warn")}</p>`;
   }
+  const settling = status.settlingVolumes ?? [];
+  if (settling.length) {
+    html += `<p>${pill(`Waiting for copy to finish: ${settling.join(", ")}`, "warn")}</p>`;
+  }
   if (status.busy) {
     const since = fmtTime(status.busySince);
     html += `<p>${pill("running", "ok")} ${escapeHtml(status.busyCard ?? "")}${since ? " since " + escapeHtml(since) : ""}</p>`;
@@ -2265,6 +2269,14 @@ const ADVANCED_GROUPS = [
         min: 0,
         get: (sv) => sv.PollIntervalSecs,
         note: "How often card mount folders are checked for a new card. 0 = default (2 s).",
+      },
+      {
+        key: "ingest.settleSecs",
+        label: "Folder settle wait (s)",
+        kind: "number",
+        min: 0,
+        get: (sv) => sv.SettleSecs,
+        note: "How long a detected folder that is not a mount point must stop changing before importing. Real camera cards skip this wait. 0 disables it (default 10 s).",
       },
       {
         key: "ingest.autoImportPaths",

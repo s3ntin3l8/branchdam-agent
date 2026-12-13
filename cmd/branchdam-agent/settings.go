@@ -290,6 +290,7 @@ func (s *configSettings) Snapshot() tray.SettingsView {
 		Integrations:               integrations,
 
 		PollIntervalSecs:          cfg.Ingest.PollIntervalSecs,
+		SettleSecs:                cfg.Ingest.EffectiveSettleSecs(),
 		PreflightTimeoutSecs:      cfg.Ingest.PreflightTimeoutSecs,
 		ResumableUploadMinBytes:   cfg.Ingest.ResumableUploadMinBytes,
 		UploadTargetLocationID:    cfg.Ingest.UploadTargetLocationID,
@@ -483,6 +484,8 @@ func (s *configSettings) validateIntChange(key string, v int) error {
 		cfg.SelfUpdate.CheckIntervalHours = v
 	case "ingest.pollIntervalSecs":
 		cfg.Ingest.PollIntervalSecs = v
+	case "ingest.settleSecs":
+		cfg.Ingest.SettleSecs = &v
 	case "ingest.preflightTimeoutSecs":
 		// -1 is documented: it disables the content dedup check.
 		if v < -1 {
@@ -1283,6 +1286,7 @@ func (s *configSettings) reload() error {
 	registerTelemetry(s.runner, client, newCfg)
 	registerImportReporter(s.runner, client, newCfg)
 	s.runner.SetDetectorInterval(time.Duration(newCfg.Ingest.PollIntervalSecs) * time.Second)
+	s.runner.SetDetectorSettle(time.Duration(newCfg.Ingest.EffectiveSettleSecs()) * time.Second)
 	s.runner.SetDetectorRequireDCIM(newCfg.Ingest.RequireDCIM)
 	s.runner.SetPauseUploadOnMetered(newCfg.Ingest.PauseUploadOnMetered)
 	s.runner.SetAutoEject(newCfg.Ingest.AutoEject)

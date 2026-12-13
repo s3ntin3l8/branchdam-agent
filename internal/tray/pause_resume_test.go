@@ -55,6 +55,7 @@ func TestResumeOffersCardsInsertedWhilePaused(t *testing.T) {
 	gate := &recordingGate{}
 	r := NewRunner(&fakeIngester{}, nil, "")
 	r.SetDetectorInterval(10 * time.Millisecond)
+	r.SetMountPointFunc(mountPoint)
 	r.SetIngestGate(gate)
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -125,6 +126,7 @@ func TestDetectorRestartWhilePausedDoesNotReofferHandledCards(t *testing.T) {
 	gate := &recordingGate{}
 	r := NewRunner(&fakeIngester{}, nil, "")
 	r.SetDetectorInterval(10 * time.Millisecond)
+	r.SetMountPointFunc(mountPoint)
 	r.SetIngestGate(gate)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

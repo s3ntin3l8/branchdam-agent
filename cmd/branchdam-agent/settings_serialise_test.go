@@ -68,6 +68,7 @@ func TestConfigSettingsSnapshotNamesRestartRequiredKeys(t *testing.T) {
 
 	if err := config.Patch(path, map[string]any{
 		"ingest.pollIntervalSecs":       9,
+		"ingest.settleSecs":             4,
 		"offline.drainIntervalSecs":     17,
 		"selfUpdate.checkIntervalHours": 3,
 	}); err != nil {
@@ -91,10 +92,14 @@ func TestConfigSettingsSnapshotNamesRestartRequiredKeys(t *testing.T) {
 	if slices.Contains(sv.RestartRequiredKeys, "ingest.pollIntervalSecs") {
 		t.Errorf("RestartRequiredKeys = %v, want no ingest.pollIntervalSecs (applied live)", sv.RestartRequiredKeys)
 	}
+	if slices.Contains(sv.RestartRequiredKeys, "ingest.settleSecs") {
+		t.Errorf("RestartRequiredKeys = %v, want no ingest.settleSecs (applied live)", sv.RestartRequiredKeys)
+	}
 
 	// A hot-reloadable change alone is not flagged; reverting clears it.
 	if err := config.Patch(path, map[string]any{
 		"ingest.pollIntervalSecs":       cfg.Ingest.PollIntervalSecs,
+		"ingest.settleSecs":             cfg.Ingest.EffectiveSettleSecs(),
 		"offline.drainIntervalSecs":     cfg.Offline.DrainIntervalSecs,
 		"selfUpdate.checkIntervalHours": cfg.SelfUpdate.CheckIntervalHours,
 	}); err != nil {

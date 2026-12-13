@@ -133,6 +133,7 @@ type SettingsView struct {
 	// does in config.yaml -- and is written through SetBool/SetInt/
 	// SetString/SetStringSlice under the dotted key named on each line.
 	PollIntervalSecs        int   // ingest.pollIntervalSecs
+	SettleSecs              int   // ingest.settleSecs (0 disables; effective default 10)
 	PreflightTimeoutSecs    int   // ingest.preflightTimeoutSecs (-1 disables)
 	ResumableUploadMinBytes int64 // ingest.resumableUploadMinBytes (-1 disables)
 	// UploadTargetLocationID is ingest.uploadTargetLocationId: the Tier-3

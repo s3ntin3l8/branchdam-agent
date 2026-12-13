@@ -183,6 +183,7 @@ func TestAdvancedKeysPersist(t *testing.T) {
 		set  func() error
 	}{
 		{"ingest.pollIntervalSecs", func() error { return s.SetInt("ingest.pollIntervalSecs", 7) }},
+		{"ingest.settleSecs", func() error { return s.SetInt("ingest.settleSecs", 0) }},
 		{"ingest.preflightTimeoutSecs", func() error { return s.SetInt("ingest.preflightTimeoutSecs", -1) }},
 		{"ingest.resumableUploadMinBytes", func() error { return s.SetInt("ingest.resumableUploadMinBytes", 1048576) }},
 		{"ingest.exiftoolPath", func() error { return s.SetString("ingest.exiftoolPath", exiftool) }},
@@ -210,6 +211,7 @@ func TestAdvancedKeysPersist(t *testing.T) {
 		t.Fatalf("Load after saves: %v", err)
 	}
 	if onDisk.Ingest.PollIntervalSecs != 7 ||
+		onDisk.Ingest.SettleSecs == nil || *onDisk.Ingest.SettleSecs != 0 ||
 		onDisk.Ingest.PreflightTimeoutSecs != -1 ||
 		onDisk.Ingest.ResumableUploadMinBytes != 1048576 ||
 		onDisk.Ingest.ExiftoolPath != exiftool ||
@@ -227,7 +229,7 @@ func TestAdvancedKeysPersist(t *testing.T) {
 	}
 
 	sv := s.Snapshot()
-	if sv.PollIntervalSecs != 7 || sv.PreflightTimeoutSecs != -1 || sv.ResumableUploadMinBytes != 1048576 ||
+	if sv.PollIntervalSecs != 7 || sv.SettleSecs != 0 || sv.PreflightTimeoutSecs != -1 || sv.ResumableUploadMinBytes != 1048576 ||
 		sv.ExiftoolPath != exiftool || len(sv.AutoImportPaths) != 2 || !sv.StrictConfigPermissions ||
 		sv.OfflineQueueEnabled || sv.QueueDBPath != queueDB || !sv.Tier0ContainerRootSet || sv.DrainIntervalSecs != 9 ||
 		!sv.PruneEnabled || sv.PruneMinAgeHours != 48 || sv.PruneMinAgeHoursEffective != 48 ||
@@ -296,6 +298,7 @@ func TestAdvancedKeysRejectBadValues(t *testing.T) {
 		{"exiftoolPath directory", func() error { return s.SetString("ingest.exiftoolPath", t.TempDir()) }},
 		{"queueDbPath without tier0", func() error { return s.SetString("offline.queueDbPath", "/tmp/queue.db") }},
 		{"pollIntervalSecs negative", func() error { return s.SetInt("ingest.pollIntervalSecs", -1) }},
+		{"settleSecs negative", func() error { return s.SetInt("ingest.settleSecs", -1) }},
 		{"drainIntervalSecs negative", func() error { return s.SetInt("offline.drainIntervalSecs", -1) }},
 		{"minAgeHours negative", func() error { return s.SetInt("prune.minAgeHours", -1) }},
 		{"intervalMinutes negative", func() error { return s.SetInt("prune.intervalMinutes", -5) }},

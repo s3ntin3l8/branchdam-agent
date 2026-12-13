@@ -77,6 +77,11 @@ ingest:
     - "/media/${USER}"
     - "/run/media/${USER}"
   pollIntervalSecs: 2
+  # How long a detected folder that is not itself a mount point (e.g. a
+  # folder you copy cards into) must stay unchanged before the tray offers
+  # it for ingest. Defaults to 10; set to 0 to disable the wait. Mount
+  # points (real camera cards) always skip the wait.
+  settleSecs: 10
   # Treat a fallback to buffered_floor verify as fatal (withhold safe-eject)
   # instead of advisory/logged. Linux uses O_DIRECT, macOS uses F_NOCACHE,
   # Windows uses FILE_FLAG_NO_BUFFERING. Default false.

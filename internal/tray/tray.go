@@ -413,6 +413,10 @@ type Status struct {
 	// is what the status page renders as the Server card's reachability
 	// pill instead.
 	ServerProbe *ProbeResult `json:"serverProbe,omitempty"`
+	// SettlingVolumes lists detected non-mount-point folders currently
+	// waiting to stop changing before ingest (ingest.settleSecs). Sorted
+	// for stable output.
+	SettlingVolumes []string `json:"settlingVolumes,omitempty"`
 	// UploadPausedMetered is true when ingest.pauseUploadOnMetered is on
 	// and the last metered probe reported a metered connection (or
 	// failed -- shown fail-closed, like the drain gate). Read from an
@@ -677,14 +681,29 @@ type Runner struct {
 	detectorDone     chan struct{}
 	detectorBaseCtx  context.Context
 	detectorInterval time.Duration
-	// detectorRunningInterval and detectorRunningRequireDCIM are the poll
-	// interval and DCIM requirement the running detector was built with
-	// (guarded by detectorMu; meaningful only while detectorCancel !=
-	// nil). A reload that changes only ingest.pollIntervalSecs or
-	// ingest.requireDCIM restarts the detector when its Reconfigure is
-	// applied, never while an ingest holds the gate -- see detectorStale.
+	// detectorSettle is how long a detected non-mount-point folder must
+	// stop changing before it is offered for ingest (0 disables). Guarded
+	// by detectorMu; picked up on the next applied Reconfigure, same as
+	// detectorInterval.
+	detectorSettle time.Duration
+	// detectorRunningInterval, detectorRunningRequireDCIM and
+	// detectorRunningSettle are the settings the running detector was
+	// built with (guarded by detectorMu; meaningful only while
+	// detectorCancel != nil). A reload that changes any of them restarts
+	// the detector when its Reconfigure is applied, never while an ingest
+	// holds the gate -- see detectorStale.
 	detectorRunningInterval    time.Duration
 	detectorRunningRequireDCIM bool
+	detectorRunningSettle      time.Duration
+	// detectorListFn overrides selectCardVolumes for tests driving the
+	// real ReconfigureDetector loop. Guarded by detectorMu.
+	detectorListFn func() ([]string, error)
+
+	// settling holds detected non-mount-point folders waiting to stop
+	// changing before ingest (guarded by mu).
+	settling map[string]settlingEntry
+	// nowFn overrides time.Now for settle tests (guarded by mu).
+	nowFn func() time.Time
 
 	// detectorRequireDCIM is the latest SetDetectorRequireDCIM value
 	// (guarded by detectorMu). "Ingest now" and the resume offer read it
@@ -728,6 +747,7 @@ func NewRunner(ingester Ingester, watchDirs []string, scratchDir string) *Runner
 		watchDirs:        append([]string(nil), watchDirs...),
 		scratchDir:       scratchDir,
 		detectorInterval: ingest.DefaultPollInterval,
+		detectorSettle:   DefaultSettleDuration,
 		skipped:          map[string]bool{},
 		syncInFlight:     map[IntegrationID]bool{},
 		lastSync:         map[IntegrationID]*SyncSummary{},
@@ -832,19 +852,33 @@ func (r *Runner) offerCardsHeldDuringPause() {
 		r.mu.Unlock()
 		r.detectorMu.Lock()
 		requireDCIM := r.detectorRequireDCIM
+		settleWait := r.detectorSettle
+		listFn := r.detectorListFn
 		ctx := r.detectorBaseCtx
 		r.detectorMu.Unlock()
 		if ctx == nil {
 			ctx = context.Background()
 		}
 
-		present, _ := selectCardVolumes(cardRoots, requireDCIM, destRoots...)
+		var present []string
+		if listFn != nil {
+			present, _ = listFn()
+		} else {
+			present, _ = selectCardVolumes(cardRoots, requireDCIM, destRoots...)
+		}
 		var offer []string
 		for _, v := range present {
 			if held[v] {
 				offer = append(offer, v)
 			}
 		}
+		if r.paused.Load() && r.holdPausedInserts(ingest.Diff{Inserted: offer}) {
+			return
+		}
+		// Batch positions below cover only the immediately offered volumes; any
+		// deferred to settling get their own positions when offerDetected
+		// releases them, matching the live detection path.
+		offer = r.partitionForSettle(offer, settleWait)
 		for i, v := range offer {
 			if r.paused.Load() && r.holdPausedInserts(ingest.Diff{Inserted: offer[i:]}) {
 				return
@@ -2156,6 +2190,20 @@ func (r *Runner) SetDetectorRequireDCIM(v bool) {
 	r.detectorRequireDCIM = v
 }
 
+// SetDetectorSettle sets how long a detected folder that is not a mount
+// point must stop changing before it is offered for ingest. 0 disables the
+// wait; a negative value falls back to DefaultSettleDuration. Like
+// SetDetectorInterval, a running detector picks up the change on the next
+// Reconfigure that is applied (never while an ingest holds the gate).
+func (r *Runner) SetDetectorSettle(d time.Duration) {
+	r.detectorMu.Lock()
+	defer r.detectorMu.Unlock()
+	if d < 0 {
+		d = DefaultSettleDuration
+	}
+	r.detectorSettle = d
+}
+
 // SetDetectorErrorHandler registers a handler for non-cancellation errors
 // returned by the Detector.Watch loop (run_supported.go forwards these to errCh).
 func (r *Runner) SetDetectorErrorHandler(fn func(err error)) {
@@ -2208,11 +2256,14 @@ func (r *Runner) ReconfigureDetector(ctx context.Context, roots []string) {
 	// Same volume selection as IngestNowVolumes: a disk holding the archive
 	// or local edit root is never offered as a card, whichever path asks.
 	requireDCIM := r.detectorRequireDCIM
+	settleWait := r.detectorSettle
+	listFn := r.detectorListFn
 
 	dctx, cancel := context.WithCancel(baseCtx)
 	r.detectorCancel = cancel
 	r.detectorRunningInterval = interval
 	r.detectorRunningRequireDCIM = requireDCIM
+	r.detectorRunningSettle = settleWait
 	done := make(chan struct{})
 	r.detectorDone = done
 	detectorRoots := append([]string(nil), roots...)
@@ -2222,36 +2273,60 @@ func (r *Runner) ReconfigureDetector(ctx context.Context, roots []string) {
 		known = append(known, v)
 	}
 	r.mu.Unlock()
-	detector := &ingest.Detector{
-		Known: known,
-		List: func() ([]string, error) {
+	if listFn == nil {
+		listFn = func() ([]string, error) {
 			r.mu.Lock()
 			destRoots := []string{r.archiveRoot, r.scratchDir}
 			r.mu.Unlock()
 			kept, _ := selectCardVolumes(detectorRoots, requireDCIM, destRoots...)
 			return kept, nil
-		},
+		}
+	}
+	offerDetected := func(paths []string) {
+		for i, path := range paths {
+			r.TriggerDetectedIngest(WithCardPosition(dctx, i+1, len(paths)), path)
+			r.mu.Lock()
+			cb := r.onCardIngested
+			r.mu.Unlock()
+			if cb != nil {
+				cb()
+			}
+		}
+	}
+	detector := &ingest.Detector{
+		Known:    known,
+		List:     listFn,
 		Interval: interval,
+		OnTick: func() {
+			ready := r.collectSettled(settleWait, r.now())
+			if len(ready) == 0 {
+				return
+			}
+			if r.holdPausedInserts(ingest.Diff{Inserted: ready}) {
+				return
+			}
+			offerDetected(ready)
+		},
 	}
 	go func() {
 		defer close(done)
 		err := detector.Watch(dctx, func(diff ingest.Diff) {
 			r.recordDetected(diff)
-			for _, path := range diff.Removed {
-				r.ForgetSkipped(path)
+			if len(diff.Removed) > 0 {
+				r.mu.Lock()
+				for _, path := range diff.Removed {
+					r.removeSettling(path)
+					delete(r.skipped, path)
+				}
+				r.mu.Unlock()
 			}
 			if r.holdPausedInserts(diff) {
 				return
 			}
-			for i, path := range diff.Inserted {
-				r.TriggerDetectedIngest(WithCardPosition(dctx, i+1, len(diff.Inserted)), path)
-				r.mu.Lock()
-				cb := r.onCardIngested
-				r.mu.Unlock()
-				if cb != nil {
-					cb()
-				}
+			if len(diff.Inserted) == 0 {
+				return
 			}
+			offerDetected(r.partitionForSettle(diff.Inserted, settleWait))
 		})
 		if err != nil && !errors.Is(err, context.Canceled) {
 			r.mu.Lock()
@@ -2265,8 +2340,9 @@ func (r *Runner) ReconfigureDetector(ctx context.Context, roots []string) {
 }
 
 // detectorStale reports whether a detector is running with a poll
-// interval or DCIM requirement other than the one SetDetectorInterval /
-// SetDetectorRequireDCIM last set.
+// interval, DCIM requirement, or settle wait other than the one
+// SetDetectorInterval / SetDetectorRequireDCIM / SetDetectorSettle last
+// set.
 func (r *Runner) detectorStale() bool {
 	r.detectorMu.Lock()
 	defer r.detectorMu.Unlock()
@@ -2275,7 +2351,9 @@ func (r *Runner) detectorStale() bool {
 		want = ingest.DefaultPollInterval
 	}
 	return r.detectorCancel != nil &&
-		(r.detectorRunningInterval != want || r.detectorRunningRequireDCIM != r.detectorRequireDCIM)
+		(r.detectorRunningInterval != want ||
+			r.detectorRunningRequireDCIM != r.detectorRequireDCIM ||
+			r.detectorRunningSettle != r.detectorSettle)
 }
 
 // StopDetector cancels any running Detector.Watch goroutine and waits for it
@@ -2729,6 +2807,7 @@ func (r *Runner) Status(selfUpdate UpdateStatus) Status {
 	inFlightProbe := r.inFlightProbe
 	pauseUploadOnMetered := r.pauseUploadOnMetered
 	cancelRequested := r.ingestStopRequested
+	settlingVolumes := r.settlingVolumesLocked()
 
 	// Built entirely under r.mu, not after unlocking: r.syncers/r.lastSync
 	// are read map entries here, not copied whole-map references, so a
@@ -2823,5 +2902,6 @@ func (r *Runner) Status(selfUpdate UpdateStatus) Status {
 
 		UploadPausedMetered:   r.meteredUploadPaused(pauseUploadOnMetered),
 		IngestCancelRequested: busy && cancelRequested,
+		SettlingVolumes:       settlingVolumes,
 	}
 }

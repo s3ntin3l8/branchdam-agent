@@ -117,6 +117,7 @@ Issue #408 moved the last hand-edit-only keys into the window's **Advanced** pan
 | Key | Setter | Validation | Takes effect |
 |---|---|---|---|
 | `ingest.pollIntervalSecs` | `SetInt` | ≥ 0 (0 = default 2 s) | live (detector restarts after any in-flight ingest) |
+| `ingest.settleSecs` | `SetInt` | ≥ 0 (0 disables; absent = default 10 s; mount points skip) | live (detector restarts after any in-flight ingest) |
 | `ingest.preflightTimeoutSecs` | `SetInt` | ≥ -1 (-1 disables the dedup check, 0 = default) | live |
 | `ingest.resumableUploadMinBytes` | `SetInt` | ≥ -1 (-1 disables tus, 0 = default 256 MiB). The loopback API carries an int32, so the window can set values up to 2 GiB − 1; larger values remain hand-edit. | live |
 | `ingest.exiftoolPath` | `SetString` | empty, or an executable file `exec.LookPath` resolves (a path, or a command name on PATH, the same resolution ingest uses) | live |

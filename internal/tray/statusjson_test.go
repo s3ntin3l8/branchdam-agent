@@ -123,3 +123,31 @@ func TestIngestSummaryJSONKeysAreCamelCase(t *testing.T) {
 		}
 	}
 }
+
+func TestStatusSettlingVolumesJSON(t *testing.T) {
+	empty, err := json.Marshal(Status{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var emptyDecoded map[string]any
+	if err := json.Unmarshal(empty, &emptyDecoded); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := emptyDecoded["settlingVolumes"]; ok {
+		t.Errorf("expected settlingVolumes omitted when empty, got %s", empty)
+	}
+
+	data, err := json.Marshal(Status{SettlingVolumes: []string{"/cards/A", "/cards/B"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded struct {
+		SettlingVolumes []string `json:"settlingVolumes"`
+	}
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if len(decoded.SettlingVolumes) != 2 || decoded.SettlingVolumes[0] != "/cards/A" || decoded.SettlingVolumes[1] != "/cards/B" {
+		t.Errorf("settlingVolumes = %v, want [/cards/A /cards/B]", decoded.SettlingVolumes)
+	}
+}

@@ -554,6 +554,15 @@ type IngestConfig struct {
 	// PollIntervalSecs is the card-detection poll interval; defaults to 2
 	// (matching the plan's "poll every ~2s is sufficient") when <= 0.
 	PollIntervalSecs int `yaml:"pollIntervalSecs"`
+	// SettleSecs is how long a detected folder that is not itself a mount
+	// point must stay unchanged (same file count, total size and newest
+	// mtime, with that mtime at least SettleSecs old) before the tray
+	// offers it for ingest. Mount points (real camera cards) skip this
+	// wait. A pointer so an absent key is distinguishable from an explicit
+	// 0 (which disables the wait) -- always read it through
+	// EffectiveSettleSecs, never directly. Defaults to DefaultSettleSecs
+	// (10) when absent.
+	SettleSecs *int `yaml:"settleSecs"`
 	// RequireUnbuffered makes a fallback to VerifyMethodBufferedFloor fatal
 	// during verification (withholding safe-eject and failing the ingest run)
 	// rather than advisory/logged. Defaults to false.
@@ -622,6 +631,20 @@ type IngestConfig struct {
 	// single-request upload, storageLocationId in the tus Upload-Metadata).
 	// 0 (unset) lets the server pick its first writable Tier-3 location.
 	UploadTargetLocationID int64 `yaml:"uploadTargetLocationId"`
+}
+
+// DefaultSettleSecs is IngestConfig.SettleSecs's fallback when the key is
+// absent (nil): 10 seconds.
+const DefaultSettleSecs = 10
+
+// EffectiveSettleSecs resolves the settle wait in seconds. An explicit
+// ingest.settleSecs (including 0, which disables the wait) wins; nil
+// defaults to DefaultSettleSecs.
+func (c IngestConfig) EffectiveSettleSecs() int {
+	if c.SettleSecs != nil {
+		return *c.SettleSecs
+	}
+	return DefaultSettleSecs
 }
 
 // EffectiveUploadStream resolves the archive method. An explicit
@@ -1019,6 +1042,9 @@ func (c Config) Validate() []Problem {
 
 	if c.Ingest.PollIntervalSecs < 0 {
 		problems = append(problems, Problem{Field: "ingest.pollIntervalSecs", Message: "must not be negative"})
+	}
+	if c.Ingest.SettleSecs != nil && *c.Ingest.SettleSecs < 0 {
+		problems = append(problems, Problem{Field: "ingest.settleSecs", Message: "must not be negative"})
 	}
 	if c.Prune.MinAgeHours < 0 {
 		problems = append(problems, Problem{Field: "prune.minAgeHours", Message: "must not be negative"})
