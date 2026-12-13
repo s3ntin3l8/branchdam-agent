@@ -22,13 +22,12 @@ import (
 	"image/color"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"runtime"
 	"time"
 
 	"fyne.io/systray"
 
-	"github.com/s3ntin3l8/branchdam-agent/internal/appbundle"
+	"github.com/s3ntin3l8/branchdam-agent/internal/uiproc"
 )
 
 // menuRefreshInterval is how often the informational (disabled) menu items
@@ -834,10 +833,7 @@ func plural(n int) string {
 // now that package's own single source of truth for the same reason
 // UIBinaryName already was for the macOS name.
 func uiBinaryName() string {
-	if runtime.GOOS == "windows" {
-		return appbundle.WinUIBinaryName
-	}
-	return appbundle.UIBinaryName
+	return uiproc.UIBinaryName()
 }
 
 // launchUIBinary starts cmd/branchdam-agent-ui as a detached, non-blocking
@@ -874,13 +870,5 @@ func launchUIBinary() error {
 // predating Track 3f, or a dev build with no UI binary at all, reports a
 // clear error instead of silently doing nothing.
 func resolveUIBinaryPath(execPath string) (string, error) {
-	resolved, err := filepath.EvalSymlinks(execPath)
-	if err != nil {
-		return "", fmt.Errorf("resolve own executable path: %w", err)
-	}
-	uiPath := filepath.Join(filepath.Dir(resolved), uiBinaryName())
-	if _, err := os.Stat(uiPath); err != nil {
-		return "", fmt.Errorf("not found at %s (install predates packaging, or a dev build?)", uiPath)
-	}
-	return uiPath, nil
+	return uiproc.ResolveUIBinaryPath(execPath)
 }

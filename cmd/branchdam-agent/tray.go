@@ -33,6 +33,7 @@ import (
 	runtimeState "github.com/s3ntin3l8/branchdam-agent/internal/runtime"
 	"github.com/s3ntin3l8/branchdam-agent/internal/sessiontoken"
 	"github.com/s3ntin3l8/branchdam-agent/internal/tray"
+	"github.com/s3ntin3l8/branchdam-agent/internal/uiproc"
 )
 
 // trayDialogSetup constructs runTrayCmd's dialogRunner plus the resolved
@@ -777,6 +778,10 @@ func runTrayCmd(args []string) int {
 		return fail("resolve own executable: %v", exeErr)
 	}
 
+	if selfExe != "" {
+		reloadUIOnVersionChange(ctx, resolvedPath, version, selfExe, trayUIReloader)
+	}
+
 	var outcome tray.Outcome
 	// Destructive-action confirmation gate (issue #108 / E3 #S2-14):
 	// tray.confirmDestructive (default true) gates the four destructive
@@ -856,6 +861,120 @@ func enableStartOnLogin(configPath string) error {
 		return fmt.Errorf("resolve config path %q: %w", configPath, err)
 	}
 	return autostart.Enable(execPath, []string{"tray", "-config", absConfigPath})
+}
+
+const trayVersionFileName = ".tray-version"
+
+type uiReloader struct {
+	resolveUI func(execPath string) (string, error)
+	listProcs func() ([]uiproc.Process, error)
+	stopProc  func(ctx context.Context, pid int) error
+	launchUI  func(uiPath string) error
+}
+
+var trayUIReloader = uiReloader{
+	resolveUI: uiproc.ResolveUIBinaryPath,
+	listProcs: uiproc.List,
+	stopProc:  uiproc.StopAndWait,
+	launchUI: func(uiPath string) error {
+		return exec.Command(uiPath).Start()
+	},
+}
+
+// reloadUIOnVersionChange stops any already-running sibling UI window when the
+// tray's version differs from the one recorded at its previous start, waits
+// for it to exit, and launches a fresh UI window if one was running. Failures
+// are logged and never prevent the tray from starting.
+func reloadUIOnVersionChange(ctx context.Context, configPath, currentVersion, selfExe string, reloader uiReloader) {
+	versionFile := filepath.Join(filepath.Dir(configPath), trayVersionFileName)
+	prevVersion, err := readTrayVersion(versionFile)
+	if err != nil {
+		slog.Warn("could not read previous tray version", "path", versionFile, "err", err)
+	}
+	defer func() {
+		if werr := writeTrayVersion(versionFile, currentVersion); werr != nil {
+			slog.Warn("could not record tray version", "path", versionFile, "err", werr)
+		}
+	}()
+	if err == nil && prevVersion == currentVersion {
+		return
+	}
+
+	uiPath, err := reloader.resolveUI(selfExe)
+	if err != nil {
+		slog.Debug("skipping UI reload: sibling UI binary unavailable", "err", err)
+		return
+	}
+	procs, err := reloader.listProcs()
+	if err != nil {
+		slog.Warn("could not list processes to reload UI window", "err", err)
+		return
+	}
+
+	var matched []uiproc.Process
+	for _, p := range procs {
+		if uiproc.MatchExecPath(p.ExecPath, uiPath) {
+			matched = append(matched, p)
+		}
+	}
+	if len(matched) == 0 {
+		return
+	}
+
+	var stoppedAny, anyStopErr bool
+	for _, p := range matched {
+		if err := reloader.stopProc(ctx, p.PID); err != nil {
+			slog.Warn("could not stop previous UI window", "pid", p.PID, "err", err)
+			anyStopErr = true
+			continue
+		}
+		stoppedAny = true
+	}
+	if !stoppedAny || anyStopErr {
+		return
+	}
+	if err := reloader.launchUI(uiPath); err != nil {
+		slog.Warn("could not relaunch UI window after update", "path", uiPath, "err", err)
+	}
+}
+
+func readTrayVersion(path string) (string, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return "", nil
+		}
+		return "", err
+	}
+	return strings.TrimSpace(string(data)), nil
+}
+
+func writeTrayVersion(path, ver string) error {
+	dir := filepath.Dir(path)
+	tmp, err := os.CreateTemp(dir, trayVersionFileName+".*")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+	if _, err := io.WriteString(tmp, ver+"\n"); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	if err := os.Rename(tmpPath, path); err != nil {
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	return nil
 }
 
 // wireRuntimeStatePersistence implements issue #149's "seed
