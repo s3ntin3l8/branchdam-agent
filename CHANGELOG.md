@@ -1,5 +1,23 @@
 # Changelog
 
+## [1.24.0](https://github.com/s3ntin3l8/branchdam-agent/compare/v1.23.0...v1.24.0) (2026-12-13)
+
+
+### Features
+
+* **applephotos:** configure Apple Photos sync from tray Settings ([#466](https://github.com/s3ntin3l8/branchdam-agent/issues/466)) ([14e82ae](https://github.com/s3ntin3l8/branchdam-agent/commit/14e82aedda2e1d50352494ebd8fb93b12049e6c0))
+* **config:** default ingest.cardRoots per platform in the starter config ([49e7859](https://github.com/s3ntin3l8/branchdam-agent/commit/49e7859bde51dd037067ef83b6370c6b4e623a34))
+* **ingest:** keep a timelapse or panorama's camera folder and send it with uploads ([d61d256](https://github.com/s3ntin3l8/branchdam-agent/commit/d61d256756012fe85b0ddcf05603d9795a2858fe))
+* **ingest:** render audio for {media_type} and place a paired .aac with its video ([cb9aeac](https://github.com/s3ntin3l8/branchdam-agent/commit/cb9aeac1443b295756da6551e6b2c0eba2007b5e))
+* **tray:** show what's on a detected card in the import prompt ([999d991](https://github.com/s3ntin3l8/branchdam-agent/commit/999d991b8c7f74617e5d6eadd43aee3ac2d9be2d))
+
+
+### Bug Fixes
+
+* **ingest:** align capture dates, find ExifTool, and clean staging ([0ca2f91](https://github.com/s3ntin3l8/branchdam-agent/commit/0ca2f91f0f939a5d43ee81627e99964300a9926d))
+* **tray:** only auto-eject a card path that is itself a mount point ([3bbf3e6](https://github.com/s3ntin3l8/branchdam-agent/commit/3bbf3e6bfe81607efa247b75da5f1e7a9679988e))
+* **ui:** explain that a watch folder is where cards mount, not the card itself ([79bf637](https://github.com/s3ntin3l8/branchdam-agent/commit/79bf637d64ea1b1f66e20faae0858d6b7dc33676))
+
 ## [1.23.0](https://github.com/s3ntin3l8/branchdam-agent/compare/v1.22.0...v1.23.0) (2026-12-10)
 
 
