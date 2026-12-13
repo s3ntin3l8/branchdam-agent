@@ -13,9 +13,10 @@ import (
 )
 
 const (
-	darwinTermTimeout = 5 * time.Second
-	darwinKillTimeout = 2 * time.Second
-	darwinPollStep    = 50 * time.Millisecond
+	darwinTermTimeout    = 5 * time.Second
+	darwinKillTimeout    = 2 * time.Second
+	darwinPollStep       = 50 * time.Millisecond
+	darwinProcStatZombie = int8(5) // SZOMB in macOS <sys/proc.h>
 )
 
 // List returns running processes on macOS with their launch-time executable
@@ -30,7 +31,7 @@ func List() ([]Process, error) {
 	procs := make([]Process, 0, len(kps))
 	for _, kp := range kps {
 		pid := int(kp.Proc.P_pid)
-		if pid <= 0 || pid == selfPID {
+		if pid <= 0 || pid == selfPID || kp.Proc.P_stat == darwinProcStatZombie {
 			continue
 		}
 		raw, err := unix.SysctlRaw("kern.procargs2", pid)
@@ -80,7 +81,7 @@ func StopAndWait(ctx context.Context, pid int) error {
 func waitExitedDarwin(ctx context.Context, pid int, timeout time.Duration) bool {
 	deadline := time.Now().Add(timeout)
 	for {
-		if err := unix.Kill(pid, 0); errors.Is(err, unix.ESRCH) {
+		if isDarwinProcessGone(pid) {
 			return true
 		}
 		if time.Now().After(deadline) {
@@ -92,4 +93,17 @@ func waitExitedDarwin(ctx context.Context, pid int, timeout time.Duration) bool 
 		case <-time.After(darwinPollStep):
 		}
 	}
+}
+
+// isDarwinProcessGone reports whether pid has exited, including zombies whose
+// parent tray (e.g. a second config instance) has not Wait()ed on them.
+func isDarwinProcessGone(pid int) bool {
+	if err := unix.Kill(pid, 0); errors.Is(err, unix.ESRCH) {
+		return true
+	}
+	kp, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
+	if err != nil {
+		return errors.Is(err, unix.ESRCH)
+	}
+	return kp.Proc.P_stat == darwinProcStatZombie
 }

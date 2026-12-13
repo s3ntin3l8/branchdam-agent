@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -50,6 +51,12 @@ func ResolveUIBinaryPath(execPath string) (string, error) {
 	return uiPath, nil
 }
 
+// Launch starts cmd/branchdam-agent-ui as a detached, non-blocking process.
+// Wails' SingleInstanceLock focuses the existing window if one is already running.
+func Launch(uiPath string) error {
+	return exec.Command(uiPath).Start()
+}
+
 // MatchExecPath reports whether procExecPath belongs to the UI binary at
 // targetPath (or its self-update ".previous" backup in the same directory).
 //
@@ -60,7 +67,7 @@ func ResolveUIBinaryPath(execPath string) (string, error) {
 // one-release-old, and two-releases-old UI processes without ever matching a
 // UI binary in another directory or any other process.
 func MatchExecPath(procExecPath, targetPath string) bool {
-	return matchExecPath(procExecPath, targetPath, runtime.GOOS == "windows")
+	return matchExecPath(procExecPath, targetPath, runtime.GOOS == "windows" || runtime.GOOS == "darwin")
 }
 
 func matchExecPath(procExecPath, targetPath string, caseInsensitive bool) bool {

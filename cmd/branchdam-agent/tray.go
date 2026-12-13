@@ -876,9 +876,7 @@ var trayUIReloader = uiReloader{
 	resolveUI: uiproc.ResolveUIBinaryPath,
 	listProcs: uiproc.List,
 	stopProc:  uiproc.StopAndWait,
-	launchUI: func(uiPath string) error {
-		return exec.Command(uiPath).Start()
-	},
+	launchUI:  uiproc.Launch,
 }
 
 // reloadUIOnVersionChange stops any already-running sibling UI window when the
@@ -886,19 +884,26 @@ var trayUIReloader = uiReloader{
 // for it to exit, and launches a fresh UI window if one was running. Failures
 // are logged and never prevent the tray from starting.
 func reloadUIOnVersionChange(ctx context.Context, configPath, currentVersion, selfExe string, reloader uiReloader) {
+	if abs, err := filepath.Abs(configPath); err == nil {
+		configPath = abs
+	}
 	versionFile := filepath.Join(filepath.Dir(configPath), trayVersionFileName)
 	prevVersion, err := readTrayVersion(versionFile)
 	if err != nil {
 		slog.Warn("could not read previous tray version", "path", versionFile, "err", err)
 	}
+	if err == nil && prevVersion == currentVersion {
+		return
+	}
+	shouldRecord := true
 	defer func() {
+		if !shouldRecord {
+			return
+		}
 		if werr := writeTrayVersion(versionFile, currentVersion); werr != nil {
 			slog.Warn("could not record tray version", "path", versionFile, "err", werr)
 		}
 	}()
-	if err == nil && prevVersion == currentVersion {
-		return
-	}
 
 	uiPath, err := reloader.resolveUI(selfExe)
 	if err != nil {
@@ -908,6 +913,7 @@ func reloadUIOnVersionChange(ctx context.Context, configPath, currentVersion, se
 	procs, err := reloader.listProcs()
 	if err != nil {
 		slog.Warn("could not list processes to reload UI window", "err", err)
+		shouldRecord = false
 		return
 	}
 
@@ -930,7 +936,11 @@ func reloadUIOnVersionChange(ctx context.Context, configPath, currentVersion, se
 		}
 		stoppedAny = true
 	}
-	if !stoppedAny || anyStopErr {
+	if anyStopErr {
+		shouldRecord = false
+		return
+	}
+	if !stoppedAny {
 		return
 	}
 	if err := reloader.launchUI(uiPath); err != nil {

@@ -21,7 +21,6 @@ import (
 	"fmt"
 	"image/color"
 	"os"
-	"os/exec"
 	"runtime"
 	"time"
 
@@ -850,7 +849,7 @@ func launchUIBinary() error {
 	if err != nil {
 		return err
 	}
-	return exec.Command(uiPath).Start()
+	return uiproc.Launch(uiPath)
 }
 
 // resolveUIBinaryPath resolves execPath (the running tray's own executable

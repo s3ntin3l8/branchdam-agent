@@ -220,6 +220,10 @@ func TestRunTrayUIReloadOtherPathLeftAlone(t *testing.T) {
 func TestRunTrayUIReloadErrorsNeverBlockTray(t *testing.T) {
 	t.Run("list error", func(t *testing.T) {
 		cfgPath, uiPath := setupTrayUIReloadFixture(t, "")
+		versionFile := filepath.Join(filepath.Dir(cfgPath), trayVersionFileName)
+		if err := os.WriteFile(versionFile, []byte("v1.0.0\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
 		var launchCalls int
 		stubUIReloader(t, uiReloader{
 			resolveUI: func(string) (string, error) { return uiPath, nil },
@@ -237,10 +241,18 @@ func TestRunTrayUIReloadErrorsNeverBlockTray(t *testing.T) {
 		if launchCalls != 0 {
 			t.Errorf("launchCalls = %d, want 0", launchCalls)
 		}
+		recorded, err := readTrayVersion(versionFile)
+		if err != nil || recorded != "v1.0.0" {
+			t.Errorf("version file updated despite list error: got (%q, %v), want (%q, nil)", recorded, err, "v1.0.0")
+		}
 	})
 
 	t.Run("stop error", func(t *testing.T) {
 		cfgPath, uiPath := setupTrayUIReloadFixture(t, "")
+		versionFile := filepath.Join(filepath.Dir(cfgPath), trayVersionFileName)
+		if err := os.WriteFile(versionFile, []byte("v1.0.0\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
 		var launchCalls int
 		stubUIReloader(t, uiReloader{
 			resolveUI: func(string) (string, error) { return uiPath, nil },
@@ -259,6 +271,10 @@ func TestRunTrayUIReloadErrorsNeverBlockTray(t *testing.T) {
 		}
 		if launchCalls != 0 {
 			t.Errorf("launchCalls = %d, want 0 when stop failed", launchCalls)
+		}
+		recorded, err := readTrayVersion(versionFile)
+		if err != nil || recorded != "v1.0.0" {
+			t.Errorf("version file updated despite stop error: got (%q, %v), want (%q, nil)", recorded, err, "v1.0.0")
 		}
 	})
 }
