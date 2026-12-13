@@ -2,9 +2,13 @@ package tray
 
 import (
 	"io/fs"
+	"log/slog"
 	"path/filepath"
 	"slices"
 	"time"
+
+	"github.com/s3ntin3l8/branchdam-agent/internal/agentlog"
+	"github.com/s3ntin3l8/branchdam-agent/internal/eject"
 )
 
 // DefaultSettleDuration matches config.DefaultSettleSecs (10 s). Kept as a
@@ -93,8 +97,9 @@ func (r *Runner) settlingVolumesLocked() []string {
 // collectSettled checks every folder currently waiting to settle against
 // settleWait and now, removing and returning those whose two snapshots at
 // least settleWait apart match and whose newest mtime is at least
-// settleWait old. When settleWait <= 0, every waiting folder is released
-// immediately. Directory walks run without holding r.mu.
+// settleWait old (or in the future, e.g. from a clock running ahead).
+// When settleWait <= 0, every waiting folder is released immediately.
+// Directory walks run without holding r.mu.
 func (r *Runner) collectSettled(settleWait time.Duration, now time.Time) []string {
 	r.mu.Lock()
 	if len(r.settling) == 0 {
@@ -139,7 +144,12 @@ func (r *Runner) collectSettled(settleWait time.Duration, now time.Time) []strin
 			r.mu.Unlock()
 			continue
 		}
-		if c.entry.hasSnap && snap == c.entry.snap && now.Sub(snap.newestMtime) >= settleWait {
+		// Treat a future mtime (e.g. a preserved timestamp from a clock
+		// running ahead or a share with clock skew) as satisfying the age
+		// gate; the two equal snapshots settleWait apart still prevent an
+		// actively changing tree from being released.
+		oldEnough := snap.newestMtime.After(now) || now.Sub(snap.newestMtime) >= settleWait
+		if c.entry.hasSnap && snap == c.entry.snap && oldEnough {
 			ready = append(ready, c.path)
 			delete(r.settling, c.path)
 			r.mu.Unlock()
@@ -154,6 +164,37 @@ func (r *Runner) collectSettled(settleWait time.Duration, now time.Time) []strin
 	}
 	slices.Sort(ready)
 	return ready
+}
+
+// partitionForSettle splits newly detected volume paths into those ready to
+// offer immediately (all of them when settleWait <= 0, otherwise only mount
+// points) and non-mount-point folders, which it queues via addSettling to be
+// released by collectSettled once stable.
+func (r *Runner) partitionForSettle(paths []string, settleWait time.Duration) []string {
+	if len(paths) == 0 || settleWait <= 0 {
+		return paths
+	}
+	r.mu.Lock()
+	isMountPointFn := r.isMountPointFn
+	r.mu.Unlock()
+	if isMountPointFn == nil {
+		isMountPointFn = eject.IsMountPoint
+	}
+	var immediate []string
+	now := r.now()
+	for _, path := range paths {
+		mounted, err := isMountPointFn(path)
+		if err != nil {
+			slog.Warn("tray: cannot tell whether detected path is a mount point; waiting for it to settle",
+				"path", agentlog.Sanitize(path), "err", agentlog.Sanitize(err.Error()))
+		}
+		if err == nil && mounted {
+			immediate = append(immediate, path)
+			continue
+		}
+		r.addSettling(path, now)
+	}
+	return immediate
 }
 
 // now returns the current time, using r.nowFn when injected by a test.

@@ -271,3 +271,120 @@ func TestDetectorSettleForgetsRemovedFolder(t *testing.T) {
 		t.Fatalf("removed folder was ingested (%d calls), want 0", got)
 	}
 }
+
+func TestDetectorSettleFutureMtimeStillSettles(t *testing.T) {
+	root := t.TempDir()
+	card := filepath.Join(root, "FUTURE_CLOCK")
+	t0 := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	future := t0.Add(24 * time.Hour)
+	clk := newFakeClock(t0)
+
+	writeTestFile(t, filepath.Join(card, "DCIM", "100MSDCF", "DSC00001.ARW"), []byte("1234"), future)
+	if err := os.Chtimes(card, future, future); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(filepath.Join(card, "DCIM", "100MSDCF"), future, future); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(filepath.Join(card, "DCIM"), future, future); err != nil {
+		t.Fatal(err)
+	}
+
+	fi := &recordingIngester{}
+	r := NewRunner(fi, []string{root}, "")
+	r.SetDetectorInterval(15 * time.Millisecond)
+	r.SetDetectorSettle(10 * time.Second)
+	r.SetMountPointFunc(func(string) (bool, error) { return false, nil })
+	r.mu.Lock()
+	r.nowFn = clk.Now
+	r.mu.Unlock()
+	r.detectorMu.Lock()
+	r.detectorListFn = func() ([]string, error) { return []string{card}, nil }
+	r.detectorMu.Unlock()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	r.ReconfigureDetector(ctx, []string{root})
+	defer r.StopDetector()
+
+	waitForCondition(t, time.Second, "future-mtime folder to enter SettlingVolumes", func() bool {
+		return slices.Equal(r.Status(UpdateStatus{}).SettlingVolumes, []string{card})
+	})
+
+	// Before settleWait elapses, it must still wait even with a future mtime.
+	time.Sleep(50 * time.Millisecond)
+	if got := fi.callsFor(card); got != 0 {
+		t.Fatalf("future-mtime folder ingested before settleWait (%d calls), want 0", got)
+	}
+
+	// Once settleWait elapses with an unchanged snapshot, it settles and is ingested.
+	clk.Advance(10 * time.Second)
+	waitForCondition(t, time.Second, "future-mtime folder to settle and ingest", func() bool {
+		return fi.callsFor(card) == 1
+	})
+	if got := r.Status(UpdateStatus{}).SettlingVolumes; len(got) != 0 {
+		t.Fatalf("SettlingVolumes after ingest = %v, want empty", got)
+	}
+}
+
+func TestDetectorSettleWaitsAfterPauseResume(t *testing.T) {
+	root := t.TempDir()
+	card := filepath.Join(root, "A7IV_0412")
+	t0 := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	clk := newFakeClock(t0)
+
+	writeTestFile(t, filepath.Join(card, "DCIM", "100MSDCF", "DSC00001.ARW"), []byte("1234"), t0)
+	if err := os.Chtimes(card, t0, t0); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(filepath.Join(card, "DCIM", "100MSDCF"), t0, t0); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(filepath.Join(card, "DCIM"), t0, t0); err != nil {
+		t.Fatal(err)
+	}
+
+	fi := &recordingIngester{}
+	r := NewRunner(fi, []string{root}, "")
+	r.SetDetectorInterval(15 * time.Millisecond)
+	r.SetDetectorSettle(10 * time.Second)
+	r.SetMountPointFunc(func(string) (bool, error) { return false, nil })
+	r.mu.Lock()
+	r.nowFn = clk.Now
+	r.mu.Unlock()
+	r.detectorMu.Lock()
+	r.detectorListFn = func() ([]string, error) { return []string{card}, nil }
+	r.detectorMu.Unlock()
+
+	r.SetPaused(true)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	r.ReconfigureDetector(ctx, []string{root})
+	defer r.StopDetector()
+
+	waitForCondition(t, time.Second, "folder to be held while paused", func() bool {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		return r.pausedInserts[card]
+	})
+
+	// Resuming with the clock frozen must place the non-mount-point folder
+	// into SettlingVolumes instead of ingesting it immediately.
+	r.SetPaused(false)
+	waitForCondition(t, time.Second, "resumed folder to enter SettlingVolumes", func() bool {
+		return slices.Equal(r.Status(UpdateStatus{}).SettlingVolumes, []string{card})
+	})
+	time.Sleep(50 * time.Millisecond)
+	if got := fi.callsFor(card); got != 0 {
+		t.Fatalf("resumed non-mount-point folder ingested without settle wait (%d calls), want 0", got)
+	}
+
+	// Advancing the clock by settleWait lets the detector release it.
+	clk.Advance(10 * time.Second)
+	waitForCondition(t, time.Second, "resumed folder to settle and ingest", func() bool {
+		return fi.callsFor(card) == 1
+	})
+	if got := r.Status(UpdateStatus{}).SettlingVolumes; len(got) != 0 {
+		t.Fatalf("SettlingVolumes after ingest = %v, want empty", got)
+	}
+}

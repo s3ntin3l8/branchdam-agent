@@ -852,19 +852,30 @@ func (r *Runner) offerCardsHeldDuringPause() {
 		r.mu.Unlock()
 		r.detectorMu.Lock()
 		requireDCIM := r.detectorRequireDCIM
+		settleWait := r.detectorSettle
+		listFn := r.detectorListFn
 		ctx := r.detectorBaseCtx
 		r.detectorMu.Unlock()
 		if ctx == nil {
 			ctx = context.Background()
 		}
 
-		present, _ := selectCardVolumes(cardRoots, requireDCIM, destRoots...)
+		var present []string
+		if listFn != nil {
+			present, _ = listFn()
+		} else {
+			present, _ = selectCardVolumes(cardRoots, requireDCIM, destRoots...)
+		}
 		var offer []string
 		for _, v := range present {
 			if held[v] {
 				offer = append(offer, v)
 			}
 		}
+		if r.paused.Load() && r.holdPausedInserts(ingest.Diff{Inserted: offer}) {
+			return
+		}
+		offer = r.partitionForSettle(offer, settleWait)
 		for i, v := range offer {
 			if r.paused.Load() && r.holdPausedInserts(ingest.Diff{Inserted: offer[i:]}) {
 				return
@@ -2312,31 +2323,7 @@ func (r *Runner) ReconfigureDetector(ctx context.Context, roots []string) {
 			if len(diff.Inserted) == 0 {
 				return
 			}
-			if settleWait <= 0 {
-				offerDetected(diff.Inserted)
-				return
-			}
-			r.mu.Lock()
-			isMountPointFn := r.isMountPointFn
-			r.mu.Unlock()
-			if isMountPointFn == nil {
-				isMountPointFn = eject.IsMountPoint
-			}
-			var immediate []string
-			now := r.now()
-			for _, path := range diff.Inserted {
-				mounted, err := isMountPointFn(path)
-				if err != nil {
-					slog.Warn("tray: cannot tell whether detected path is a mount point; waiting for it to settle",
-						"path", agentlog.Sanitize(path), "err", agentlog.Sanitize(err.Error()))
-				}
-				if err == nil && mounted {
-					immediate = append(immediate, path)
-					continue
-				}
-				r.addSettling(path, now)
-			}
-			offerDetected(immediate)
+			offerDetected(r.partitionForSettle(diff.Inserted, settleWait))
 		})
 		if err != nil && !errors.Is(err, context.Canceled) {
 			r.mu.Lock()

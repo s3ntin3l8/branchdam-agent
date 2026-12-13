@@ -4240,6 +4240,7 @@ func TestResumedTwoVolumesReportsCardPosition(t *testing.T) {
 	}
 	engine, cardRoot, local := newBatchTestEngine(t, client, 2, true)
 	r := NewRunner(engine, []string{cardRoot}, local)
+	r.SetMountPointFunc(mountPoint)
 	r.SetPaused(true)
 	r.holdPausedInserts(ingest.Diff{
 		Inserted: []string{
