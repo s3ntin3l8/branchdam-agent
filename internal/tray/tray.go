@@ -875,6 +875,9 @@ func (r *Runner) offerCardsHeldDuringPause() {
 		if r.paused.Load() && r.holdPausedInserts(ingest.Diff{Inserted: offer}) {
 			return
 		}
+		// Batch positions below cover only the immediately offered volumes; any
+		// deferred to settling get their own positions when offerDetected
+		// releases them, matching the live detection path.
 		offer = r.partitionForSettle(offer, settleWait)
 		for i, v := range offer {
 			if r.paused.Load() && r.holdPausedInserts(ingest.Diff{Inserted: offer[i:]}) {
