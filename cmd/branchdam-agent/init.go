@@ -77,6 +77,10 @@ func runInitCmd(args []string) int {
 // the embedded file still matches.
 const starterCardRootsLine = "  cardRoots: []"
 
+// macOSCardRoots is the default card mount folder on macOS, shared by the
+// first-run starter config and the one-time existing-install backfill.
+const macOSCardRoots = "/Volumes"
+
 // starterConfigFor returns the starter config for goos: starterConfigYAML
 // with ingest.cardRoots set to the folders that OS mounts cards under.
 // Windows keeps the empty list, since removable drives are polled
@@ -87,7 +91,7 @@ func starterConfigFor(goos string) []byte {
 	var roots string
 	switch goos {
 	case "darwin":
-		roots = `["/Volumes"]`
+		roots = `["` + macOSCardRoots + `"]`
 	case "linux":
 		if os.Getenv("USER") == "" {
 			return starterConfigYAML

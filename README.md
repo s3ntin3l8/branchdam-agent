@@ -366,7 +366,14 @@ A `cardRoots` entry is the parent folder the OS mounts cards under, not a card i
 immediate subdirectory of it counts as a card volume. A newly created starter config sets it per
 platform: `["/Volumes"]` on macOS, `["/media/${USER}", "/run/media/${USER}"]` on Linux when `USER`
 is set (`[]` otherwise; the tray itself does not run on Linux), and `[]` on Windows, where removable
-drives are detected directly. An existing `config.yaml` is left as it is.
+drives are detected directly. On macOS, if an existing `config.yaml` has `ingest.cardRoots` absent
+or empty, the tray performs a one-time backfill to `["/Volumes"]` on startup (recorded in a
+`.card-roots-backfilled` marker file next to `config.yaml`, so clearing the list later in
+**Settings → Storage → Card mount folders** keeps auto-detection off). Because the detector starts
+with no known volumes, every disk or share already mounted under `/Volumes` (such as external
+drives, Time Machine disks, or NAS shares) is offered once for import when the tray starts — nothing
+is imported without your confirmation (or a matching `ingest.autoImportPaths` entry). On Windows and
+Linux, an existing `config.yaml` is left as it is.
 
 If you copy cards yourself into a plain watched folder (for example `~/CardDumps`), any new
 subfolder that is not itself a mount point waits until its file count, total size, and newest

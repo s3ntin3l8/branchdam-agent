@@ -53,7 +53,14 @@ var trayDialogSetup = func() (run dialogRunner, selfExe string, err error) {
 // loop. Production always uses tray.Run.
 var trayRun = tray.Run
 
-const startOnLoginRegistrationFailed = "start-on-login registration failed"
+// trayGOOS is the platform used by tray startup helpers; tests override it
+// to exercise macOS-only backfill behaviour on other runners.
+var trayGOOS = runtime.GOOS
+
+const (
+	startOnLoginRegistrationFailed = "start-on-login registration failed"
+	cardRootsBackfillMarker        = ".card-roots-backfilled"
+)
 
 // trayConfirm builds the destructive-action confirmation callback the
 // tray's select loop (internal/tray/run_supported.go) hands each of the
@@ -414,6 +421,61 @@ func trayNotifyOS(run dialogRunner) func(ctx context.Context, title, message str
 	}
 }
 
+// ensureCardRootsDefault backfills ingest.cardRoots to [macOSCardRoots] once on
+// existing macOS installs where it is absent or empty, so card auto-detection
+// works after upgrading from pre-1.24.0 starter configs. It returns true when
+// config.yaml was modified. Any read, patch, or marker error is logged and
+// ignored so it never blocks tray startup.
+//
+// Ordering: this must run before config.Load, newConfigSettings, and
+// tray.NewRunner so the detector and the settings RestartRequired baseline are
+// both built from the backfilled roots (moving it after config.Load would
+// leave the detector with empty roots while RestartRequired reports
+// ingest.cardRoots).
+//
+// Side effects: writing through config.Patch rewrites config.yaml at mode
+// 0600 (a 0644 hand-edited config becomes 0600) and collapses blank lines
+// between top-level sections.
+func ensureCardRootsDefault(configPath string) bool {
+	return ensureCardRootsDefaultFor(configPath, trayGOOS)
+}
+
+func ensureCardRootsDefaultFor(configPath, goos string) bool {
+	if goos != "darwin" {
+		return false
+	}
+
+	markerPath := filepath.Join(filepath.Dir(configPath), cardRootsBackfillMarker)
+	if _, err := os.Stat(markerPath); err == nil {
+		return false
+	} else if !errors.Is(err, os.ErrNotExist) {
+		slog.Warn("could not stat card-roots backfill marker; skipping backfill", "path", markerPath, "err", err)
+		return false
+	}
+
+	cfg, err := config.LoadUnexpanded(configPath)
+	if err != nil {
+		slog.Warn("could not read config for card-roots backfill; skipping", "path", configPath, "err", err)
+		return false
+	}
+
+	changed := false
+	if len(cfg.Ingest.CardRoots) == 0 {
+		if err := config.Patch(configPath, map[string]any{
+			"ingest.cardRoots": []string{macOSCardRoots},
+		}); err != nil {
+			slog.Warn("failed to backfill default macOS card mount folder", "path", configPath, "err", err)
+			return false
+		}
+		changed = true
+	}
+
+	if err := os.WriteFile(markerPath, []byte("1\n"), 0o600); err != nil {
+		slog.Warn("failed to write card-roots backfill marker", "path", markerPath, "err", err)
+	}
+	return changed
+}
+
 // runTrayCmd implements `branchdam-agent tray -config <path>`: the
 // tray-resident shell around internal/ingest.Engine (issue #3). It drives
 // the exact same Engine.IngestCard code path runIngestCmd (ingest.go) does
@@ -466,6 +528,19 @@ func runTrayCmd(args []string) int {
 	// the tray can start and the user can configure via Settings.
 	if err := ensureStarterConfig(resolvedPath); err != nil {
 		return fail("write starter config: %v", err)
+	}
+
+	if ensureCardRootsDefault(resolvedPath) {
+		slog.Info("enabled default macOS card mount folder", "path", resolvedPath, "cardRoots", []string{macOSCardRoots})
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			trayNotifyOS(dialog)(
+				ctx,
+				"Card auto-detection enabled",
+				fmt.Sprintf("New cards and drives under %s will now be offered for import (already-mounted disks and shares are offered once on startup). To turn this off, clear %s in Settings -> Storage -> Card mount folders.", macOSCardRoots, macOSCardRoots),
+			)
+		}()
 	}
 
 	cfg, err := config.Load(resolvedPath)
