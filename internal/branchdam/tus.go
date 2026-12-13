@@ -69,8 +69,8 @@ var (
 // TusCreate starts a tus upload of sizeBytes bytes (POST with
 // Upload-Length and Upload-Metadata) and returns the absolute upload URL
 // to PATCH to. opts.Filename is required; CameraModel, CaptureTimestamp
-// (> 0, as capturedAt), Blake3Hash (as blake3) and SourcePathHash are sent
-// when set. opts.SizeBytes is ignored.
+// (> 0, as capturedAt), Blake3Hash (as blake3), SourcePathHash and
+// SourceFolder are sent when set. opts.SizeBytes is ignored.
 //
 // The returned URL is checked like a saved one (see TusOffset): a
 // Location on another origin, or outside the tus mount, is an error and
@@ -455,6 +455,7 @@ func tusMetadata(opts UploadOptions) string {
 		{"cameraModel", opts.CameraModel},
 		{"blake3", opts.Blake3Hash},
 		{"sourcePathHash", opts.SourcePathHash},
+		{"sourceFolder", opts.SourceFolder},
 	}
 	if opts.CaptureTimestamp > 0 {
 		pairs = append(pairs, struct{ k, v string }{"capturedAt", strconv.FormatInt(opts.CaptureTimestamp, 10)})

@@ -1,0 +1,58 @@
+[
+  {
+    "sourceFolder": "001_0189",
+    "fileName": "TIMELAPSE_0001.JPG",
+    "cameraModel": "DJI-Pocket-3",
+    "capturedAt": 1786000000,
+    "template": "{yyyy}/{mm}/{original_name}",
+    "expected": "2026/08/timelapse_DJI-Pocket-3_001_0189/TIMELAPSE_0001.JPG"
+  },
+  {
+    "sourceFolder": "001_0190",
+    "fileName": "TIMELAPSE_0412.DNG",
+    "cameraModel": "DJI-Pocket-3",
+    "capturedAt": 1786000000,
+    "template": "{yyyy}/{yyyy}-{mm}-{dd}_{camera_model}/{original_name}",
+    "expected": "2026/2026-08-06_DJI-Pocket-3/timelapse_DJI-Pocket-3_001_0190/TIMELAPSE_0412.DNG"
+  },
+  {
+    "sourceFolder": "001_0023",
+    "fileName": "pano_0007.jpg",
+    "cameraModel": "DJI-OsmoAction4",
+    "capturedAt": 1786000000,
+    "template": "{yyyy}/{mm}/{original_name}",
+    "expected": "2026/08/panorama_DJI-OsmoAction4_001_0023/pano_0007.jpg"
+  },
+  {
+    "sourceFolder": "001_0023",
+    "fileName": "PANO_0001.JPG",
+    "cameraModel": "Osmo Action 4/Pro",
+    "capturedAt": 1786000000,
+    "template": "{original_name}",
+    "expected": "panorama_Osmo Action 4_Pro_001_0023/PANO_0001.JPG"
+  },
+  {
+    "sourceFolder": "001_0189",
+    "fileName": "TIMELAPSE_0001.JPG",
+    "cameraModel": "DJI-Pocket-3",
+    "capturedAt": 1786000000,
+    "template": "{yyyy}/{stem}_{dd}.{ext}",
+    "expected": "2026/timelapse_DJI-Pocket-3_001_0189/TIMELAPSE_0001_06.JPG"
+  },
+  {
+    "sourceFolder": "DJI_001",
+    "fileName": "TIMELAPSE_0001.JPG",
+    "cameraModel": "DJI-Pocket-3",
+    "capturedAt": 1786000000,
+    "template": "{yyyy}/{mm}/{original_name}",
+    "expected": "2026/08/TIMELAPSE_0001.JPG"
+  },
+  {
+    "sourceFolder": "001_0189",
+    "fileName": "DJI_0001.JPG",
+    "cameraModel": "DJI-Pocket-3",
+    "capturedAt": 1786000000,
+    "template": "{yyyy}/{mm}/{original_name}",
+    "expected": "2026/08/DJI_0001.JPG"
+  }
+]

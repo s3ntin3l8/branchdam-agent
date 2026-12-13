@@ -394,6 +394,7 @@ func drainUploadOne(uctx context.Context, up uploadDrainer, store *queue.Store, 
 		CaptureTimestamp: r.CaptureTimestamp,
 		Blake3Hash:       r.FullHash,
 		SourcePathHash:   r.SourcePathHash,
+		SourceFolder:     sourceFolderName(r.SourcePath),
 		SizeBytes:        r.SizeBytes,
 		// The target recorded at ingest, not the current setting.
 		StorageLocationID: r.StorageLocationID,

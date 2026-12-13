@@ -164,10 +164,11 @@ func (e *Engine) IngestCardOffline(ctx context.Context, cardRoot string) (Offlin
 	archiveReachable := e.archiveReachable(ctx)
 
 	stemSuffix := make(map[string]string)
+	frames := make(frameSets)
 	var result OfflineCardResult
 	err := walkCard(ctx, cardRoot, e.Ingest.AllowedExtensions, func(path string, master *cardMaster, _, duplicate bool) *cardMaster {
 		rt.startFile(path, 2)
-		fr, self := e.ingestFileOffline(ctx, path, master, stemSuffix, &dedup, archiveReachable, rt)
+		fr, self := e.ingestFileOffline(ctx, path, master, stemSuffix, frames, &dedup, archiveReachable, rt)
 		// Classify via Outcome() so live RunProgress matches the CLI report
 		// and tray summary (freshly queued sidecars are OfflineOutcomeSkipped,
 		// and resumed files are OfflineOutcomeResumed).
@@ -253,7 +254,7 @@ func (e *Engine) IngestCardOffline(ctx context.Context, cardRoot string) (Offlin
 // queue row, mirroring IngestCard's sidecar handling.
 //
 // master and self are as in ingestFile.
-func (e *Engine) ingestFileOffline(ctx context.Context, srcPath string, master *cardMaster, stemSuffix map[string]string, dedup *dedupState, archiveReachable bool, rt *runTracker) (fr OfflineFileResult, self *cardMaster) {
+func (e *Engine) ingestFileOffline(ctx context.Context, srcPath string, master *cardMaster, stemSuffix map[string]string, frames frameSets, dedup *dedupState, archiveReachable bool, rt *runTracker) (fr OfflineFileResult, self *cardMaster) {
 	fr = OfflineFileResult{SourcePath: srcPath}
 
 	ext := cardFileExt(srcPath)
@@ -280,6 +281,9 @@ func (e *Engine) ingestFileOffline(ctx context.Context, srcPath string, master *
 			fr.Queued = true
 			fr.NodeUUID = existing.NodeUUID
 			fr.LocalPath = existing.LocalPath
+			if rel, err := filepath.Rel(e.Ingest.LocalEditRoot, existing.LocalPath); err == nil && filepath.IsLocal(rel) {
+				frames.recall(srcPath, filepath.Dir(rel))
+			}
 			if !fr.IsSidecar {
 				self = &cardMaster{loadVars: func() TemplateVars {
 					vars := e.buildTemplateVars(e.readExif(ctx, srcPath), srcPath, srcInfo.ModTime())
@@ -314,6 +318,9 @@ func (e *Engine) ingestFileOffline(ctx context.Context, srcPath string, master *
 		if master != nil {
 			vars.destinationDir = master.templateVars().destinationDir
 		}
+	}
+	frames.pin(e.Ingest.PathTemplate, &vars)
+	if !fr.IsSidecar {
 		self = &cardMaster{vars: vars}
 	}
 

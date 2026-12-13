@@ -29,8 +29,10 @@ type TemplateVars struct {
 	MediaType    string    // "video", "photo", "audio", or "other"
 	LensModel    string    // falls back to "unknown_lens" when empty
 	OriginalName string    // the source file's logical base name
+	SourceFolder string    // the source file's parent folder name; only affects frame-set files
 
-	// A master's resolved relative directory, reused by sidecars and paired AAC.
+	// A master's resolved relative directory, reused by sidecars and paired
+	// AAC, or a frame set's directory (see frameSets).
 	destinationDir string
 }
 
@@ -48,7 +50,7 @@ func sourceCaptureTime(exif *ExifResult, modTime time.Time) (time.Time, bool) {
 
 func (e *Engine) buildTemplateVars(exif *ExifResult, srcPath string, modTime time.Time) TemplateVars {
 	name, _ := logicalCardName(srcPath)
-	vars := TemplateVars{OriginalName: name, MediaType: "other"}
+	vars := TemplateVars{OriginalName: name, SourceFolder: sourceFolderName(srcPath), MediaType: "other"}
 	switch ext := extNoDot(name); {
 	case isVideoExt(ext):
 		vars.MediaType = "video"
@@ -161,6 +163,8 @@ func sanitizeSegment(s string) string {
 // cleaned segment would be ".", "..", or would still contain a literal
 // ".." substring (issue #99). When destinationDir is set, the rendered
 // basename is placed in that directory so sidecars and paired AAC follow their master.
+// Otherwise a frame-set file gets its set's folder (frameSetFolder) between the
+// template's directory and the file name.
 func RenderPath(tpl string, vars TemplateVars) string {
 	if tpl == "" {
 		tpl = DefaultPathTemplate
@@ -202,6 +206,10 @@ func RenderPath(tpl string, vars TemplateVars) string {
 	rendered := replacer.Replace(tpl)
 	if vars.destinationDir != "" {
 		return filepath.ToSlash(filepath.Join(vars.destinationDir, filepath.Base(rendered)))
+	}
+	if folder, ok := frameSetFolder(vars); ok {
+		name := strings.LastIndex(rendered, "/") + 1
+		return rendered[:name] + folder + "/" + rendered[name:]
 	}
 	return rendered
 }

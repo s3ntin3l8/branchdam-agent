@@ -125,6 +125,8 @@ type uploadPass struct {
 	// insert) and latched to HoldUnreachable by the first transport-class
 	// upload error.
 	hold HoldReason
+	// frames keeps each timelapse or panorama set in one local directory.
+	frames frameSets
 }
 
 // cardMaster is what a sidecar or paired AAC needs from its master. Copy-to-archive and
@@ -196,7 +198,8 @@ type uploadItem struct {
 	captureTimestamp int64
 	vars             TemplateVars
 	// priorMasterDir is where a held pass would render a paired AAC
-	// if the server now placed its video in a different directory.
+	// if the server now placed its video in a different directory, or a
+	// frame if the server placed its set in one.
 	priorMasterDir string
 	// deferredLocalPath, when set, is the exact local path a deferred
 	// copy goes to (a sidecar following its deferred master); otherwise
@@ -251,6 +254,10 @@ func (e *Engine) ingestFileUpload(ctx context.Context, srcPath string, pass *upl
 			priorMasterDir = filepath.Dir(RenderPath(e.Ingest.PathTemplate, masterVars))
 		}
 	}
+	set := pass.frames.pin(e.Ingest.PathTemplate, &vars)
+	if set != nil && set.planned != set.dir {
+		priorMasterDir = set.planned
+	}
 	fr = e.uploadFile(ctx, fr, uploadItem{
 		srcPath:          srcPath,
 		info:             srcInfo,
@@ -278,6 +285,9 @@ func (e *Engine) ingestFileUpload(ctx context.Context, srcPath string, pass *upl
 		m.localDir = filepath.Dir(fr.LocalPath)
 		if relDir, err := filepath.Rel(e.Ingest.LocalEditRoot, m.localDir); err == nil {
 			m.vars.destinationDir = relDir
+			if set != nil && fr.Err == nil {
+				set.follow(relDir)
+			}
 		}
 	}
 	return fr, m
@@ -291,6 +301,7 @@ func (e *Engine) uploadSidecar(ctx context.Context, srcPath string, pass *upload
 		return fr
 	}
 	vars := e.sidecarTemplateVars(srcPath, srcInfo.ModTime(), master)
+	pass.frames.pin(e.Ingest.PathTemplate, &vars)
 	it := uploadItem{
 		srcPath:          srcPath,
 		info:             srcInfo,
@@ -822,6 +833,7 @@ func (e *Engine) uploadLocalCopy(ctx context.Context, p string, w WriteResult, i
 		CaptureTimestamp: it.captureTimestamp,
 		Blake3Hash:       w.FullHash,
 		SourcePathHash:   sourcePathHash(it.srcPath),
+		SourceFolder:     sourceFolderName(it.srcPath),
 		SizeBytes:        w.SizeBytes,
 		// The target chosen in settings; a deferred copy records it at
 		// queue time (queueDeferredUpload), so Drain never re-reads it.

@@ -21,7 +21,7 @@ import "encoding/json"
 // the fixtures call for; TestContractSourceMatchesContractVersion fails if
 // the two disagree, and conformance_test.go asserts it matches the committed
 // golden fixture.
-const ContractVersion = "branchdam@9126f2fab4e309dee2c3d2b5ceda41025bffd995"
+const ContractVersion = "branchdam@4a26b949099653e856702e822e79e691ddd0b089"
 
 // Event type constants, matching the event_queue.event_type CHECK
 // constraint (internal/agent/types.go in branchdam).
@@ -287,6 +287,11 @@ type UploadOptions struct {
 	// node already has it.
 	Blake3Hash     string
 	SourcePathHash string // SHA-256 hex (64 chars) of original workstation file path
+	// SourceFolder is the name of the file's immediate parent folder on the
+	// card (never a path), sent as X-Source-Folder. The server uses it only
+	// when it is NNN_NNNN, to keep a timelapse or panorama set's folder.
+	// The tus upload sends it as the sourceFolder metadata key.
+	SourceFolder string
 	// SizeBytes is the body length, sent as Content-Length when > 0.
 	SizeBytes int64
 	// StorageLocationID names the Tier-3 location the server stores the

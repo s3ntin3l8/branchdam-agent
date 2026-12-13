@@ -203,6 +203,20 @@ Ingest marks these files as `Duplicate`, along with numbered copies such as `X 2
 when `X.MP4` also exists in the same directory (case-insensitive). The flag is
 informational only and has no effect on ingest outcomes or auto-ejection.
 
+## Timelapse and panorama folders
+
+DJI cameras write each timelapse and panorama into its own `NNN_NNNN` card folder, and every set
+restarts at frame 0001. A file named `TIMELAPSE_NNNN.*` or `PANO_NNNN.*` (ignoring case) whose
+immediate parent folder has that form gets one extra folder,
+`<timelapse|panorama>_<camera model>_<card folder>`, between the template's folders and the file
+name, in every ingest mode. Only the parent folder's name counts, so importing one set folder gives
+the same paths as importing the whole card. The template's date folders come from the first frame of
+the set in the ingest, so a set never splits across midnight. A clashing name is suffixed inside the
+set folder. Each upload, single-request or resumable, sends the parent folder's name as
+`sourceFolder` (`X-Source-Folder`); Drain derives it from the queue row's `source_path`. The cases
+the agent and server must agree on are in
+`internal/branchdam/testdata/contract/frame_set_paths.json`.
+
 ## Row garbage collection
 
 `Drain` sweeps `queue.db` for rows nothing needs any more, at most once a day per process
