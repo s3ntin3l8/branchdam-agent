@@ -471,7 +471,9 @@ default** and periodic (`selfUpdate.enabled: false` opts out entirely) but passi
 read-only GitHub API call and never downloads or applies anything by itself. Installing is
 always a separate, explicit action: confirm "Install and restart" in either the tray menu or the
 native branchDAM window. The action checksum-verifies against the release's `SHA256SUMS.txt`,
-applies, and restarts the tray.
+applies, and restarts the tray. On macOS and Windows, when the tray starts on a different version
+than its previous start (after a self-update, rollback, or manual install), it stops any open
+branchDAM window from that install, waits for it to exit, and opens a fresh one.
 Headless hosts (Linux, or a Windows/macOS console-only install) get the same thing via
 `branchdam-agent update -config
 config.yaml [-check] [-yes]`.
