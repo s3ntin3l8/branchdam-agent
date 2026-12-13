@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -817,8 +818,8 @@ func TestRunTrayCardRootsBackfillNotifiesAndIgnoresErrors(t *testing.T) {
 	})
 
 	t.Run("failed patch does not stop tray from starting", func(t *testing.T) {
-		if os.Geteuid() == 0 {
-			t.Skip("root bypasses 0555 directory permissions")
+		if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+			t.Skip("chmod 0555 does not prevent file creation on Windows or as root")
 		}
 		var notifyCalls atomic.Int32
 		stubTrayDialog(t, func(_ context.Context, args ...string) (string, int, error) {
@@ -848,8 +849,8 @@ func TestRunTrayCardRootsBackfillNotifiesAndIgnoresErrors(t *testing.T) {
 	})
 
 	t.Run("failed marker write does not stop tray from starting", func(t *testing.T) {
-		if os.Geteuid() == 0 {
-			t.Skip("root bypasses 0555 directory permissions")
+		if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+			t.Skip("chmod 0555 does not prevent file creation on Windows or as root")
 		}
 		notified := make(chan struct{})
 		var notifyOnce sync.Once
