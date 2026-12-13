@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -564,4 +565,318 @@ func TestProbeArchiveUploadStream(t *testing.T) {
 	if probeArchive(context.Background(), "", branchdam.New(closedURL, "0123456789abcdef0123456789abcdef"), true) {
 		t.Error("probeArchive with closed server returned true, want false")
 	}
+}
+
+func TestEnsureCardRootsDefaultFor(t *testing.T) {
+	tests := []struct {
+		name       string
+		goos       string
+		yaml       string
+		wantChange bool
+		wantRoots  []string
+		wantMarker bool
+	}{
+		{
+			name:       "darwin empty list",
+			goos:       "darwin",
+			yaml:       "agentId: test\ningest:\n  cardRoots: []\n",
+			wantChange: true,
+			wantRoots:  []string{"/Volumes"},
+			wantMarker: true,
+		},
+		{
+			name:       "darwin absent key",
+			goos:       "darwin",
+			yaml:       "agentId: test\ningest:\n  localEditRoot: /tmp/edit\n",
+			wantChange: true,
+			wantRoots:  []string{"/Volumes"},
+			wantMarker: true,
+		},
+		{
+			name:       "darwin absent ingest section",
+			goos:       "darwin",
+			yaml:       "agentId: test\n",
+			wantChange: true,
+			wantRoots:  []string{"/Volumes"},
+			wantMarker: true,
+		},
+		{
+			name:       "darwin non-empty list untouched",
+			goos:       "darwin",
+			yaml:       "agentId: test\ningest:\n  cardRoots:\n    - /Users/alice/Cards\n",
+			wantChange: false,
+			wantRoots:  []string{"/Users/alice/Cards"},
+			wantMarker: true,
+		},
+		{
+			name:       "windows empty list untouched",
+			goos:       "windows",
+			yaml:       "agentId: test\ningest:\n  cardRoots: []\n",
+			wantChange: false,
+			wantRoots:  nil,
+			wantMarker: false,
+		},
+		{
+			name:       "windows absent key untouched",
+			goos:       "windows",
+			yaml:       "agentId: test\n",
+			wantChange: false,
+			wantRoots:  nil,
+			wantMarker: false,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			cfgPath := filepath.Join(dir, "config.yaml")
+			if err := os.WriteFile(cfgPath, []byte(tc.yaml), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			gotChange := ensureCardRootsDefaultFor(cfgPath, tc.goos)
+			if gotChange != tc.wantChange {
+				t.Errorf("ensureCardRootsDefaultFor() = %v, want %v", gotChange, tc.wantChange)
+			}
+
+			cfg, err := config.LoadUnexpanded(cfgPath)
+			if err != nil {
+				t.Fatalf("LoadUnexpanded: %v", err)
+			}
+			if !slices.Equal(cfg.Ingest.CardRoots, tc.wantRoots) {
+				t.Errorf("cardRoots = %q, want %q", cfg.Ingest.CardRoots, tc.wantRoots)
+			}
+
+			markerPath := filepath.Join(dir, cardRootsBackfillMarker)
+			_, statErr := os.Stat(markerPath)
+			if tc.wantMarker && statErr != nil {
+				t.Errorf("expected marker file at %s: %v", markerPath, statErr)
+			}
+			if !tc.wantMarker && !os.IsNotExist(statErr) {
+				t.Errorf("expected no marker file at %s, stat err = %v", markerPath, statErr)
+			}
+		})
+	}
+}
+
+func TestEnsureCardRootsDefaultMarkerPreventsRefill(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "config.yaml")
+	if err := os.WriteFile(cfgPath, []byte("agentId: test\ningest:\n  cardRoots: []\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if !ensureCardRootsDefaultFor(cfgPath, "darwin") {
+		t.Fatal("first backfill did not report change")
+	}
+
+	// Simulate the user later clearing cardRoots in Settings.
+	if err := config.Patch(cfgPath, map[string]any{"ingest.cardRoots": []string{}}); err != nil {
+		t.Fatalf("Patch empty cardRoots: %v", err)
+	}
+
+	if ensureCardRootsDefaultFor(cfgPath, "darwin") {
+		t.Fatal("second run should not report change once marker exists")
+	}
+
+	cfg, err := config.LoadUnexpanded(cfgPath)
+	if err != nil {
+		t.Fatalf("LoadUnexpanded: %v", err)
+	}
+	if len(cfg.Ingest.CardRoots) != 0 {
+		t.Errorf("cardRoots = %q, want empty after marker exists", cfg.Ingest.CardRoots)
+	}
+}
+
+func TestEnsureCardRootsDefaultPreservesCommentsAndKeys(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "config.yaml")
+	const initial = "# Top-level config comment\n" +
+		"agentId: my-mac # inline agent comment\n" +
+		"server:\n" +
+		"  baseUrl: https://dam.example.com\n" +
+		"  apiKey: ${BRANCHDAM_API_KEY}\n" +
+		"ingest:\n" +
+		"  # Existing cardRoots comment\n" +
+		"  cardRoots: []\n" +
+		"  localEditRoot: /Users/alice/Edit\n"
+	if err := os.WriteFile(cfgPath, []byte(initial), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if !ensureCardRootsDefaultFor(cfgPath, "darwin") {
+		t.Fatal("expected backfill to modify config")
+	}
+
+	raw, err := os.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(raw)
+	for _, wantSubstr := range []string{
+		"# Top-level config comment",
+		"# inline agent comment",
+		"# Existing cardRoots comment",
+		"${BRANCHDAM_API_KEY}",
+		"baseUrl: https://dam.example.com",
+		"localEditRoot: /Users/alice/Edit",
+	} {
+		if !strings.Contains(got, wantSubstr) {
+			t.Errorf("patched config missing %q:\n%s", wantSubstr, got)
+		}
+	}
+
+	cfg, err := config.LoadUnexpanded(cfgPath)
+	if err != nil {
+		t.Fatalf("LoadUnexpanded: %v", err)
+	}
+	if !slices.Equal(cfg.Ingest.CardRoots, []string{"/Volumes"}) {
+		t.Errorf("cardRoots = %q, want [/Volumes]", cfg.Ingest.CardRoots)
+	}
+}
+
+func TestRunTrayCardRootsBackfillNotifiesAndIgnoresErrors(t *testing.T) {
+	writeBaseConfig := func(t *testing.T, dir string) string {
+		t.Helper()
+		archiveRoot := filepath.Join(dir, "archive")
+		localRoot := filepath.Join(dir, "local")
+		cfgPath := filepath.Join(dir, "config.yaml")
+		content := "" +
+			"server:\n" +
+			"  baseUrl: \"http://127.0.0.1:1\"\n" +
+			"  apiKey: \"0123456789abcdef0123456789abcdef\"\n" +
+			"agentId: \"test-agent\"\n" +
+			"ingest:\n" +
+			"  cardRoots: []\n" +
+			"  archiveRoot: " + strconv.Quote(archiveRoot) + "\n" +
+			"  localEditRoot: " + strconv.Quote(localRoot) + "\n" +
+			"pathMappings:\n" +
+			"  - workstationPath: " + strconv.Quote(archiveRoot) + "\n" +
+			"    containerPath: \"/storage/archive\"\n" +
+			"tray:\n" +
+			"  statusAddr: \"127.0.0.1:0\"\n" +
+			"selfUpdate:\n" +
+			"  enabled: false\n"
+		if err := os.WriteFile(cfgPath, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return cfgPath
+	}
+
+	t.Run("darwin backfills and notifies", func(t *testing.T) {
+		var notifyTitle, notifyMsg string
+		stubTrayDialog(t, func(_ context.Context, args ...string) (string, int, error) {
+			for i := 0; i+1 < len(args); i++ {
+				if args[i] == "-title" {
+					notifyTitle = args[i+1]
+				}
+				if args[i] == "-message" {
+					notifyMsg = args[i+1]
+				}
+			}
+			return "", dialogExitOK, nil
+		})
+		origGOOS := trayGOOS
+		trayGOOS = "darwin"
+		t.Cleanup(func() { trayGOOS = origGOOS })
+
+		dir := t.TempDir()
+		cfgPath := writeBaseConfig(t, dir)
+
+		_ = run([]string{"tray", "-config", cfgPath})
+		if stubTrayRunCalls.Load() != 1 {
+			t.Fatalf("trayRun calls = %d, want 1", stubTrayRunCalls.Load())
+		}
+
+		cfg, err := config.LoadUnexpanded(cfgPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(cfg.Ingest.CardRoots, []string{"/Volumes"}) {
+			t.Errorf("cardRoots = %q, want [/Volumes]", cfg.Ingest.CardRoots)
+		}
+		if _, err := os.Stat(filepath.Join(dir, cardRootsBackfillMarker)); err != nil {
+			t.Errorf("expected marker file: %v", err)
+		}
+		if notifyTitle == "" || !strings.Contains(notifyMsg, "/Volumes") || !strings.Contains(notifyMsg, "Card mount folders") {
+			t.Errorf("unexpected notification: title=%q msg=%q", notifyTitle, notifyMsg)
+		}
+	})
+
+	t.Run("failed patch does not stop tray from starting", func(t *testing.T) {
+		if os.Geteuid() == 0 {
+			t.Skip("root bypasses 0555 directory permissions")
+		}
+		var notifyCalls atomic.Int32
+		stubTrayDialog(t, func(_ context.Context, args ...string) (string, int, error) {
+			if slices.Contains(args, "notify") {
+				notifyCalls.Add(1)
+			}
+			return "", dialogExitOK, nil
+		})
+		origGOOS := trayGOOS
+		trayGOOS = "darwin"
+		t.Cleanup(func() { trayGOOS = origGOOS })
+
+		dir := t.TempDir()
+		cfgPath := writeBaseConfig(t, dir)
+		if err := os.Chmod(dir, 0o555); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
+
+		_ = run([]string{"tray", "-config", cfgPath})
+		if stubTrayRunCalls.Load() != 1 {
+			t.Fatalf("trayRun calls = %d, want 1; failed patch blocked tray startup", stubTrayRunCalls.Load())
+		}
+		if notifyCalls.Load() != 0 {
+			t.Errorf("notifyCalls = %d, want 0 when patch failed", notifyCalls.Load())
+		}
+	})
+
+	t.Run("failed marker write does not stop tray from starting", func(t *testing.T) {
+		if os.Geteuid() == 0 {
+			t.Skip("root bypasses 0555 directory permissions")
+		}
+		var notifyCalls atomic.Int32
+		stubTrayDialog(t, func(_ context.Context, args ...string) (string, int, error) {
+			if slices.Contains(args, "notify") {
+				notifyCalls.Add(1)
+			}
+			return "", dialogExitOK, nil
+		})
+		origGOOS := trayGOOS
+		trayGOOS = "darwin"
+		t.Cleanup(func() { trayGOOS = origGOOS })
+
+		targetDir := t.TempDir()
+		targetCfg := writeBaseConfig(t, targetDir)
+
+		linkDir := t.TempDir()
+		linkCfg := filepath.Join(linkDir, "config.yaml")
+		if err := os.Symlink(targetCfg, linkCfg); err != nil {
+			t.Fatal(err)
+		}
+		// Make linkDir read-only so config.Patch succeeds on targetDir/config.yaml
+		// while writing the marker in linkDir fails.
+		if err := os.Chmod(linkDir, 0o555); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(linkDir, 0o755) })
+
+		_ = run([]string{"tray", "-config", linkCfg})
+		if stubTrayRunCalls.Load() != 1 {
+			t.Fatalf("trayRun calls = %d, want 1; failed marker write blocked tray startup", stubTrayRunCalls.Load())
+		}
+		cfg, err := config.LoadUnexpanded(targetCfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(cfg.Ingest.CardRoots, []string{"/Volumes"}) {
+			t.Errorf("cardRoots = %q, want [/Volumes]", cfg.Ingest.CardRoots)
+		}
+		if notifyCalls.Load() != 1 {
+			t.Errorf("notifyCalls = %d, want 1 when patch succeeded", notifyCalls.Load())
+		}
+	})
 }
