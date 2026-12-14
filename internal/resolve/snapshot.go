@@ -13,6 +13,7 @@ import (
 	"sort"
 
 	"github.com/s3ntin3l8/branchdam-agent/internal/branchdam"
+	"github.com/s3ntin3l8/branchdam-agent/internal/nodeindex"
 )
 
 type snapshotMembershipKey struct {
@@ -146,23 +147,47 @@ func (s *Syncer) syncSnapshot(ctx context.Context, clips []TimelineClip) (Stats,
 				s.logger().Warn("resolve-sync: original clip path missing on workstation", "mediaFilePath", key.path)
 			}
 		}
-		rewritten, ok := rewritePath(s.PathRewrites, key.path)
-		if !ok {
-			stats.NoRewrite++
-			snapshot.Memberships = append(snapshot.Memberships, member)
-			continue
+		rewritten, hasRewrite := rewritePath(s.PathRewrites, key.path)
+
+		var nodeUUID string
+		var found bool
+		if s.Index != nil {
+			var err error
+			nodeUUID, found, err = s.Index.Resolve(key.path)
+			if err != nil {
+				return stats, fmt.Errorf("resolve: node index lookup %q: %w", key.path, err)
+			}
 		}
-		if s.Index == nil {
-			stats.Unresolved++
-			snapshot.Memberships = append(snapshot.Memberships, member)
-			continue
+		if !found && hasRewrite {
+			var fallback nodeindex.Resolver
+			if s.RewrittenIndex != nil {
+				fallback = s.RewrittenIndex
+			} else if _, isChain := s.Index.(nodeindex.Chain); !isChain {
+				// Preserve legacy single-resolver callers (e.g. unit tests)
+				// that pass a FileIndex-like Resolver as Index alone.
+				fallback = s.Index
+			}
+			if fallback != nil {
+				var err error
+				nodeUUID, found, err = fallback.Resolve(rewritten)
+				if err != nil {
+					return stats, fmt.Errorf("resolve: node index lookup %q: %w", rewritten, err)
+				}
+			}
 		}
-		nodeUUID, found, err := s.Index.Resolve(rewritten)
-		if err != nil {
-			return stats, fmt.Errorf("resolve: node index lookup %q: %w", rewritten, err)
+		if !found && s.ContentIndex != nil {
+			var err error
+			nodeUUID, found, err = s.ContentIndex.Resolve(key.path)
+			if err != nil {
+				return stats, fmt.Errorf("resolve: content hash lookup %q: %w", key.path, err)
+			}
 		}
 		if !found {
-			stats.Unresolved++
+			if !hasRewrite {
+				stats.NoRewrite++
+			} else {
+				stats.Unresolved++
+			}
 			snapshot.Memberships = append(snapshot.Memberships, member)
 			continue
 		}

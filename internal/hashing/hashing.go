@@ -26,6 +26,7 @@ package hashing
 
 import (
 	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"image"
@@ -33,6 +34,7 @@ import (
 
 	"github.com/cespare/xxhash/v2"
 	"github.com/corona10/goimagehash"
+	"github.com/zeebo/blake3"
 )
 
 // FastHashSampleSize is the per-region FastHash sample size (2MiB),
@@ -228,4 +230,14 @@ func (h *StreamingFastHasher) Sum() string {
 	binary.BigEndian.PutUint64(sizeBuf[:], uint64(h.size))
 	_, _ = hh.Write(sizeBuf[:])
 	return fmt.Sprintf("%016x", hh.Sum64())
+}
+
+// FullHash computes the lowercase hex BLAKE3-256 digest over r, matching
+// branchDAM's fullHash field.
+func FullHash(r io.Reader) (string, error) {
+	h := blake3.New()
+	if _, err := io.Copy(h, r); err != nil {
+		return "", fmt.Errorf("full hash: %w", err)
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
 }

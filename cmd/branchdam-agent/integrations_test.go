@@ -2,9 +2,12 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -12,6 +15,8 @@ import (
 	"github.com/s3ntin3l8/branchdam-agent/internal/applephotos"
 	"github.com/s3ntin3l8/branchdam-agent/internal/branchdam"
 	"github.com/s3ntin3l8/branchdam-agent/internal/config"
+	"github.com/s3ntin3l8/branchdam-agent/internal/hashing"
+	"github.com/s3ntin3l8/branchdam-agent/internal/queue"
 	"github.com/s3ntin3l8/branchdam-agent/internal/tray"
 )
 
@@ -61,9 +66,9 @@ func TestBuildIntegrationDepsLuminarReadiness(t *testing.T) {
 			true,
 		},
 		{
-			"enabled, live, no node index -- not ready",
+			"enabled, live, no node index -- ready",
 			config.IntegrationsConfig{Luminar: config.CatalogSyncConfig{Enabled: true, CatalogPath: "/c.db", DryRun: false}},
-			false,
+			true,
 		},
 		{
 			"enabled, live, with node index -- ready",
@@ -83,6 +88,175 @@ func TestBuildIntegrationDepsLuminarReadiness(t *testing.T) {
 				t.Errorf("registered = %v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestBuildIntegrationDepsResolveReadiness(t *testing.T) {
+	client := branchdam.New("http://localhost:8080", "0123456789abcdef0123456789abcdef")
+
+	cases := []struct {
+		name string
+		cfg  config.IntegrationsConfig
+		want bool
+	}{
+		{"disabled", config.IntegrationsConfig{}, false},
+		{
+			"enabled, explicit databaseUrl, live, no node index -- ready",
+			config.IntegrationsConfig{ResolveDB: config.ResolveDBConfig{Enabled: true, DatabaseURL: "file:/db?mode=ro", DryRun: false}},
+			true,
+		},
+		{
+			"enabled, auto-detect, live, no node index -- ready",
+			config.IntegrationsConfig{ResolveDB: config.ResolveDBConfig{Enabled: true, DryRun: false}},
+			true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			deps, _ := buildIntegrationDeps(config.Config{Integrations: tc.cfg}, client)
+			_, got := deps[tray.IntegrationResolveDB]
+			if got != tc.want {
+				t.Errorf("registered = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestLuminarSyncerQueueAndContentHashWithoutNodeIndex(t *testing.T) {
+	dir := t.TempDir()
+	mountDir := filepath.Join(dir, "masters")
+	if err := os.MkdirAll(mountDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	editPath := filepath.Join(mountDir, "DSC_0001_upscale.jpg")
+	if err := os.WriteFile(editPath, []byte("luminar exported jpg bytes"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open(editPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	editHash, err := hashing.FullHash(f)
+	_ = f.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Build a minimal Luminar catalog mounted at mountDir.
+	catalogPath := filepath.Join(dir, "catalog.db")
+	db, err := sql.Open("sqlite", "file:"+catalogPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mountJSON, _ := json.Marshal(struct {
+		Mount string `json:"kMountPointSerializationKey"`
+	}{Mount: mountDir})
+	for _, stmt := range []string{
+		`CREATE TABLE volumes (_id_int_64 INTEGER PRIMARY KEY, marked_to_delete_bool INTEGER NOT NULL DEFAULT 0, guid_wide_ch TEXT NOT NULL DEFAULT '', info_wide_ch TEXT NOT NULL DEFAULT '')`,
+		`CREATE TABLE paths (_id_int_64 INTEGER PRIMARY KEY, marked_to_delete_bool INTEGER NOT NULL DEFAULT 0, volume_id_int_64 INTEGER NOT NULL, path_wide_ch TEXT NOT NULL)`,
+		`CREATE TABLE images (_id_int_64 INTEGER PRIMARY KEY, guid_wide_ch TEXT NOT NULL UNIQUE, path_wide_ch TEXT NOT NULL, creation_date_int_64 INTEGER NOT NULL DEFAULT 0, marked_to_delete_bool INTEGER NOT NULL DEFAULT 0, deleted_at_int_64 INTEGER NOT NULL DEFAULT 0)`,
+		`CREATE TABLE paths_images (_key_id_int_64 INTEGER NOT NULL, _val_id_int_64 INTEGER NOT NULL, PRIMARY KEY (_key_id_int_64, _val_id_int_64))`,
+		`CREATE TABLE image_user_attributes (_id_int_64 INTEGER PRIMARY KEY, _out_id_int_64 INTEGER NOT NULL UNIQUE, trash_bool INTEGER NOT NULL DEFAULT 0)`,
+		`CREATE TABLE image_exiv_attributes (_id_int_64 INTEGER PRIMARY KEY, _out_id_int_64 INTEGER NOT NULL UNIQUE, camera_model_wide_ch TEXT, date_time_int_64 INTEGER NOT NULL DEFAULT 0)`,
+		`INSERT INTO volumes (_id_int_64, guid_wide_ch, info_wide_ch) VALUES (1, 'v1', '` + string(mountJSON) + `')`,
+		`INSERT INTO paths (_id_int_64, volume_id_int_64, path_wide_ch) VALUES (10, 1, '')`,
+		`INSERT INTO images (_id_int_64, guid_wide_ch, path_wide_ch) VALUES (1, 'g1', 'DSC_0001.NEF')`,
+		`INSERT INTO images (_id_int_64, guid_wide_ch, path_wide_ch) VALUES (2, 'g2', 'DSC_0001_upscale.jpg')`,
+		`INSERT INTO paths_images (_key_id_int_64, _val_id_int_64) VALUES (10, 1)`,
+		`INSERT INTO paths_images (_key_id_int_64, _val_id_int_64) VALUES (10, 2)`,
+	} {
+		if _, err := db.Exec(stmt); err != nil {
+			t.Fatalf("exec %q: %v", stmt, err)
+		}
+	}
+	_ = db.Close()
+
+	// Seed queue.db with the source scratch copy (unknown to any JSON file).
+	const sourceUUID = "0198f2c1-2e3a-7c9e-8b1a-000000000111"
+	const editUUID = "0198f2c1-2e3a-7c9e-8b1a-000000000222"
+	queuePath := filepath.Join(dir, "queue.db")
+	qStore, err := queue.Open(queuePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if err := qStore.InsertPending(ctx, queue.NewRecord{
+		NodeUUID:   sourceUUID,
+		Kind:       queue.KindMedia,
+		SourcePath: "/card/DCIM/DSC_0001.NEF",
+		LocalPath:  filepath.Join(mountDir, "DSC_0001.NEF"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := qStore.MarkNodeCreatedSubmitted(ctx, sourceUUID, "evt-src", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	_ = qStore.Close()
+
+	var gotPayload branchdam.EdgeAttachedPayload
+	var checkCalls int
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1/agent/check-content", func(w http.ResponseWriter, r *http.Request) {
+		checkCalls++
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Query().Get("fullHash") == editHash {
+			_ = json.NewEncoder(w).Encode(branchdam.ContentCheckResult{
+				Found:          true,
+				NodeUUID:       editUUID,
+				LifecycleState: "ACTIVE",
+			})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(branchdam.ContentCheckResult{Found: false})
+	})
+	mux.HandleFunc("/api/v1/agent/events", func(w http.ResponseWriter, r *http.Request) {
+		var env branchdam.EventEnvelope
+		if err := json.NewDecoder(r.Body).Decode(&env); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		if err := json.Unmarshal([]byte(env.Payload), &gotPayload); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusAccepted)
+		_, _ = w.Write([]byte(`{"eventId":"evt-edge"}`))
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	cfg := config.Config{
+		AgentID: "test-agent",
+		Offline: config.OfflineConfig{QueueDBPath: queuePath},
+		Integrations: config.IntegrationsConfig{
+			Luminar: config.CatalogSyncConfig{
+				Enabled:     true,
+				CatalogPath: catalogPath,
+				DryRun:      false,
+			},
+		},
+	}
+	deps, _ := buildIntegrationDeps(cfg, branchdam.New(srv.URL, "0123456789abcdef0123456789abcdef"))
+	syncer, ok := deps[tray.IntegrationLuminar]
+	if !ok {
+		t.Fatal("Luminar integration did not register with nodeIndexPath unset")
+	}
+
+	summary, err := syncer.Sync(ctx)
+	if err != nil {
+		t.Fatalf("Sync: %v", err)
+	}
+	if summary.Emitted != 1 || summary.Skipped != 0 || summary.Errors != 0 {
+		t.Fatalf("summary = %+v, want Emitted=1 Skipped=0 Errors=0", summary)
+	}
+	if checkCalls != 1 {
+		t.Errorf("check-content calls = %d, want 1 (only the edit output)", checkCalls)
+	}
+	if gotPayload.SourceNodeUUID != sourceUUID || gotPayload.TargetNodeUUID != editUUID {
+		t.Errorf("emitted edge = (%q -> %q), want (%q -> %q)",
+			gotPayload.SourceNodeUUID, gotPayload.TargetNodeUUID, sourceUUID, editUUID)
 	}
 }
 
@@ -450,5 +624,84 @@ func TestApplePhotosSummaryAccountsEveryBucket(t *testing.T) {
 	}
 	if sum.PairsFound != 105 || sum.Emitted != 19 || sum.Errors != 21 || !sum.DryRun {
 		t.Errorf("summary = %+v", sum)
+	}
+}
+
+func TestBuildNodeResolverDegradesGracefullyWhenQueueDBUnavailable(t *testing.T) {
+	dir := t.TempDir()
+	jsonPath := filepath.Join(dir, "node-index.json")
+	if err := os.WriteFile(jsonPath, []byte(`{"/legacy/clip.mov": "uuid-legacy"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	dirAsDB := filepath.Join(dir, "dir-as-db")
+	if err := os.Mkdir(dirAsDB, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	regularFile := filepath.Join(dir, "not-a-dir")
+	if err := os.WriteFile(regularFile, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	statErrDB := filepath.Join(regularFile, "queue.db")
+
+	validDB := filepath.Join(dir, "valid-queue.db")
+	qStore, err := queue.Open(validDB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if err := qStore.InsertPending(ctx, queue.NewRecord{
+		NodeUUID:   "uuid-queue",
+		Kind:       queue.KindMedia,
+		SourcePath: "/card/clip.mov",
+		LocalPath:  "/scratch/clip.mov",
+		SizeBytes:  10,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := qStore.MarkNodeCreatedSubmitted(ctx, "uuid-queue", "evt-1", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := qStore.MarkArchiveCopyDone(ctx, "uuid-queue"); err != nil {
+		t.Fatal(err)
+	}
+	if err := qStore.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	cases := []struct {
+		name        string
+		queueDBPath string
+		wantQueue   bool
+	}{
+		{name: "db missing", queueDBPath: filepath.Join(dir, "missing.db"), wantQueue: false},
+		{name: "db unopenable directory", queueDBPath: dirAsDB, wantQueue: false},
+		{name: "db stat error ENOTDIR", queueDBPath: statErrDB, wantQueue: false},
+		{name: "db openable", queueDBPath: validDB, wantQueue: true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fastIdx, fileIdx, _, closeFn, err := buildNodeResolver(ctx, tc.queueDBPath, jsonPath, nil)
+			if err != nil {
+				t.Fatalf("buildNodeResolver error = %v, want nil", err)
+			}
+			defer closeFn()
+
+			if fileIdx == nil {
+				t.Fatal("fileIdx = nil, want non-nil")
+			}
+			if uuid, ok, err := fastIdx.Resolve("/legacy/clip.mov"); err != nil || !ok || uuid != "uuid-legacy" {
+				t.Fatalf("Resolve JSON hit = (%q, %v, %v), want (uuid-legacy, true, nil)", uuid, ok, err)
+			}
+			uuid, ok, err := fastIdx.Resolve("/scratch/clip.mov")
+			if err != nil {
+				t.Fatalf("Resolve queue path err = %v", err)
+			}
+			if ok != tc.wantQueue || (tc.wantQueue && uuid != "uuid-queue") {
+				t.Fatalf("Resolve queue path = (%q, %v), want ok=%v", uuid, ok, tc.wantQueue)
+			}
+		})
 	}
 }

@@ -2,8 +2,11 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
+	"os"
 	"runtime"
 	"strings"
 	"time"
@@ -13,6 +16,7 @@ import (
 	"github.com/s3ntin3l8/branchdam-agent/internal/config"
 	"github.com/s3ntin3l8/branchdam-agent/internal/luminar"
 	"github.com/s3ntin3l8/branchdam-agent/internal/nodeindex"
+	"github.com/s3ntin3l8/branchdam-agent/internal/queue"
 	"github.com/s3ntin3l8/branchdam-agent/internal/resolve"
 	"github.com/s3ntin3l8/branchdam-agent/internal/tray"
 )
@@ -148,28 +152,24 @@ var integrationBuilders = []IntegrationBuilder{
 		},
 		Ready: func(cfg config.Config) bool {
 			l := cfg.Integrations.Luminar
-			if !l.Enabled || l.CatalogPath == "" {
-				return false
-			}
-			// A real (non-dry-run) sync needs the node index to resolve
-			// either endpoint at all -- without it every candidate pair
-			// is unconditionally skipped, which is a worse failure mode
-			// than simply not registering the syncer in the first place.
-			if !l.DryRun && cfg.Integrations.NodeIndexPath == "" {
-				return false
-			}
-			return true
+			return l.Enabled && l.CatalogPath != ""
 		},
 		New: func(cfg config.Config, client *branchdam.Client) tray.IntegrationSyncer {
 			l := cfg.Integrations.Luminar
 			var edgeClient luminar.EdgeAttacher
-			if !l.DryRun {
+			if !l.DryRun && client != nil {
 				edgeClient = client
+			}
+			var checker nodeindex.ContentChecker
+			if client != nil {
+				checker = client
 			}
 			return &luminarSyncer{
 				client:        edgeClient,
+				checker:       checker,
 				agentID:       cfg.AgentID,
 				catalogPath:   l.CatalogPath,
+				queueDBPath:   cfg.QueueDBPath(),
 				nodeIndexPath: cfg.Integrations.NodeIndexPath,
 				dryRun:        l.DryRun,
 				timeout:       time.Duration(l.TimeoutSecsOrDefault()) * time.Second,
@@ -201,20 +201,7 @@ var integrationBuilders = []IntegrationBuilder{
 		},
 		DatabaseURL: true,
 		Ready: func(cfg config.Config) bool {
-			r := cfg.Integrations.ResolveDB
-			if !r.Enabled {
-				return false
-			}
-			// A real (non-dry-run) sync with an explicit DatabaseURL
-			// needs the node index to resolve paths at all — without
-			// it every candidate is unconditionally skipped. Auto-detect
-			// mode (empty DatabaseURL) handles missing node index
-			// gracefully via emptyNodeIndex{}, so we only gate on
-			// NodeIndexPath when the URL is explicitly configured.
-			if r.DatabaseURL != "" && !r.DryRun && cfg.Integrations.NodeIndexPath == "" {
-				return false
-			}
-			return true
+			return cfg.Integrations.ResolveDB.Enabled
 		},
 		New: func(cfg config.Config, client *branchdam.Client) tray.IntegrationSyncer {
 			r := cfg.Integrations.ResolveDB
@@ -237,6 +224,10 @@ var integrationBuilders = []IntegrationBuilder{
 				vEmitter = client
 				snapshotClient = client
 			}
+			var checker nodeindex.ContentChecker
+			if client != nil {
+				checker = client
+			}
 			rewrites := make([]resolve.PathRewrite, len(r.PathRewrites))
 			for i, rw := range r.PathRewrites {
 				rewrites[i] = resolve.PathRewrite{From: rw.From, To: rw.To}
@@ -244,10 +235,12 @@ var integrationBuilders = []IntegrationBuilder{
 			return &resolveDBSyncer{
 				useSnapshot:    true,
 				client:         edgeClient,
+				checker:        checker,
 				virtualEmitter: vEmitter,
 				snapshotClient: snapshotClient,
 				agentID:        cfg.AgentID,
 				databaseURL:    databaseURL,
+				queueDBPath:    cfg.QueueDBPath(),
 				nodeIndexPath:  cfg.Integrations.NodeIndexPath,
 				dryRun:         r.DryRun,
 				pathRewrites:   rewrites,
@@ -462,8 +455,10 @@ func buildIntegrationDeps(cfg config.Config, client *branchdam.Client) (map[tray
 // mirroring runLuminarSyncCmd's own `var client luminar.EdgeAttacher` treatment.
 type luminarSyncer struct {
 	client        luminar.EdgeAttacher
+	checker       nodeindex.ContentChecker
 	agentID       string
 	catalogPath   string
+	queueDBPath   string
 	nodeIndexPath string
 	dryRun        bool
 	timeout       time.Duration
@@ -479,25 +474,15 @@ func (s *luminarSyncer) Sync(ctx context.Context) (tray.SyncSummary, error) {
 	}
 	defer func() { _ = catalog.Close() }()
 
-	// A dry run needs no node index at all -- every candidate simply
-	// can't resolve, which the summary's Skipped count already conveys.
-	// buildIntegrationDeps' Ready check requires a node index for a real
-	// (non-dry-run) sync, but a dry run must stay usable even before an
-	// operator has generated one.
-	var index nodeindex.Resolver
-	if s.nodeIndexPath != "" {
-		idx, err := nodeindex.Load(s.nodeIndexPath)
-		if err != nil {
-			return tray.SyncSummary{DryRun: s.dryRun}, err
-		}
-		index = idx
-	} else {
-		index = emptyNodeIndex{}
+	fastIdx, _, contentIdx, closeResolver, err := buildNodeResolver(ctx, s.queueDBPath, s.nodeIndexPath, s.checker)
+	if err != nil {
+		return tray.SyncSummary{DryRun: s.dryRun}, err
 	}
+	defer closeResolver()
 
 	syncer := &luminar.Syncer{
 		Catalog: catalog,
-		Index:   index,
+		Index:   nodeindex.Chain{fastIdx, contentIdx},
 		Client:  s.client,
 		AgentID: s.agentID,
 		DryRun:  s.dryRun,
@@ -576,13 +561,61 @@ func applePhotosSummary(st applephotos.Stats, dryRun bool) tray.SyncSummary {
 	}
 }
 
-// emptyNodeIndex is nodeindex.Resolver's zero-entry implementation, used
-// when a dry run is requested with no nodeIndexPath configured yet --
-// every path simply fails to resolve (ok=false), which PairDerivatives'
-// caller already treats as an ordinary, logged skip, never an error.
-type emptyNodeIndex struct{}
+// buildNodeResolver constructs the per-pass resolvers:
+//   - fastIndex: queue.db followed by optional JSON FileIndex
+//   - fileIdx: the loaded JSON FileIndex alone (so Resolve can fall back to it
+//     on rewritten server paths before paying content-hash I/O)
+//   - contentIdx: optional ContentHashResolver (nil when checker is nil)
+func buildNodeResolver(ctx context.Context, queueDBPath, nodeIndexPath string, checker nodeindex.ContentChecker) (fastIndex nodeindex.Resolver, fileIdx nodeindex.Resolver, contentIdx nodeindex.Resolver, closeFn func(), err error) {
+	var qStore *queue.Store
+	closeFn = func() {
+		if qStore != nil {
+			_ = qStore.Close()
+		}
+	}
 
-func (emptyNodeIndex) Resolve(_ string) (string, bool, error) { return "", false, nil }
+	var chain nodeindex.Chain
+	if qRes, store := openQueueResolver(ctx, queueDBPath); qRes != nil {
+		qStore = store
+		chain = append(chain, qRes)
+	}
+	if nodeIndexPath != "" {
+		idx, loadErr := nodeindex.Load(nodeIndexPath)
+		if loadErr != nil {
+			closeFn()
+			return nil, nil, nil, func() {}, loadErr
+		}
+		fileIdx = idx
+		chain = append(chain, idx)
+	}
+	if checker != nil {
+		contentIdx = nodeindex.NewContentHashResolver(ctx, checker)
+	}
+	return chain, fileIdx, contentIdx, closeFn, nil
+}
+
+// openQueueResolver opens queueDBPath read-only and wraps it in a QueueResolver,
+// degrading to (nil, nil) on missing, unreadable, or un-stat-able paths so
+// JSON-index and content-hash resolution remain available.
+func openQueueResolver(ctx context.Context, queueDBPath string) (nodeindex.Resolver, *queue.Store) {
+	if queueDBPath == "" {
+		return nil, nil
+	}
+	if _, statErr := os.Stat(queueDBPath); statErr != nil {
+		if !errors.Is(statErr, fs.ErrNotExist) {
+			slog.Warn("nodeindex: stat queue.db failed; continuing without queue resolver",
+				"path", queueDBPath, "err", statErr)
+		}
+		return nil, nil
+	}
+	qStore, openErr := queue.OpenReadOnly(queueDBPath)
+	if openErr != nil {
+		slog.Warn("nodeindex: open queue.db read-only failed; continuing without queue resolver",
+			"path", queueDBPath, "err", openErr)
+		return nil, nil
+	}
+	return nodeindex.NewQueueResolver(ctx, qStore), qStore
+}
 
 // resolveDBSyncer implements tray.IntegrationSyncer over internal/resolve --
 // the concrete wiring cmd/branchdam-agent owns, matching luminarSyncer's own
@@ -597,10 +630,12 @@ func (emptyNodeIndex) Resolve(_ string) (string, bool, error) { return "", false
 type resolveDBSyncer struct {
 	useSnapshot    bool
 	client         resolve.EdgeAttacher
+	checker        nodeindex.ContentChecker
 	virtualEmitter resolve.VirtualNodeEmitter
 	snapshotClient resolve.SnapshotSubmitter
 	agentID        string
 	databaseURL    string
+	queueDBPath    string
 	nodeIndexPath  string
 	dryRun         bool
 	pathRewrites   []resolve.PathRewrite
@@ -651,22 +686,17 @@ func (s *resolveDBSyncer) Sync(ctx context.Context) (tray.SyncSummary, error) {
 	}
 	defer func() { _ = db.Close() }()
 
-	// A dry run needs no node index at all -- every candidate simply
-	// can't resolve, which the summary's Skipped count already conveys.
-	var index nodeindex.Resolver
-	if s.nodeIndexPath != "" {
-		idx, err := nodeindex.Load(s.nodeIndexPath)
-		if err != nil {
-			return tray.SyncSummary{DryRun: s.dryRun}, err
-		}
-		index = idx
-	} else {
-		index = emptyNodeIndex{}
+	fastIdx, fileIdx, contentIdx, closeResolver, err := buildNodeResolver(ctx, s.queueDBPath, s.nodeIndexPath, s.checker)
+	if err != nil {
+		return tray.SyncSummary{DryRun: s.dryRun}, err
 	}
+	defer closeResolver()
 
 	syncer := &resolve.Syncer{
 		DB:              db,
-		Index:           index,
+		Index:           fastIdx,
+		RewrittenIndex:  fileIdx,
+		ContentIndex:    contentIdx,
 		Client:          s.client,
 		VirtualEmitter:  s.virtualEmitter,
 		SnapshotClient:  s.snapshotClient,

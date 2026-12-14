@@ -297,10 +297,13 @@ go run ./cmd/branchdam-agent luminar-sync -catalog /path/to/catalog.luminarneo -
 go run ./cmd/branchdam-agent luminar-sync -config config.yaml -catalog /path/to/catalog.luminarneo -node-index node-index.json
 ```
 
-`node-index.json` maps absolute file paths to the `nodeUuid`s they were ingested as -- see
-[`internal/nodeindex`](internal/nodeindex/nodeindex.go)'s doc comment for why this exists (no
-agent-reachable lookup-by-path endpoint on branchDAM yet) and
-[`docs/luminar-catalog.md`](docs/luminar-catalog.md) for the node-resolution scope decision.
+`node-index.json` (`integrations.nodeIndexPath`) is optional for tray
+integrations — the tray resolves paths automatically from `queue.db`,
+optional `nodeIndexPath`, and then BLAKE3 content hashing via
+`check-content`. (The standalone `luminar-sync` CLI still requires
+`-node-index` or `integrations.nodeIndexPath`.) See
+[`internal/nodeindex`](internal/nodeindex/nodeindex.go)'s doc comment
+and [`docs/luminar-catalog.md`](docs/luminar-catalog.md).
 
 **Config fallback.** `-catalog` and `-node-index` fall back to `integrations.luminar.catalogPath`
 and `integrations.nodeIndexPath` in config when the flag isn't passed at all, so a config the tray
