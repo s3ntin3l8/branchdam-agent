@@ -620,6 +620,14 @@ type Runner struct {
 	// SetOnSuccessfulHandshake swap.
 	onSuccessfulHandshake atomic.Pointer[func(time.Time) error]
 
+	// onSuccessfulSync is invoked after every TriggerSync pass that
+	// actually ran (ran == true) and returned no error, with the
+	// integration ID and just-stamped summary.At. Wired by runTrayCmd to
+	// internal/runtime.Save so the periodic scheduler does not re-run a
+	// recent sync on every tray restart. Same non-blocking/panic-safe
+	// contract as onSuccessfulHandshake above.
+	onSuccessfulSync atomic.Pointer[func(IntegrationID, time.Time) error]
+
 	// syncers is nil-able per ID (issue #57), same contract as drainer/
 	// pruner above: an absent entry is "not configured" -- disabled, or
 	// enabled but missing a required config field -- never an error. Set
@@ -1601,6 +1609,15 @@ func (r *Runner) SetOnSuccessfulHandshake(cb func(t time.Time) error) {
 	r.onSuccessfulHandshake.Store(&cb)
 }
 
+// SetOnSuccessfulSync registers a callback invoked after every
+// TriggerSync pass that ran (ran == true) and returned no error, with the
+// integration ID and just-stamped summary.At. Errors are logged at WARN
+// level and recovered panics at ERROR level, never propagating to or
+// failing the sync pass.
+func (r *Runner) SetOnSuccessfulSync(cb func(id IntegrationID, t time.Time) error) {
+	r.onSuccessfulSync.Store(&cb)
+}
+
 // SetPauseUploadOnMetered sets whether queue drain and streaming upload
 // operations should be deferred when connected to a metered network.
 func (r *Runner) SetPauseUploadOnMetered(v bool) {
@@ -1956,6 +1973,22 @@ func (r *Runner) TriggerSync(ctx context.Context, id IntegrationID) (summary Syn
 	stamped := summary
 	r.lastSync[id] = &stamped
 	r.mu.Unlock()
+
+	cbPtr := r.onSuccessfulSync.Load()
+	if err == nil && cbPtr != nil {
+		if cb := *cbPtr; cb != nil {
+			func() {
+				defer func() {
+					if rec := recover(); rec != nil {
+						slog.Error("onSuccessfulSync callback panicked; runtime state will not be persisted this pass", "integration", id, "panic", rec)
+					}
+				}()
+				if saveErr := cb(id, summary.At); saveErr != nil {
+					slog.Warn("runtime state save failed; the last-sync signal will not survive the next restart", "integration", id, "err", saveErr)
+				}
+			}()
+		}
+	}
 
 	// Resolve's confirmed scope is saved inside the syncer after the
 	// server transaction succeeds. The runner stores only this summary;

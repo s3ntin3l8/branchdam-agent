@@ -786,3 +786,194 @@ func TestResolveDBSyncerScopeRetirementHandshake(t *testing.T) {
 		t.Fatalf("failed switch advanced scope: previous=%q saves=%+v", syncer.previousScopeID, savedScopes)
 	}
 }
+
+type stubSyncer struct {
+	summary tray.SyncSummary
+	err     error
+}
+
+func (s *stubSyncer) Sync(_ context.Context) (tray.SyncSummary, error) {
+	return s.summary, s.err
+}
+
+func TestWireRuntimeStateWithOpsSyncStampWiring(t *testing.T) {
+	t.Run("seeds map and writes on success only", func(t *testing.T) {
+		prior := time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC)
+		rtPath := filepath.Join(t.TempDir(), "runtime.json")
+		if err := runtimeState.Save(rtPath, runtimeState.State{
+			IntegrationLastSyncAt: map[string]time.Time{"applephotos": prior},
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		r := tray.NewRunner(&fakeIngester{}, nil, "")
+		r.SetIntegrationSyncers(map[tray.IntegrationID]tray.IntegrationSyncer{
+			tray.IntegrationApplePhotos: &stubSyncer{summary: tray.SyncSummary{Emitted: 1}},
+			tray.IntegrationLuminar:     &stubSyncer{err: errors.New("catalog missing")},
+		})
+
+		ops := runtimeStateOps{
+			Path: func() (string, error) { return rtPath, nil },
+			Load: runtimeState.Load,
+			Save: runtimeState.Save,
+		}
+		seeded := wireRuntimeStateWithOps(r, ops)
+		if got := seeded[string(tray.IntegrationApplePhotos)]; !got.Equal(prior) {
+			t.Fatalf("seeded[applephotos] = %v, want %v", got, prior)
+		}
+
+		// Failing pass must NOT overwrite the stored stamp.
+		if sum, ran := r.TriggerSync(t.Context(), tray.IntegrationLuminar); !ran || sum.Err == nil {
+			t.Fatalf("expected luminar pass to run and fail, got (%+v, %v)", sum, ran)
+		}
+		// Unregistered ID (ran=false) must NOT write.
+		if _, ran := r.TriggerSync(t.Context(), tray.IntegrationResolveDB); ran {
+			t.Fatal("expected resolve pass to report ran=false")
+		}
+		st, err := runtimeState.Load(rtPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := st.IntegrationLastSyncAt[string(tray.IntegrationLuminar)]; ok {
+			t.Error("failed luminar pass must not persist a sync stamp")
+		}
+		if !st.IntegrationLastSyncAt[string(tray.IntegrationApplePhotos)].Equal(prior) {
+			t.Errorf("applephotos stamp changed unexpectedly: %v", st.IntegrationLastSyncAt[string(tray.IntegrationApplePhotos)])
+		}
+
+		// Successful pass writes the new stamp.
+		sum, ran := r.TriggerSync(t.Context(), tray.IntegrationApplePhotos)
+		if !ran || sum.Err != nil {
+			t.Fatalf("expected applephotos pass to succeed, got (%+v, %v)", sum, ran)
+		}
+		st, err = runtimeState.Load(rtPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := st.IntegrationLastSyncAt[string(tray.IntegrationApplePhotos)]; !got.Equal(sum.At) {
+			t.Errorf("persisted applephotos stamp = %v, want %v", got, sum.At)
+		}
+	})
+
+	t.Run("load error installs no sync writer", func(t *testing.T) {
+		r := tray.NewRunner(&fakeIngester{}, nil, "")
+		r.SetIntegrationSyncers(map[tray.IntegrationID]tray.IntegrationSyncer{
+			tray.IntegrationApplePhotos: &stubSyncer{summary: tray.SyncSummary{Emitted: 1}},
+		})
+		seeded := wireRuntimeStateWithOps(r, runtimeStateOps{
+			Path: func() (string, error) { return "/some/path/runtime.json", nil },
+			Load: func(string) (runtimeState.State, error) { return runtimeState.State{}, errors.New("permission denied") },
+			Save: func(string, runtimeState.State) error {
+				t.Fatal("Save must NOT be called when Load errored")
+				return nil
+			},
+		})
+		if seeded != nil {
+			t.Errorf("seeded = %v, want nil on Load error", seeded)
+		}
+		if sum, ran := r.TriggerSync(t.Context(), tray.IntegrationApplePhotos); !ran || sum.Err != nil {
+			t.Fatalf("TriggerSync = (%+v, %v), want ran=true, err=nil", sum, ran)
+		}
+	})
+
+	t.Run("save failure does not fail sync pass", func(t *testing.T) {
+		r := tray.NewRunner(&fakeIngester{}, nil, "")
+		r.SetIntegrationSyncers(map[tray.IntegrationID]tray.IntegrationSyncer{
+			tray.IntegrationApplePhotos: &stubSyncer{summary: tray.SyncSummary{Emitted: 1}},
+		})
+		wireRuntimeStateWithOps(r, runtimeStateOps{
+			Path: func() (string, error) { return "/some/path/runtime.json", nil },
+			Load: func(string) (runtimeState.State, error) { return runtimeState.State{}, nil },
+			Save: func(string, runtimeState.State) error { return errors.New("disk full") },
+		})
+		if sum, ran := r.TriggerSync(t.Context(), tray.IntegrationApplePhotos); !ran || sum.Err != nil {
+			t.Fatalf("TriggerSync = (%+v, %v), want ran=true, err=nil even when Save fails", sum, ran)
+		}
+	})
+}
+
+func TestStoredSyncStampSurvivesHandshakeAndResolveSaves(t *testing.T) {
+	rtPath := filepath.Join(t.TempDir(), "runtime.json")
+	r := tray.NewRunner(&fakeIngester{}, nil, "")
+	r.SetIntegrationSyncers(map[tray.IntegrationID]tray.IntegrationSyncer{
+		tray.IntegrationApplePhotos: &stubSyncer{summary: tray.SyncSummary{Emitted: 1}},
+		tray.IntegrationLuminar:     &stubSyncer{summary: tray.SyncSummary{Emitted: 2}},
+	})
+	ops := runtimeStateOps{
+		Path: func() (string, error) { return rtPath, nil },
+		Load: runtimeState.Load,
+		Save: runtimeState.Save,
+	}
+	wireRuntimeStateWithOps(r, ops)
+
+	// 1. TriggerSync writes applephotos stamp.
+	appleSum, ran := r.TriggerSync(t.Context(), tray.IntegrationApplePhotos)
+	if !ran || appleSum.Err != nil {
+		t.Fatalf("applephotos TriggerSync = (%+v, %v)", appleSum, ran)
+	}
+
+	// 2. Later handshake save must preserve applephotos stamp.
+	hsAt := time.Date(2026, 12, 14, 11, 0, 0, 0, time.UTC)
+	r.SetQueueDeps(nil, &fakeDrainer{summary: tray.DrainSummary{At: hsAt, HandshakeOK: true, LastHandshakeAt: hsAt}}, nil)
+	r.TriggerDrain(t.Context())
+
+	st, err := runtimeState.Load(rtPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !st.LastHandshakeAt.Equal(hsAt) {
+		t.Errorf("LastHandshakeAt = %v, want %v", st.LastHandshakeAt, hsAt)
+	}
+	if !st.IntegrationLastSyncAt["applephotos"].Equal(appleSum.At) {
+		t.Errorf("applephotos stamp lost after handshake save: %v", st.IntegrationLastSyncAt)
+	}
+
+	// 3. Later Resolve membership save must preserve applephotos stamp and LastHandshakeAt.
+	if err := wireResolveSyncCallback(rtPath)([]tray.SyncMembershipEntry{{MediaPath: "/a.mp4", TimelineID: "tl-1"}}); err != nil {
+		t.Fatal(err)
+	}
+	st, err = runtimeState.Load(rtPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !st.IntegrationLastSyncAt["applephotos"].Equal(appleSum.At) {
+		t.Errorf("applephotos stamp lost after Resolve membership save: %v", st.IntegrationLastSyncAt)
+	}
+	if len(st.ResolveEmittedMemberships) != 1 || !st.LastHandshakeAt.Equal(hsAt) {
+		t.Errorf("Resolve/handshake state lost: %+v", st)
+	}
+
+	// 4. Later Resolve scope save must preserve applephotos stamp and LastHandshakeAt.
+	if err := wireResolveScopeCallback(rtPath)("scope-abc"); err != nil {
+		t.Fatal(err)
+	}
+	st, err = runtimeState.Load(rtPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !st.IntegrationLastSyncAt["applephotos"].Equal(appleSum.At) {
+		t.Errorf("applephotos stamp lost after Resolve scope save: %v", st.IntegrationLastSyncAt)
+	}
+	if st.ResolveScopeID != "scope-abc" || !st.LastHandshakeAt.Equal(hsAt) {
+		t.Errorf("Resolve scope/handshake state lost: %+v", st)
+	}
+
+	// 5. Subsequent luminar sync must preserve applephotos, handshake, and Resolve scope.
+	lumSum, ran := r.TriggerSync(t.Context(), tray.IntegrationLuminar)
+	if !ran || lumSum.Err != nil {
+		t.Fatalf("luminar TriggerSync = (%+v, %v)", lumSum, ran)
+	}
+	st, err = runtimeState.Load(rtPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !st.IntegrationLastSyncAt["applephotos"].Equal(appleSum.At) {
+		t.Errorf("applephotos stamp lost after luminar sync: %v", st.IntegrationLastSyncAt)
+	}
+	if !st.IntegrationLastSyncAt["luminar"].Equal(lumSum.At) {
+		t.Errorf("luminar stamp = %v, want %v", st.IntegrationLastSyncAt["luminar"], lumSum.At)
+	}
+	if st.ResolveScopeID != "scope-abc" || !st.LastHandshakeAt.Equal(hsAt) {
+		t.Errorf("prior state lost after luminar sync: %+v", st)
+	}
+}

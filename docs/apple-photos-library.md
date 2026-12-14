@@ -242,7 +242,10 @@ tray. A dry run still calls `check-content`, and only skips posting edges.
 Each pass hashes every edited photo and Live Photo pair, so the defaults are longer than the
 catalog readers': one pass a day (`syncIntervalMinutes: 0` → 1440) and a 30-minute timeout
 (`timeoutSecs: 0` → 1800). The library is opened per pass, so a missing Full Disk Access grant
-shows up as that pass's error in the tray's status.
+shows up as that pass's error in the tray's status. The tray persists each integration's last
+successful sync timestamp in its runtime state file (`runtime.json`), so restarting the tray,
+logging in, or self-updating does not immediately re-run a recent pass; failed, timed-out, or
+cancelled passes do not update the stamp and retry after the next startup.
 
 Off macOS the integration never registers a syncer, even when enabled, and Settings says it is
 unavailable. A scheduled pass is bounded only by its own `timeoutSecs` (the timer's outer bound is

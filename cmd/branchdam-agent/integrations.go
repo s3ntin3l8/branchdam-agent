@@ -791,10 +791,17 @@ func (s *resolveDBSyncer) Sync(ctx context.Context) (tray.SyncSummary, error) {
 // traced through and rejected: that ordering is what WOULD introduce a
 // back-to-back re-fire the moment a long pass finishes, since elapsed
 // time would already exceed interval() by the time the next check runs.
-func startPeriodicVar(ctx context.Context, checkInterval time.Duration, interval func() time.Duration, timeout time.Duration, fn func(context.Context)) {
+// initialLast seeds the last-pass time from persisted runtime state so
+// restarting the tray does not immediately re-run a recent pass; zero or
+// future stamps (e.g. after a clock change) are ignored so the first pass
+// runs after checkInterval.
+func startPeriodicVar(ctx context.Context, checkInterval time.Duration, interval func() time.Duration, timeout time.Duration, initialLast time.Time, fn func(context.Context)) {
 	timer := time.NewTimer(checkInterval)
 	defer timer.Stop()
 	var last time.Time
+	if !initialLast.IsZero() && !initialLast.After(time.Now()) {
+		last = initialLast
+	}
 	for {
 		select {
 		case <-ctx.Done():

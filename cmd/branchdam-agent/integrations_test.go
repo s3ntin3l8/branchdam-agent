@@ -390,7 +390,7 @@ func TestStartPeriodicVarReReadsInterval(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	go startPeriodicVar(ctx, 10*time.Millisecond, getInterval, time.Second, func(_ context.Context) {
+	go startPeriodicVar(ctx, 10*time.Millisecond, getInterval, time.Second, time.Time{}, func(_ context.Context) {
 		select {
 		case calls <- struct{}{}:
 		default:
@@ -436,7 +436,7 @@ func TestStartPeriodicVarNoBackToBackAfterLongPass(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	go startPeriodicVar(ctx, 10*time.Millisecond, func() time.Duration { return iv }, time.Second, func(_ context.Context) {
+	go startPeriodicVar(ctx, 10*time.Millisecond, func() time.Duration { return iv }, time.Second, time.Time{}, func(_ context.Context) {
 		record()
 		time.Sleep(passDuration)
 	})
@@ -474,7 +474,7 @@ func TestStartPeriodicVarIdlesOnNonPositiveInterval(t *testing.T) {
 
 	go startPeriodicVar(ctx, 10*time.Millisecond, func() time.Duration {
 		return 0 // "manual only" / not configured
-	}, time.Second, func(_ context.Context) {
+	}, time.Second, time.Time{}, func(_ context.Context) {
 		select {
 		case calls <- struct{}{}:
 		default:
@@ -486,6 +486,60 @@ func TestStartPeriodicVarIdlesOnNonPositiveInterval(t *testing.T) {
 		t.Fatal("expected startPeriodicVar never to fire fn while interval() returns <= 0")
 	case <-time.After(200 * time.Millisecond):
 		// Expected: several checkInterval ticks passed with no fire.
+	}
+}
+
+func TestStartPeriodicVarSeededYoungerThanInterval(t *testing.T) {
+	const iv = 150 * time.Millisecond
+	seed := time.Now()
+	calls := make(chan time.Time, 5)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	go startPeriodicVar(ctx, 10*time.Millisecond, func() time.Duration { return iv }, time.Second, seed, func(_ context.Context) {
+		select {
+		case calls <- time.Now():
+		default:
+		}
+	})
+
+	// Must not fire before iv has elapsed since seed.
+	select {
+	case at := <-calls:
+		t.Fatalf("fired too early at %v after seed (interval %v)", at.Sub(seed), iv)
+	case <-time.After(80 * time.Millisecond):
+	}
+
+	// Must fire once iv has elapsed.
+	select {
+	case at := <-calls:
+		if elapsed := at.Sub(seed); elapsed < iv {
+			t.Errorf("fired at %v after seed, want >= %v", elapsed, iv)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("expected startPeriodicVar to fire once interval elapsed after seed")
+	}
+}
+
+func TestStartPeriodicVarSeededFutureStampIgnored(t *testing.T) {
+	const iv = 10 * time.Second
+	future := time.Now().Add(time.Hour)
+	calls := make(chan struct{}, 1)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	go startPeriodicVar(ctx, 10*time.Millisecond, func() time.Duration { return iv }, time.Second, future, func(_ context.Context) {
+		select {
+		case calls <- struct{}{}:
+		default:
+		}
+	})
+
+	select {
+	case <-calls:
+		// Expected: future stamp ignored, so first pass ran after checkInterval.
+	case <-time.After(2 * time.Second):
+		t.Fatal("expected startPeriodicVar to ignore future stamp and run after checkInterval")
 	}
 }
 

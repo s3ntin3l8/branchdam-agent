@@ -4272,3 +4272,71 @@ func TestIngestNowTwoVolumesReportsCardPosition(t *testing.T) {
 	assertBatchCardPositions(t, r, client)
 	<-done
 }
+
+func TestTriggerSyncOnSuccessfulSyncCallback(t *testing.T) {
+	t.Run("invokes callback on successful pass", func(t *testing.T) {
+		r := NewRunner(&fakeIngester{}, nil, "")
+		fs := &fakeIntegrationSyncer{summary: SyncSummary{Emitted: 1}}
+		r.SetIntegrationSyncers(map[IntegrationID]IntegrationSyncer{IntegrationLuminar: fs})
+
+		var gotID IntegrationID
+		var gotAt time.Time
+		var calls int
+		r.SetOnSuccessfulSync(func(id IntegrationID, at time.Time) error {
+			calls++
+			gotID = id
+			gotAt = at
+			return nil
+		})
+
+		summary, ran := r.TriggerSync(context.Background(), IntegrationLuminar)
+		if !ran || summary.Err != nil {
+			t.Fatalf("TriggerSync = (%+v, %v), want ran=true, err=nil", summary, ran)
+		}
+		if calls != 1 || gotID != IntegrationLuminar || !gotAt.Equal(summary.At) {
+			t.Errorf("callback got (%q, %v) x%d, want (%q, %v) x1", gotID, gotAt, calls, IntegrationLuminar, summary.At)
+		}
+	})
+
+	t.Run("skips callback on failed pass and ran=false", func(t *testing.T) {
+		r := NewRunner(&fakeIngester{}, nil, "")
+		fs := &fakeIntegrationSyncer{err: errors.New("boom")}
+		r.SetIntegrationSyncers(map[IntegrationID]IntegrationSyncer{IntegrationLuminar: fs})
+
+		var calls int
+		r.SetOnSuccessfulSync(func(IntegrationID, time.Time) error {
+			calls++
+			return nil
+		})
+
+		if summary, ran := r.TriggerSync(context.Background(), IntegrationLuminar); !ran || summary.Err == nil {
+			t.Fatalf("expected ran=true with error, got (%+v, %v)", summary, ran)
+		}
+		if _, ran := r.TriggerSync(context.Background(), IntegrationApplePhotos); ran {
+			t.Fatal("expected ran=false for unregistered integration")
+		}
+		if calls != 0 {
+			t.Errorf("callback calls = %d, want 0", calls)
+		}
+	})
+
+	t.Run("callback error and panic do not fail pass", func(t *testing.T) {
+		r := NewRunner(&fakeIngester{}, nil, "")
+		fs := &fakeIntegrationSyncer{summary: SyncSummary{Emitted: 1}}
+		r.SetIntegrationSyncers(map[IntegrationID]IntegrationSyncer{IntegrationLuminar: fs})
+
+		r.SetOnSuccessfulSync(func(IntegrationID, time.Time) error {
+			return errors.New("disk full")
+		})
+		if summary, ran := r.TriggerSync(context.Background(), IntegrationLuminar); !ran || summary.Err != nil {
+			t.Fatalf("error callback broke pass: (%+v, %v)", summary, ran)
+		}
+
+		r.SetOnSuccessfulSync(func(IntegrationID, time.Time) error {
+			panic("boom")
+		})
+		if summary, ran := r.TriggerSync(context.Background(), IntegrationLuminar); !ran || summary.Err != nil {
+			t.Fatalf("panicking callback broke pass: (%+v, %v)", summary, ran)
+		}
+	})
+}
