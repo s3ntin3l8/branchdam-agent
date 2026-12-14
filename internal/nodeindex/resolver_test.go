@@ -1,0 +1,244 @@
+package nodeindex
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/s3ntin3l8/branchdam-agent/internal/branchdam"
+	"github.com/s3ntin3l8/branchdam-agent/internal/queue"
+)
+
+type fakeChecker struct {
+	calls   atomic.Int32
+	results map[string]branchdam.ContentCheckResult
+	err     error
+}
+
+func (f *fakeChecker) CheckContent(_ context.Context, q branchdam.ContentCheckQuery) (branchdam.ContentCheckResult, error) {
+	f.calls.Add(1)
+	if f.err != nil {
+		return branchdam.ContentCheckResult{}, f.err
+	}
+	if res, ok := f.results[q.FullHash]; ok {
+		return res, nil
+	}
+	return branchdam.ContentCheckResult{}, nil
+}
+
+func openTestQueue(t *testing.T) *queue.Store {
+	t.Helper()
+	s, err := queue.Open(filepath.Join(t.TempDir(), "queue.db"))
+	if err != nil {
+		t.Fatalf("queue.Open: %v", err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	return s
+}
+
+func TestQueueResolverLocalAndSourceAndBadRows(t *testing.T) {
+	ctx := context.Background()
+	store := openTestQueue(t)
+
+	// 1. Offline row: node_created SUBMITTED, archive_copy DONE -> resolves by both local_path and source_path.
+	if err := store.InsertPending(ctx, queue.NewRecord{
+		NodeUUID:             "node-offline-ok",
+		Kind:                 queue.KindMedia,
+		SourcePath:           "/card/DCIM/IMG_0001.RAW",
+		LocalPath:            "/scratch/2026/IMG_0001.RAW",
+		ArchivePath:          "/archive/2026/IMG_0001.RAW",
+		ArchiveContainerPath: "/storage/2026/IMG_0001.RAW",
+	}); err != nil {
+		t.Fatalf("InsertPending offline: %v", err)
+	}
+	if err := store.MarkNodeCreatedSubmitted(ctx, "node-offline-ok", "evt-1", time.Now()); err != nil {
+		t.Fatalf("MarkNodeCreatedSubmitted: %v", err)
+	}
+	if err := store.MarkArchiveCopyDone(ctx, "node-offline-ok"); err != nil {
+		t.Fatalf("MarkArchiveCopyDone: %v", err)
+	}
+
+	// 2. Upload row: DONE -> returns ServerNodeUUID (not client NodeUUID).
+	if err := store.InsertPending(ctx, queue.NewRecord{
+		Origin:     queue.OriginUpload,
+		NodeUUID:   "client-upload-ok",
+		Kind:       queue.KindMedia,
+		SourcePath: "/card/DCIM/IMG_0002.JPG",
+		LocalPath:  "/scratch/2026/IMG_0002.JPG",
+		UploadName: "IMG_0002.JPG",
+	}); err != nil {
+		t.Fatalf("InsertPending upload ok: %v", err)
+	}
+	if _, err := store.MarkUploadDone(ctx, "client-upload-ok", "server-upload-ok", "2026/IMG_0002.JPG", "/scratch/2026/IMG_0002.JPG"); err != nil {
+		t.Fatalf("MarkUploadDone: %v", err)
+	}
+
+	// 3. Bad row: Upload FAILED -> must not resolve.
+	if err := store.InsertPending(ctx, queue.NewRecord{
+		Origin:     queue.OriginUpload,
+		NodeUUID:   "client-upload-failed",
+		Kind:       queue.KindMedia,
+		SourcePath: "/card/DCIM/IMG_0003.JPG",
+		LocalPath:  "/scratch/2026/IMG_0003.JPG",
+		UploadName: "IMG_0003.JPG",
+	}); err != nil {
+		t.Fatalf("InsertPending upload failed: %v", err)
+	}
+	if err := store.MarkUploadFailed(ctx, "client-upload-failed", "permanent error"); err != nil {
+		t.Fatalf("MarkUploadFailed: %v", err)
+	}
+
+	// 4. Pending row: node_created still PENDING -> must not resolve.
+	if err := store.InsertPending(ctx, queue.NewRecord{
+		NodeUUID:   "node-pending",
+		Kind:       queue.KindMedia,
+		SourcePath: "/card/DCIM/IMG_0004.RAW",
+		LocalPath:  "/scratch/2026/IMG_0004.RAW",
+	}); err != nil {
+		t.Fatalf("InsertPending pending: %v", err)
+	}
+
+	// 5. Failed archive copy even after node_created SUBMITTED -> must not resolve.
+	if err := store.InsertPending(ctx, queue.NewRecord{
+		NodeUUID:   "node-archive-failed",
+		Kind:       queue.KindMedia,
+		SourcePath: "/card/DCIM/IMG_0005.RAW",
+		LocalPath:  "/scratch/2026/IMG_0005.RAW",
+	}); err != nil {
+		t.Fatalf("InsertPending archive failed: %v", err)
+	}
+	if err := store.MarkNodeCreatedSubmitted(ctx, "node-archive-failed", "evt-5", time.Now()); err != nil {
+		t.Fatalf("MarkNodeCreatedSubmitted: %v", err)
+	}
+	if err := store.MarkArchiveCopyFailed(ctx, "node-archive-failed", "conflict"); err != nil {
+		t.Fatalf("MarkArchiveCopyFailed: %v", err)
+	}
+
+	res := NewQueueResolver(ctx, store)
+
+	for _, tc := range []struct {
+		name     string
+		path     string
+		wantUUID string
+		wantOK   bool
+	}{
+		{"by local_path", "/scratch/2026/IMG_0001.RAW", "node-offline-ok", true},
+		{"by source_path", "/card/DCIM/IMG_0001.RAW", "node-offline-ok", true},
+		{"upload done returns server uuid", "/scratch/2026/IMG_0002.JPG", "server-upload-ok", true},
+		{"upload failed not used", "/scratch/2026/IMG_0003.JPG", "", false},
+		{"pending node_created not used", "/scratch/2026/IMG_0004.RAW", "", false},
+		{"failed archive copy not used", "/scratch/2026/IMG_0005.RAW", "", false},
+		{"unknown path", "/scratch/2026/unknown.RAW", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			uuid, ok, err := res.Resolve(tc.path)
+			if err != nil {
+				t.Fatalf("Resolve(%q): %v", tc.path, err)
+			}
+			if ok != tc.wantOK || uuid != tc.wantUUID {
+				t.Errorf("Resolve(%q) = (%q, %v), want (%q, %v)", tc.path, uuid, ok, tc.wantUUID, tc.wantOK)
+			}
+		})
+	}
+}
+
+func TestContentHashResolverCachesAndRespectsBudget(t *testing.T) {
+	dir := t.TempDir()
+	f1 := filepath.Join(dir, "a.jpg")
+	f2 := filepath.Join(dir, "b.jpg")
+	f3 := filepath.Join(dir, "c.jpg")
+	if err := os.WriteFile(f1, make([]byte, 60), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(f2, make([]byte, 60), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(f3, make([]byte, 20), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	linkPath := filepath.Join(dir, "link.jpg")
+	if err := os.Symlink(f1, linkPath); err != nil {
+		t.Fatal(err)
+	}
+
+	// Compute expected BLAKE3 of 60 zero bytes.
+	// Use a permissive checker that matches any fullHash to a live node.
+	checker := &fakeCheckerWithDefault{uuid: "node-live-1"}
+	// Budget = 100 bytes: f1 (60B) fits, f2 (60B) would exceed 100B so budget is spent,
+	// f3 (20B) is also unresolved once budget is spent.
+	res := NewContentHashResolver(context.Background(), checker, WithHashBudget(100))
+
+	// Symlink must be ignored (Lstat, no follow).
+	if _, ok, err := res.Resolve(linkPath); err != nil || ok {
+		t.Fatalf("symlink Resolve = (%v, %v), want (false, nil)", ok, err)
+	}
+	if checker.calls.Load() != 0 {
+		t.Fatalf("symlink triggered CheckContent")
+	}
+
+	// First lookup hashes f1 once.
+	uuid, ok, err := res.Resolve(f1)
+	if err != nil || !ok || uuid != "node-live-1" {
+		t.Fatalf("first f1 Resolve = (%q, %v, %v), want (node-live-1, true, nil)", uuid, ok, err)
+	}
+	// Repeated lookup hits cache: still 1 CheckContent call.
+	uuid, ok, err = res.Resolve(f1)
+	if err != nil || !ok || uuid != "node-live-1" {
+		t.Fatalf("cached f1 Resolve = (%q, %v, %v), want (node-live-1, true, nil)", uuid, ok, err)
+	}
+	if got := checker.calls.Load(); got != 1 {
+		t.Fatalf("CheckContent calls = %d, want 1 (cached)", got)
+	}
+
+	// f2 exceeds budget (60 + 60 > 100): unresolved, no CheckContent call.
+	if _, ok, err := res.Resolve(f2); err != nil || ok {
+		t.Fatalf("over-budget f2 Resolve = (%v, %v), want (false, nil)", ok, err)
+	}
+	// f3 after budget spent: unresolved even though 60+20 <= 100.
+	if _, ok, err := res.Resolve(f3); err != nil || ok {
+		t.Fatalf("post-budget f3 Resolve = (%v, %v), want (false, nil)", ok, err)
+	}
+	if got := checker.calls.Load(); got != 1 {
+		t.Fatalf("CheckContent calls after budget spent = %d, want 1", got)
+	}
+
+	// Cached f1 still resolves even after budget is spent.
+	if uuid, ok, err := res.Resolve(f1); err != nil || !ok || uuid != "node-live-1" {
+		t.Fatalf("cached f1 after budget spent = (%q, %v, %v)", uuid, ok, err)
+	}
+}
+
+type fakeCheckerWithDefault struct {
+	calls atomic.Int32
+	uuid  string
+}
+
+func (f *fakeCheckerWithDefault) CheckContent(_ context.Context, _ branchdam.ContentCheckQuery) (branchdam.ContentCheckResult, error) {
+	f.calls.Add(1)
+	return branchdam.ContentCheckResult{Found: true, NodeUUID: f.uuid, LifecycleState: "ACTIVE"}, nil
+}
+
+func TestChainFallsBackToLegacyJSON(t *testing.T) {
+	ctx := context.Background()
+	store := openTestQueue(t)
+	dir := t.TempDir()
+	idxPath := writeIndexFile(t, dir, `{"/legacy/path.dng": "legacy-uuid"}`)
+	fileIdx, err := Load(idxPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	chain := Chain{
+		NewQueueResolver(ctx, store),
+		fileIdx,
+		nil,
+	}
+
+	uuid, ok, err := chain.Resolve("/legacy/path.dng")
+	if err != nil || !ok || uuid != "legacy-uuid" {
+		t.Fatalf("Chain.Resolve legacy = (%q, %v, %v), want (legacy-uuid, true, nil)", uuid, ok, err)
+	}
+}

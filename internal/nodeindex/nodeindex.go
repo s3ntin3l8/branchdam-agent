@@ -1,21 +1,14 @@
 // Package nodeindex maps a workstation file path to the branchDAM nodeUuid
 // that path was ingested as.
 //
-// This exists because of a real gap in branchDAM's agent contract (plan gap
-// 5, "Contract gaps to design around"): there is no agent-reachable
-// lookup-by-path endpoint. The only node identities an agent can ever know
-// are ones it minted itself at ingest time -- for anything else, resolving a
-// path to a nodeUuid would mean reimplementing storage.Guard.Resolve and
-// pipeline.Commit's move/collision logic client-side, which is exactly the
-// workaround issue #6 says not to build.
-//
-// Resolver is the seam: v1 (this package's FileIndex) is a hand-editable or
-// script-generated JSON file, since branchdam-agent's M1/M2 milestones (the
-// SD-card ingest core and its offline queue.db, which are the eventual real
-// source of this mapping -- see the plan's M2 section) had not landed when
-// this package was written. Once queue.db exists, it becomes a second
-// Resolver implementation with the same one-method interface; nothing above
-// this package needs to change.
+// Resolver is the seam, with three implementations composed via Chain:
+//   - QueueResolver: looks up ingested files in queue.db (local_path first,
+//     then source_path) for rows whose node creation or upload succeeded.
+//   - FileIndex: an optional hand-edited or script-generated JSON file
+//     (integrations.nodeIndexPath), kept for existing setups.
+//   - ContentHashResolver: hashes regular local files with BLAKE3 (bounded by
+//     DefaultHashBudget per sync pass) and resolves them via
+//     GET /api/v1/agent/check-content.
 package nodeindex
 
 import (

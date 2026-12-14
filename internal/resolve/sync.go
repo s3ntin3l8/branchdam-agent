@@ -110,8 +110,12 @@ type evidence struct {
 // events for each unique timeline, then EVENT_EDGE_ATTACHED events
 // (PROJECT_SIDECAR) linking media clips to their virtual project nodes.
 type Syncer struct {
-	DB             *DB
-	Index          nodeindex.Resolver
+	DB    *DB
+	Index nodeindex.Resolver
+	// RewrittenIndex is an optional fallback resolver (the JSON FileIndex)
+	// queried with the rewritten container path when Index does not match
+	// the workstation path.
+	RewrittenIndex nodeindex.Resolver
 	Client         EdgeAttacher
 	SnapshotClient SnapshotSubmitter
 	UseSnapshot    bool // production and dry-run path; legacy path is test-only

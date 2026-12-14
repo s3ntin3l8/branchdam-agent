@@ -8,8 +8,11 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/s3ntin3l8/branchdam-agent/internal/branchdam"
+	"github.com/s3ntin3l8/branchdam-agent/internal/nodeindex"
+	"github.com/s3ntin3l8/branchdam-agent/internal/queue"
 )
 
 type fakeSnapshotSubmitter struct {
@@ -251,5 +254,108 @@ func TestLegacyVirtualNodeUUIDUsesPreSnapshotDatabaseIdentity(t *testing.T) {
 	}
 	if legacy == VirtualNodeUUID("agent-a", "tl1", databaseURL) {
 		t.Fatal("legacy and current UUID unexpectedly collide for a query-selected database")
+	}
+}
+
+func TestSnapshotResolvesWorkstationPathFromQueueAfterRepath(t *testing.T) {
+	ctx := context.Background()
+	store, err := queue.Open(filepath.Join(t.TempDir(), "queue.db"))
+	if err != nil {
+		t.Fatalf("queue.Open: %v", err)
+	}
+	defer func() { _ = store.Close() }()
+
+	const scratchPath = `/scratch/shoot-01/clip_a.mov`
+	const wantUUID = "018f0000-0000-7000-8000-000000000777"
+	if err := store.InsertPending(ctx, queue.NewRecord{
+		NodeUUID:             wantUUID,
+		Kind:                 queue.KindMedia,
+		SourcePath:           `/card/clip_a.mov`,
+		LocalPath:            scratchPath,
+		ArchivePath:          `/nas/old/clip_a.mov`,
+		ArchiveContainerPath: `/storage/old/clip_a.mov`,
+	}); err != nil {
+		t.Fatalf("InsertPending: %v", err)
+	}
+	if err := store.MarkNodeCreatedSubmitted(ctx, wantUUID, "evt-1", time.Now()); err != nil {
+		t.Fatalf("MarkNodeCreatedSubmitted: %v", err)
+	}
+	if err := store.MarkArchiveCopyDone(ctx, wantUUID); err != nil {
+		t.Fatalf("MarkArchiveCopyDone: %v", err)
+	}
+
+	db := openTestDBForSyncWithClips(t, []struct {
+		timelineID, timelineName, seqID, trackID, itemID, name, mediaPath, inPoint, start, duration string
+	}{
+		{"tl1", "Master", "seq1", "track1", "item-1", "clip A", scratchPath, "0", "0", "10"},
+	})
+	defer func() { _ = db.Close() }()
+
+	client := &fakeSnapshotSubmitter{response: branchdam.ResolveSnapshotResponse{Created: 1}}
+	// Rewritten path points at /storage/repathed/..., which is not in any
+	// index; the workstation scratchPath must resolve from queue.db and
+	// must not be counted as NoRewrite.
+	s := &Syncer{
+		DB:             db,
+		AgentID:        "agent-a",
+		DatabaseURL:    "file:/tmp/resolve.db?mode=ro",
+		UseSnapshot:    true,
+		SnapshotClient: client,
+		Index:          nodeindex.Chain{nodeindex.NewQueueResolver(ctx, store)},
+		PathRewrites:   []PathRewrite{{From: "/other/", To: "/storage/repathed/"}},
+	}
+	stats, err := s.Sync(ctx)
+	if err != nil {
+		t.Fatalf("Sync: %v", err)
+	}
+	if stats.NoRewrite != 0 || stats.Unresolved != 0 || stats.Emitted != 1 {
+		t.Fatalf("stats = %+v, want NoRewrite=0 Unresolved=0 Emitted=1", stats)
+	}
+	if len(client.calls) != 1 || len(client.calls[0].Memberships) != 1 {
+		t.Fatalf("calls = %+v", client.calls)
+	}
+	if got := client.calls[0].Memberships[0].SourceNodeUUID; got != wantUUID {
+		t.Fatalf("SourceNodeUUID = %q, want %q", got, wantUUID)
+	}
+}
+
+func TestSnapshotFallsBackToRewrittenIndexForFileIndex(t *testing.T) {
+	ctx := context.Background()
+	db := openTestDBForSyncWithClips(t, []struct {
+		timelineID, timelineName, seqID, trackID, itemID, name, mediaPath, inPoint, start, duration string
+	}{
+		{"tl1", "Master", "seq1", "track1", "item-1", "clip A", `D:\Videos\legacy.mov`, "0", "0", "10"},
+	})
+	defer func() { _ = db.Close() }()
+
+	idxPath := filepath.Join(t.TempDir(), "node-index.json")
+	if err := os.WriteFile(idxPath, []byte(`{"/storage/legacy.mov": "018f0000-0000-7000-8000-000000000888"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fileIdx, err := nodeindex.Load(idxPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	client := &fakeSnapshotSubmitter{response: branchdam.ResolveSnapshotResponse{Created: 1}}
+	s := &Syncer{
+		DB:             db,
+		AgentID:        "agent-a",
+		DatabaseURL:    "file:/tmp/resolve.db?mode=ro",
+		UseSnapshot:    true,
+		SnapshotClient: client,
+		Index:          nodeindex.Chain{fileIdx},
+		RewrittenIndex: fileIdx,
+		PathRewrites:   []PathRewrite{{From: `D:\Videos\`, To: "/storage/"}},
+	}
+	stats, err := s.Sync(ctx)
+	if err != nil {
+		t.Fatalf("Sync: %v", err)
+	}
+	if stats.Unresolved != 0 || stats.Emitted != 1 {
+		t.Fatalf("stats = %+v, want Unresolved=0 Emitted=1", stats)
+	}
+	if got := client.calls[0].Memberships[0].SourceNodeUUID; got != "018f0000-0000-7000-8000-000000000888" {
+		t.Fatalf("SourceNodeUUID = %q, want legacy UUID", got)
 	}
 }

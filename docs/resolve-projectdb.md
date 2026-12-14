@@ -13,9 +13,11 @@ edges while retaining the virtual timeline node and audit rows. A database
 query failure is reported as an error and is never submitted as an empty
 snapshot.
 
-Set `integrations.resolvedb.enabled: true`, keep `dryRun: true` for the first
-pass, and configure `integrations.nodeIndexPath` plus `pathRewrites` from
-Resolve's original media paths to branchDAM container paths. An empty
+Set `integrations.resolvedb.enabled: true` and keep `dryRun: true` for the first
+pass. Workstation clip paths are resolved automatically from `queue.db` and
+BLAKE3 content hashing; `integrations.nodeIndexPath` and `pathRewrites` are
+optional (used as a fallback for existing JSON node-index setups keyed on
+server paths). An empty
 `databaseUrl` probes the standard local paths on Windows, macOS, and Linux;
 an explicit `file:` or `postgres://` URL overrides discovery. The connection
 is forced read-only even if a SQLite URL requests a writable mode. PostgreSQL
