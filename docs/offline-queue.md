@@ -508,7 +508,9 @@ one step, `upload_status` (`PENDING` → `DONE` \| `FAILED`); `node_created`, `a
   if the master `FAILED`. Before streaming it re-stats the local copy: a size or mtime that differs
   from the baseline recorded at enqueue (the same one `prune` re-checks), or a missing file, fails
   the row -- the recorded BLAKE3 would no longer describe the bytes. The upload sends that BLAKE3 in
-  `X-Blake3-Hash` and the response's hash must match. A transient error (network, 5xx, a stalled
+  `X-Blake3-Hash`; on an `UPLOADED` answer the response's hash must match, while a `DEDUPLICATED`
+  completion skips that check (the server's hash may differ or be empty when the existing node was
+  rewritten in place). A transient error (network, 5xx, a stalled
   upload) backs off like the other steps; a hash mismatch or a fatal HTTP classification (same
   classifier as rebase) is `FAILED`, which `queue-drain -retry-failed` and the tray's Retry reset.
   `200 DEDUPLICATED` is success once the local copy re-hashes to that BLAKE3 (#401): the server
@@ -603,7 +605,9 @@ the upload's `blake3` metadata.
   error -- and the copy is never moved to the server's path; a read error leaves the row `PENDING`
   with its URL for the next pass. It never sends another `PATCH` for an upload the server already
   holds in full. Every completion -- normal, deduplicated or found by hash -- goes through the same
-  BLAKE3 check, `MarkUploadDone` (which clears the URL) and move as a single-request upload.
+  completion path: the response BLAKE3 check (for `UPLOADED` answers; `DEDUPLICATED` skips it and
+  re-hashes the local copy instead), `MarkUploadDone` (which clears the URL) and move as a
+  single-request upload.
 - **Older servers.** A server without tus answers the create `404`/`405`; the agent uses the
   single-request upload for that file and the rest of the pass (one IngestCard or Drain pass, not
   for good, so an upgraded server gets tus on the next pass). A server without branchdam#832 sends no

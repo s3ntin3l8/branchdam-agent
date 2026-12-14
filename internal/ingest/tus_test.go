@@ -1294,6 +1294,54 @@ func TestDrainTusDeduplicatedWithDifferentHash(t *testing.T) {
 	}
 }
 
+// TestDrainTusDeduplicatedRehashFailsOnSameSizeRewrite: a queued tus upload
+// receiving DEDUPLICATED re-hashes the local copy before finishing the row, so
+// a same-size rewrite inside the recorded mtime second fails the row instead
+// of marking it DONE or moving the modified file.
+func TestDrainTusDeduplicatedRehashFailsOnSameSizeRewrite(t *testing.T) {
+	differentHash := strings.Repeat("ee", 32)
+	localRoot := filepath.Join(t.TempDir(), "local")
+	store, _ := openUploadQueue(t)
+	node, local := queuedTusRow(t, store, localRoot)
+	origRow := rowByNode(t, store, node)
+
+	rewritten := strings.Repeat("x", len(tusPayload))
+	if err := os.WriteFile(local, []byte(rewritten), 0o600); err != nil {
+		t.Fatalf("rewrite local: %v", err)
+	}
+	origTime := time.Unix(origRow.MtimeUnix, 0)
+	if err := os.Chtimes(local, origTime, origTime); err != nil {
+		t.Fatalf("chtimes local: %v", err)
+	}
+
+	f := newTusFake(t)
+	f.set(func(f *tusFake) {
+		f.uploadStatus = "DEDUPLICATED"
+		f.uploadHash = &differentHash
+	})
+	stats := drainTus(t, f, store, time.Now(), 1)
+	if stats.UploadsFailed != 1 || stats.UploadsDone != 0 {
+		t.Fatalf("stats = %+v, want UploadsFailed=1 UploadsDone=0", stats)
+	}
+	r := rowByNode(t, store, node)
+	if r.UploadStatus != queue.StatusFailed {
+		t.Errorf("UploadStatus = %q, want FAILED", r.UploadStatus)
+	}
+	if r.FullHash != origRow.FullHash {
+		t.Errorf("FullHash = %q, want %q", r.FullHash, origRow.FullHash)
+	}
+	if r.UploadResumeURL != "" {
+		t.Errorf("UploadResumeURL = %q, want cleared", r.UploadResumeURL)
+	}
+	if b, err := os.ReadFile(local); err != nil || string(b) != rewritten {
+		t.Errorf("local copy = %q, %v; want rewritten bytes kept in place", b, err)
+	}
+	moved := filepath.Join(localRoot, filepath.FromSlash(tusFakeDir), "IMG_0001.JPG")
+	if _, err := os.Stat(moved); !os.IsNotExist(err) {
+		t.Errorf("moved file at %s exists or stat err=%v, want not moved", moved, err)
+	}
+}
+
 // TestIngestTusFatalRejectionQueuesNothing: a fatal rejection mid-upload
 // still DELETEs the upload, fails the file and writes no row.
 func TestIngestTusFatalRejectionQueuesNothing(t *testing.T) {
