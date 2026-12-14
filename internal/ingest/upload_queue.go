@@ -604,7 +604,7 @@ func drainTusUpload(uctx context.Context, up uploadDrainer, store *queue.Store, 
 // MarkUploadDone (which also clears a tus URL), then the move to the
 // server's relativePath.
 func finishDrainedUpload(durable context.Context, store *queue.Store, r queue.Record, resp *branchdam.UploadResponse, stats *DrainStats, fail func(string)) {
-	if resp.Blake3Hash != "" && !strings.EqualFold(resp.Blake3Hash, r.FullHash) {
+	if !strings.EqualFold(resp.Status, "DEDUPLICATED") && resp.Blake3Hash != "" && !strings.EqualFold(resp.Blake3Hash, r.FullHash) {
 		fail(fmt.Sprintf("server stored BLAKE3 %s for node %s at %s, local copy is %s -- the server copy differs and should be removed",
 			resp.Blake3Hash, resp.NodeUUID, resp.RelativePath, r.FullHash))
 		return

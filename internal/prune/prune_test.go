@@ -14,6 +14,7 @@ import (
 
 	"github.com/s3ntin3l8/branchdam-agent/internal/branchdam"
 	"github.com/s3ntin3l8/branchdam-agent/internal/config"
+	"github.com/s3ntin3l8/branchdam-agent/internal/ingest"
 	"github.com/s3ntin3l8/branchdam-agent/internal/queue"
 )
 
@@ -680,5 +681,92 @@ func TestPassNeverPrunesQueuedUploadRows(t *testing.T) {
 				t.Errorf("report does not count the skip: %q", report.String())
 			}
 		})
+	}
+}
+
+func TestPruneKeepsDeduplicatedUploadWithDifferentServerHash(t *testing.T) {
+	cfg, store, localRoot := pruneTestFixture(t)
+	cfg.Prune = config.PruneConfig{Enabled: true, MinAgeHours: 24}
+	cardRoot := filepath.Join(t.TempDir(), "card")
+	if err := os.MkdirAll(cardRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const content = "deduplicated upload bytes"
+	if err := os.WriteFile(filepath.Join(cardRoot, "IMG_0001.JPG"), []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := context.Background()
+	eng := ingest.NewEngine(nil, "test-agent", config.IngestConfig{
+		LocalEditRoot:        localRoot,
+		UploadStream:         new(true),
+		PauseUploadOnMetered: true,
+		PathTemplate:         "2026/{original_name}",
+	}, nil)
+	eng.IsMetered = func() (bool, error) { return true, nil }
+	eng.Queue = store
+	t.Cleanup(eng.Close)
+
+	res, err := eng.IngestCard(ctx, cardRoot)
+	if err != nil {
+		t.Fatalf("IngestCard: %v", err)
+	}
+	if len(res.Files) != 1 || res.Files[0].Err != nil || !res.Files[0].Queued {
+		t.Fatalf("IngestCard files = %+v, want 1 queued file", res.Files)
+	}
+
+	const serverNodeUUID = "0190f1a2-0000-7000-8000-0000000000cc"
+	differentHash := strings.Repeat("fe", 32)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/agent/handshake":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"agentVersion":"1.0.0"}`))
+		case "/api/v1/agent/upload":
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(branchdam.UploadResponse{
+				NodeUUID:     serverNodeUUID,
+				Status:       "DEDUPLICATED",
+				Blake3Hash:   differentHash,
+				RelativePath: "2025/EXISTING.JPG",
+			})
+		case "/api/v1/agent/node-status":
+			entry := verifiedEntry(serverNodeUUID)
+			entry.FullHash = differentHash
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(branchdam.NodeStatusResponse{
+				Statuses: []branchdam.NodeStatusEntry{entry},
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	client := branchdam.New(srv.URL, "test-key")
+	drainStats, err := ingest.Drain(ctx, client, store, "test-agent", nil)
+	if err != nil {
+		t.Fatalf("Drain: %v", err)
+	}
+	if drainStats.UploadsDone != 1 || drainStats.UploadsFailed != 0 {
+		t.Fatalf("Drain stats = %+v, want UploadsDone=1 UploadsFailed=0", drainStats)
+	}
+
+	localPath := filepath.Join(localRoot, "2025", "EXISTING.JPG")
+	old := time.Now().Add(-48 * time.Hour)
+	if err := os.Chtimes(localPath, old, old); err != nil {
+		t.Fatal(err)
+	}
+
+	var buf bytes.Buffer
+	pruneStats, err := Pass(ctx, &buf, client, store, cfg, time.Now(), false)
+	if err != nil {
+		t.Fatalf("Pass: %v", err)
+	}
+	if pruneStats.Pruned != 0 || pruneStats.SkippedUploadIngest != 1 {
+		t.Errorf("pruneStats = %+v, want Pruned=0 SkippedUploadIngest=1", pruneStats)
+	}
+	if got, err := os.ReadFile(localPath); err != nil || string(got) != content {
+		t.Errorf("local file = %q, %v; want %q", got, err, content)
 	}
 }

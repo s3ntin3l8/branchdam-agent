@@ -47,10 +47,13 @@ const UploadSignMaxBytes int64 = 16 * 1024 * 1024
 // took no body bytes for the idle timeout.
 var ErrUploadStalled = errors.New("branchdam: upload stalled")
 
-// ErrUploadHashMismatch is returned (wrapped) by Upload when the server
-// reports a BLAKE3 for the stored bytes that differs from
-// UploadOptions.Blake3Hash. The server already refuses such an upload
-// with 400 CHECKSUM_MISMATCH; this is the client-side belt to that brace.
+// ErrUploadHashMismatch is returned (wrapped) by Upload and TusPatch when
+// the server reports a BLAKE3 for the stored bytes that differs from
+// UploadOptions.Blake3Hash (or, for TusPatch, omits it) on a non-DEDUPLICATED
+// answer. On a DEDUPLICATED answer the server's hash is the existing node's
+// current hash (or empty) and may differ from UploadOptions.Blake3Hash. The
+// server already refuses mismatched uploaded bytes with 400 CHECKSUM_MISMATCH;
+// this is the client-side belt to that brace.
 var ErrUploadHashMismatch = errors.New("branchdam: server BLAKE3 does not match the uploaded bytes")
 
 // WithUploadHTTPClient overrides the *http.Client Upload uses. It is
@@ -245,7 +248,7 @@ func (c *Client) Upload(ctx context.Context, body io.Reader, opts UploadOptions)
 	if err := json.Unmarshal(respBody, &out); err != nil {
 		return nil, fmt.Errorf("branchdam: decode upload response: %w", err)
 	}
-	if opts.Blake3Hash != "" && out.Blake3Hash != "" && !strings.EqualFold(out.Blake3Hash, opts.Blake3Hash) {
+	if !strings.EqualFold(out.Status, "DEDUPLICATED") && opts.Blake3Hash != "" && out.Blake3Hash != "" && !strings.EqualFold(out.Blake3Hash, opts.Blake3Hash) {
 		return nil, fmt.Errorf("%w: sent %s, server reports %s for node %s at %s",
 			ErrUploadHashMismatch, opts.Blake3Hash, out.Blake3Hash, out.NodeUUID, out.RelativePath)
 	}

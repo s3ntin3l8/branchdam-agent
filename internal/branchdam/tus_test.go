@@ -436,6 +436,22 @@ func TestTusPatchCompletionChecks(t *testing.T) {
 			blake3:     tusTestBlake3,
 			want:       ErrUploadHashMismatch,
 		},
+		"missing status with mismatched hash": {
+			completion: func(_ *tusUpload, h http.Header) {
+				h.Del("X-Upload-Status")
+				h.Set("X-Blake3-Hash", strings.Repeat("ef", 32))
+			},
+			blake3: tusTestBlake3,
+			want:   ErrUploadHashMismatch,
+		},
+		"unknown status with missing hash": {
+			completion: func(_ *tusUpload, h http.Header) {
+				h.Set("X-Upload-Status", "OTHER")
+				h.Del("X-Blake3-Hash")
+			},
+			blake3: tusTestBlake3,
+			want:   ErrUploadHashMismatch,
+		},
 		"undecodable relative path": {
 			completion: func(_ *tusUpload, h http.Header) { h.Set("X-Relative-Path", "2026/a%zz.jpg") },
 			wantErr:    true,
@@ -469,6 +485,45 @@ func TestTusPatchCompletionChecks(t *testing.T) {
 			}
 			if tc.want != nil && !errors.Is(err, tc.want) {
 				t.Fatalf("err = %v, want %v", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestTusPatchDeduplicatedAllowsDifferentOrEmptyHash(t *testing.T) {
+	otherHash := strings.Repeat("ef", 32)
+	for _, tc := range []struct {
+		name     string
+		status   string
+		respHash string
+	}{
+		{name: "DEDUPLICATED different hash", status: "DEDUPLICATED", respHash: otherHash},
+		{name: "deduplicated lowercase empty hash", status: "deduplicated", respHash: ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ts, srv := newTusServer(t)
+			ts.completion = func(_ *tusUpload, h http.Header) {
+				h.Set("X-Node-Uuid", "node-dedup")
+				h.Set("X-Upload-Status", tc.status)
+				h.Set("X-Relative-Path", "2026/dedup.jpg")
+				if tc.respHash == "" {
+					h.Del("X-Blake3-Hash")
+				} else {
+					h.Set("X-Blake3-Hash", tc.respHash)
+				}
+			}
+			c := New(srv.URL, "k")
+			opts := UploadOptions{Filename: "dedup.jpg", Blake3Hash: tusTestBlake3}
+			u, err := c.TusCreate(context.Background(), 3, opts)
+			if err != nil {
+				t.Fatalf("TusCreate: %v", err)
+			}
+			res, err := c.TusPatch(context.Background(), u, strings.NewReader("abc"), 0, 3, opts)
+			if err != nil {
+				t.Fatalf("TusPatch: %v", err)
+			}
+			if res.NodeUUID != "node-dedup" || res.RelativePath != "2026/dedup.jpg" {
+				t.Errorf("res = %+v, want NodeUUID=node-dedup RelativePath=2026/dedup.jpg", res)
 			}
 		})
 	}

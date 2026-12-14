@@ -31,7 +31,8 @@ type recordingUploader struct {
 	bodies     [][]byte
 	beforeRead func(opts branchdam.UploadOptions)
 	relPath    func(opts branchdam.UploadOptions) string
-	status     string // default "UPLOADED"
+	status     string  // default "UPLOADED"
+	blake3Hash *string // when non-nil, overrides Blake3Hash in the response
 	err        error
 }
 
@@ -56,11 +57,15 @@ func (u *recordingUploader) Upload(_ context.Context, r io.Reader, opts branchda
 	if u.status != "" {
 		status = u.status
 	}
+	respHash := blake3Bytes(body)
+	if u.blake3Hash != nil {
+		respHash = *u.blake3Hash
+	}
 	return &branchdam.UploadResponse{
 		NodeUUID:     fmt.Sprintf("node-%d", len(u.calls)),
 		Status:       status,
 		BytesWritten: int64(len(body)),
-		Blake3Hash:   blake3Bytes(body),
+		Blake3Hash:   respHash,
 		RelativePath: rel,
 	}, nil
 }
@@ -1284,5 +1289,67 @@ func assertFinderFile(t *testing.T, path, want string) {
 	got, err := os.ReadFile(path)
 	if err != nil || string(got) != want {
 		t.Errorf("%s: contents = %q, %v; want %q", path, got, err, want)
+	}
+}
+
+// TestUploadStreamDeduplicatedWithDifferentHash: a DEDUPLICATED answer whose
+// BLAKE3 differs from (or is empty compared to) the sent bytes is accepted as
+// a successful upload with the returned node UUID and local copy kept, whereas
+// UPLOADED with a differing hash still fails.
+func TestUploadStreamDeduplicatedWithDifferentHash(t *testing.T) {
+	const content = "rewritten on server bytes"
+	differentHash := strings.Repeat("ff", 32)
+	emptyHash := ""
+
+	for _, tc := range []struct {
+		name     string
+		status   string
+		respHash *string
+		wantErr  bool
+	}{
+		{name: "DEDUPLICATED different hash", status: "DEDUPLICATED", respHash: &differentHash},
+		{name: "deduplicated lowercase empty hash", status: "deduplicated", respHash: &emptyHash},
+		{name: "UPLOADED different hash fails", status: "UPLOADED", respHash: &differentHash, wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			cardRoot := filepath.Join(dir, "card")
+			localRoot := filepath.Join(dir, "local")
+			writeUploadCardFile(t, cardRoot, "IMG_0003.JPG", content, time.Time{})
+
+			u := &recordingUploader{
+				status:     tc.status,
+				blake3Hash: tc.respHash,
+				relPath:    func(branchdam.UploadOptions) string { return "2025/REWRITTEN.JPG" },
+			}
+			res, err := newUploadEngine(u, localRoot).IngestCard(context.Background(), cardRoot)
+			if err != nil {
+				t.Fatalf("IngestCard: %v", err)
+			}
+			fr := res.Files[0]
+			if tc.wantErr {
+				if fr.Err == nil {
+					t.Fatalf("fr.Err = nil, want failure")
+				}
+				return
+			}
+			if fr.Err != nil || fr.Deferred || fr.Queued {
+				t.Fatalf("unexpected file result: %+v", fr)
+			}
+			if fr.NodeUUID != "node-1" {
+				t.Errorf("NodeUUID = %q, want node-1", fr.NodeUUID)
+			}
+			wantLocal := filepath.Join(localRoot, "2025", "REWRITTEN.JPG")
+			if fr.LocalPath != wantLocal {
+				t.Errorf("LocalPath = %q, want %q", fr.LocalPath, wantLocal)
+			}
+			if b, err := os.ReadFile(wantLocal); err != nil || string(b) != content {
+				t.Errorf("local copy = %q, %v; want %q", b, err, content)
+			}
+			if len(u.calls) != 1 {
+				t.Errorf("upload calls = %d, want 1", len(u.calls))
+			}
+			noAgentTemps(t, localRoot)
+		})
 	}
 }
