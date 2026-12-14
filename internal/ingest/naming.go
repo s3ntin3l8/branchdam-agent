@@ -51,7 +51,7 @@ func sourceCaptureTime(exif *ExifResult, modTime time.Time) (time.Time, bool) {
 func (e *Engine) buildTemplateVars(exif *ExifResult, srcPath string, modTime time.Time) TemplateVars {
 	name, _ := logicalCardName(srcPath)
 	vars := TemplateVars{OriginalName: name, SourceFolder: sourceFolderName(srcPath), MediaType: "other"}
-	if kind, ok := frameSetKind(vars.SourceFolder, name); ok {
+	if kind, ok := frameSetMediaType(vars.SourceFolder, name); ok {
 		vars.MediaType = kind
 	} else {
 		switch ext := extNoDot(name); {
@@ -183,7 +183,7 @@ func RenderPath(tpl string, vars TemplateVars) string {
 	}
 	mediaType := vars.MediaType
 	if mediaType == "" {
-		if kind, ok := frameSetKind(vars.SourceFolder, vars.OriginalName); ok {
+		if kind, ok := frameSetMediaType(vars.SourceFolder, vars.OriginalName); ok {
 			mediaType = kind
 		} else {
 			mediaType = "other"

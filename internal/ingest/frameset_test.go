@@ -401,6 +401,15 @@ func TestFrameSetRecallUnprefixed(t *testing.T) {
 		filepath.FromSlash("/card/DCIM/Timelapse/001_0189/TIMELAPSE_0001.JPG"),
 		filepath.FromSlash("2026/08/timelapse/DJI-Pocket-3_001_0189"),
 	)
+	// Reject wrong-kind prefix even under this kind's ancestor.
+	frames.recall(
+		filepath.FromSlash("/card/DCIM/Timelapse/001_0190/TIMELAPSE_0001.JPG"),
+		filepath.FromSlash("2026/08/timelapse/panorama_DJI-Pocket-3_001_0190"), // pragma: allowlist secret
+	)
+	if len(frames) != 1 {
+		t.Fatalf("frames len = %d, want 1 (wrong-kind prefix should be rejected)", len(frames))
+	}
+
 	vars := TemplateVars{
 		CapturedAt:   time.Date(2026, 9, 1, 0, 1, 0, 0, time.UTC),
 		CameraModel:  "DJI-Pocket-3",
@@ -411,5 +420,98 @@ func TestFrameSetRecallUnprefixed(t *testing.T) {
 	frames.pin(tpl, &vars)
 	if got, want := RenderPath(tpl, vars), "2026/08/timelapse/DJI-Pocket-3_001_0189/TIMELAPSE_0002.JPG"; got != want {
 		t.Errorf("RenderPath after recall = %q, want %q", got, want)
+	}
+
+	// A panorama sharing the same 001_0189 folder number does not collide with the recalled timelapse set.
+	panoVars := TemplateVars{
+		CapturedAt:   time.Date(2026, 9, 1, 0, 1, 0, 0, time.UTC),
+		CameraModel:  "DJI-Pocket-3",
+		MediaType:    "panorama",
+		OriginalName: "PANO_0001.JPG",
+		SourceFolder: "001_0189",
+	}
+	frames.pin(tpl, &panoVars)
+	if got, want := RenderPath(tpl, panoVars), "2026/09/panorama/DJI-Pocket-3_001_0189/PANO_0001.JPG"; got != want {
+		t.Errorf("RenderPath for panorama sharing folder = %q, want %q", got, want)
+	}
+}
+
+func TestFrameSetSameFolderNumberDifferentKinds(t *testing.T) {
+	e, _, local := dualWriteEngine(t, &fakeClient{})
+	e.Ingest.PathTemplate = "{yyyy}/{mm}/{media_type}/{original_name}"
+	card := frameCard(t, frameTime,
+		"DCIM/Timelapse/001_0189/TIMELAPSE_0001.JPG",
+		"DCIM/PANORAMA/001_0189/PANO_0001.JPG",
+	)
+	for _, f := range ingestOne(t, e, card) {
+		if f.Err != nil || f.Skipped {
+			t.Fatalf("%s: err=%v skip=%q", f.SourcePath, f.Err, f.SkipReason)
+		}
+	}
+	want := []string{
+		"2026/08/panorama/unknown_camera_001_0189/PANO_0001.JPG",
+		"2026/08/timelapse/unknown_camera_001_0189/TIMELAPSE_0001.JPG",
+	}
+	if got := treeFiles(t, local); !slices.Equal(got, want) {
+		t.Errorf("local = %v, want %v", got, want)
+	}
+}
+
+func TestFrameSetMediaTypeNonStillExtensions(t *testing.T) {
+	const tpl = "{yyyy}/{mm}/{media_type}/{original_name}"
+	exif := &ExifResult{CameraModel: "DJI-Pocket-3"}
+
+	for _, tc := range []struct {
+		name     string
+		file     string
+		wantVars string
+		wantNil  string
+	}{
+		{
+			name:     "mp4 timelapse",
+			file:     "TIMELAPSE_0001.MP4",
+			wantVars: "2026/08/video/DJI-Pocket-3_001_0189/TIMELAPSE_0001.MP4",
+			wantNil:  "2026/08/other/DJI-Pocket-3_001_0189/TIMELAPSE_0001.MP4",
+		},
+		{
+			name:     "cr3 timelapse",
+			file:     "TIMELAPSE_0001.CR3",
+			wantVars: "2026/08/photo/DJI-Pocket-3_001_0189/TIMELAPSE_0001.CR3",
+			wantNil:  "2026/08/other/DJI-Pocket-3_001_0189/TIMELAPSE_0001.CR3",
+		},
+		{
+			name:     "xmp orphan timelapse",
+			file:     "TIMELAPSE_0001.XMP",
+			wantVars: "2026/08/other/DJI-Pocket-3_001_0189/TIMELAPSE_0001.XMP",
+			wantNil:  "2026/08/other/DJI-Pocket-3_001_0189/TIMELAPSE_0001.XMP",
+		},
+		{
+			name:     "dng timelapse",
+			file:     "TIMELAPSE_0001.dng",
+			wantVars: "2026/08/timelapse/DJI-Pocket-3_001_0189/TIMELAPSE_0001.dng",
+			wantNil:  "2026/08/timelapse/DJI-Pocket-3_001_0189/TIMELAPSE_0001.dng",
+		},
+		{
+			name:     "jpeg panorama",
+			file:     "PANO_0001.jpeg",
+			wantVars: "2026/08/panorama/DJI-Pocket-3_001_0189/PANO_0001.jpeg",
+			wantNil:  "2026/08/panorama/DJI-Pocket-3_001_0189/PANO_0001.jpeg",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			vars := (&Engine{}).buildTemplateVars(exif, filepath.FromSlash("/card/DCIM/001_0189/"+tc.file), frameTime)
+			if got := RenderPath(tpl, vars); got != tc.wantVars {
+				t.Errorf("buildTemplateVars+RenderPath = %q, want %q", got, tc.wantVars)
+			}
+			emptyType := TemplateVars{
+				CapturedAt:   frameTime,
+				CameraModel:  "DJI-Pocket-3",
+				OriginalName: tc.file,
+				SourceFolder: "001_0189",
+			}
+			if got := RenderPath(tpl, emptyType); got != tc.wantNil {
+				t.Errorf("RenderPath(empty MediaType) = %q, want %q", got, tc.wantNil)
+			}
+		})
 	}
 }

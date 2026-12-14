@@ -23,6 +23,24 @@ var frameSetLayouts = []struct {
 	{"panorama", regexp.MustCompile(`(?i)^PANO_[0-9]{4}\.[A-Za-z0-9]+$`)},
 }
 
+var frameStillExts = map[string]bool{
+	"jpg": true, "jpeg": true, "dng": true,
+}
+
+// frameSetMediaType returns the frame-set media type for still frames
+// (jpg/jpeg/dng, matching branchDAM's mediatype.Classify). Other extensions in
+// a set folder fall through to extension-based classification.
+func frameSetMediaType(sourceFolder, fileName string) (string, bool) {
+	if !frameStillExts[extNoDot(fileName)] {
+		return "", false
+	}
+	return frameSetKind(sourceFolder, fileName)
+}
+
+func frameSetKey(kind, folder string) string {
+	return kind + "\x00" + folder
+}
+
 // frameSetKind reports whether fileName, found directly in the card folder
 // sourceFolder (a name, never a path), is a timelapse or panorama frame.
 func frameSetKind(sourceFolder, fileName string) (kind string, ok bool) {
@@ -109,9 +127,10 @@ func sourceFolderName(srcPath string) string {
 	return name
 }
 
-// frameSets is one ingest pass's memory of where each set goes, keyed by set
-// folder name, so the date folders come from the set's first frame and a set
-// never splits across a midnight or month boundary.
+// frameSets is one ingest pass's memory of where each set goes, keyed by
+// kind and set folder name, so the date folders come from the set's first
+// frame and a set never splits across a midnight or month boundary (nor
+// collides across kinds when {media_type} omits the kind prefix).
 type frameSets map[string]*frameSetDirs
 
 // frameSetDirs are relative to the destination roots.
@@ -133,11 +152,13 @@ func (s frameSets) pin(tpl string, vars *TemplateVars) *frameSetDirs {
 	if !ok || vars.destinationDir != "" {
 		return nil
 	}
-	set := s[folder]
+	kind, _ := frameSetKind(vars.SourceFolder, vars.OriginalName)
+	key := frameSetKey(kind, folder)
+	set := s[key]
 	if set == nil {
 		dir := filepath.Dir(filepath.FromSlash(RenderPath(tpl, *vars)))
 		set = &frameSetDirs{planned: dir, dir: dir}
-		s[folder] = set
+		s[key] = set
 	}
 	vars.destinationDir = set.dir
 	return set
@@ -154,13 +175,19 @@ func (s frameSets) recall(srcPath, relDir string) {
 		return
 	}
 	folder := filepath.Base(relDir)
+	for _, l := range frameSetLayouts {
+		if l.kind != kind && strings.HasPrefix(folder, l.kind+"_") {
+			return
+		}
+	}
 	prefixed := strings.HasPrefix(folder, kind+"_")
 	unprefixed := hasKindAncestor(relDir, kind) && len(folder) > len(sourceFolder)+1
 	if (!prefixed && !unprefixed) || !strings.HasSuffix(folder, "_"+sourceFolder) {
 		return
 	}
-	if s[folder] == nil {
-		s[folder] = &frameSetDirs{planned: relDir, dir: relDir}
+	key := frameSetKey(kind, folder)
+	if s[key] == nil {
+		s[key] = &frameSetDirs{planned: relDir, dir: relDir}
 	}
 }
 
