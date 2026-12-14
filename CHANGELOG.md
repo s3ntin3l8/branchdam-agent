@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.25.0](https://github.com/s3ntin3l8/branchdam-agent/compare/v1.24.0...v1.25.0) (2026-12-14)
+
+
+### Features
+
+* **resolve:** resolve Luminar and Resolve paths from queue.db and content hash ([9f5e98b](https://github.com/s3ntin3l8/branchdam-agent/commit/9f5e98ba9d447b405f40667e45a380f45fd4be3f))
+
+
+### Bug Fixes
+
+* **config:** set the default card mount folder on existing macOS installs ([c6f132c](https://github.com/s3ntin3l8/branchdam-agent/commit/c6f132c9c1049d5bb8cf999b75b0dfd4a96523a2))
+* **tray:** reload an open Settings window after the agent updates ([f382fe2](https://github.com/s3ntin3l8/branchdam-agent/commit/f382fe2225656783caa6ef4222625b2d2017e9ca))
+* **tray:** wait for a detected folder that is not a mount point to stop changing before ingesting ([d7a4f32](https://github.com/s3ntin3l8/branchdam-agent/commit/d7a4f320beaa2b6593b296df9cf3dc0b1c7d1dda))
+
 ## [1.24.0](https://github.com/s3ntin3l8/branchdam-agent/compare/v1.23.0...v1.24.0) (2026-12-13)
 
 
