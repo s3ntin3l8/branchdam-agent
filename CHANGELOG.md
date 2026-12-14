@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.26.0](https://github.com/s3ntin3l8/branchdam-agent/compare/v1.25.0...v1.26.0) (2026-12-14)
+
+
+### Features
+
+* **ingest:** drop the kind prefix from a set folder under a {media_type} folder ([76c6daa](https://github.com/s3ntin3l8/branchdam-agent/commit/76c6daabf5870f04ba95bf375d1f726ea0e4021e))
+* **tray:** don't rerun a recent integration sync on every tray restart ([e6c5d84](https://github.com/s3ntin3l8/branchdam-agent/commit/e6c5d840e0998c2f9568bbd46efb96dd6ec8825b))
+
+
+### Bug Fixes
+
+* **ingest:** accept a deduplicated upload whose BLAKE3 differs from the one sent ([a6939c0](https://github.com/s3ntin3l8/branchdam-agent/commit/a6939c0819f01d2f43cefe46ad2b6d9568a9a1a9))
+* **tray:** never eject the parent drive for a Windows folder-mounted volume ([030b7ba](https://github.com/s3ntin3l8/branchdam-agent/commit/030b7ba4465197c111772e9aa89f57630db74f8b))
+
 ## [1.25.0](https://github.com/s3ntin3l8/branchdam-agent/compare/v1.24.0...v1.25.0) (2026-12-14)
 
 
