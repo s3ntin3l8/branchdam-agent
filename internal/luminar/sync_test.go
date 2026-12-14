@@ -377,3 +377,41 @@ SELECT '2', '/mnt', 'p', 'IMG_0001_hdr.jpg', 0, '', 0
 		t.Fatalf("expected exactly 1 PostEdgeAttached call, got %d", len(attacher.calls))
 	}
 }
+
+type cancelingAttacher struct {
+	cancel context.CancelFunc
+}
+
+func (c *cancelingAttacher) PostEdgeAttached(ctx context.Context, _ string, _ branchdam.EdgeAttachedPayload) (*branchdam.EventResponse, error) {
+	c.cancel()
+	return nil, ctx.Err()
+}
+
+func TestSyncSurfacesContextCancellation(t *testing.T) {
+	dir := t.TempDir()
+	path := createFixtureCatalog(t, dir)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	cat, err := Open(ctx, path)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer func() { _ = cat.Close() }()
+
+	idx := fakeIndex{
+		sourcePath: "source-uuid-1",
+		editPath:   "target-uuid-1",
+	}
+	syncer := &Syncer{
+		Catalog:     cat,
+		Index:       idx,
+		Client:      &cancelingAttacher{cancel: cancel},
+		AgentID:     "a",
+		CatalogPath: path,
+	}
+
+	if _, err := syncer.Sync(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Sync err = %v, want context.Canceled", err)
+	}
+}

@@ -166,6 +166,9 @@ func (s *Syncer) Sync(ctx context.Context) (Stats, error) {
 	}
 
 	for _, p := range pairs {
+		if err := ctx.Err(); err != nil {
+			return stats, err
+		}
 		sourceUUID, sourceOK, err := s.Index.Resolve(p.SourcePath)
 		if err != nil {
 			return stats, fmt.Errorf("luminar: resolve source path %q: %w", p.SourcePath, err)
@@ -242,5 +245,8 @@ func (s *Syncer) Sync(ctx context.Context) (Stats, error) {
 			"sourcePath", p.SourcePath, "editPath", p.EditPath)
 	}
 
+	if err := ctx.Err(); err != nil {
+		return stats, err
+	}
 	return stats, nil
 }

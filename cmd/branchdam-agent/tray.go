@@ -1264,9 +1264,10 @@ func wireResolveSyncCallback(runtimePath string) func(entries []tray.SyncMembers
 			return err
 		}
 		st := runtimeState.State{
-			LastHandshakeAt:       rt.LastHandshakeAt,
-			ResolveScopeID:        rt.ResolveScopeID,
-			IntegrationLastSyncAt: rt.IntegrationLastSyncAt,
+			LastHandshakeAt:             rt.LastHandshakeAt,
+			ResolveScopeID:              rt.ResolveScopeID,
+			ResolveMembershipCapReached: rt.ResolveMembershipCapReached,
+			IntegrationLastSyncAt:       rt.IntegrationLastSyncAt,
 		}
 		if len(entries) > 0 {
 			st.ResolveEmittedMemberships = make([]runtimeState.MembershipEntry, len(entries))

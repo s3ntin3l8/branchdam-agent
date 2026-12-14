@@ -855,6 +855,29 @@ func TestWireRuntimeStateWithOpsSyncStampWiring(t *testing.T) {
 		}
 	})
 
+	t.Run("cancelled context with nil syncer error does not write stamp", func(t *testing.T) {
+		rtPath := filepath.Join(t.TempDir(), "runtime.json")
+		r := tray.NewRunner(&fakeIngester{}, nil, "")
+		r.SetIntegrationSyncers(map[tray.IntegrationID]tray.IntegrationSyncer{
+			tray.IntegrationApplePhotos: &stubSyncer{summary: tray.SyncSummary{Emitted: 1}},
+		})
+		ops := runtimeStateOps{
+			Path: func() (string, error) { return rtPath, nil },
+			Load: runtimeState.Load,
+			Save: runtimeState.Save,
+		}
+		wireRuntimeStateWithOps(r, ops)
+
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		if _, ran := r.TriggerSync(ctx, tray.IntegrationApplePhotos); !ran {
+			t.Fatal("expected ran=true")
+		}
+		if _, err := os.Stat(rtPath); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("runtime state should not be created when ctx is canceled, stat err = %v", err)
+		}
+	})
+
 	t.Run("load error installs no sync writer", func(t *testing.T) {
 		r := tray.NewRunner(&fakeIngester{}, nil, "")
 		r.SetIntegrationSyncers(map[tray.IntegrationID]tray.IntegrationSyncer{
@@ -928,7 +951,12 @@ func TestStoredSyncStampSurvivesHandshakeAndResolveSaves(t *testing.T) {
 		t.Errorf("applephotos stamp lost after handshake save: %v", st.IntegrationLastSyncAt)
 	}
 
-	// 3. Later Resolve membership save must preserve applephotos stamp and LastHandshakeAt.
+	// 3. Later Resolve membership save must preserve applephotos stamp, LastHandshakeAt,
+	// and ResolveMembershipCapReached.
+	st.ResolveMembershipCapReached = true
+	if err := runtimeState.Save(rtPath, st); err != nil {
+		t.Fatal(err)
+	}
 	if err := wireResolveSyncCallback(rtPath)([]tray.SyncMembershipEntry{{MediaPath: "/a.mp4", TimelineID: "tl-1"}}); err != nil {
 		t.Fatal(err)
 	}
@@ -939,7 +967,7 @@ func TestStoredSyncStampSurvivesHandshakeAndResolveSaves(t *testing.T) {
 	if !st.IntegrationLastSyncAt["applephotos"].Equal(appleSum.At) {
 		t.Errorf("applephotos stamp lost after Resolve membership save: %v", st.IntegrationLastSyncAt)
 	}
-	if len(st.ResolveEmittedMemberships) != 1 || !st.LastHandshakeAt.Equal(hsAt) {
+	if len(st.ResolveEmittedMemberships) != 1 || !st.LastHandshakeAt.Equal(hsAt) || !st.ResolveMembershipCapReached {
 		t.Errorf("Resolve/handshake state lost: %+v", st)
 	}
 

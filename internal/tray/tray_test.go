@@ -4320,6 +4320,31 @@ func TestTriggerSyncOnSuccessfulSyncCallback(t *testing.T) {
 		}
 	})
 
+	t.Run("skips callback when ctx is canceled even if syncer returns nil", func(t *testing.T) {
+		r := NewRunner(&fakeIngester{}, nil, "")
+		fs := &fakeIntegrationSyncer{summary: SyncSummary{Emitted: 1}}
+		r.SetIntegrationSyncers(map[IntegrationID]IntegrationSyncer{IntegrationLuminar: fs})
+
+		var calls int
+		r.SetOnSuccessfulSync(func(IntegrationID, time.Time) error {
+			calls++
+			return nil
+		})
+
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		summary, ran := r.TriggerSync(ctx, IntegrationLuminar)
+		if !ran {
+			t.Fatal("expected ran=true")
+		}
+		if summary.Err != nil {
+			t.Fatalf("unexpected summary.Err: %v", summary.Err)
+		}
+		if calls != 0 {
+			t.Errorf("callback calls = %d, want 0 when ctx is canceled", calls)
+		}
+	})
+
 	t.Run("callback error and panic do not fail pass", func(t *testing.T) {
 		r := NewRunner(&fakeIngester{}, nil, "")
 		fs := &fakeIntegrationSyncer{summary: SyncSummary{Emitted: 1}}

@@ -1975,7 +1975,7 @@ func (r *Runner) TriggerSync(ctx context.Context, id IntegrationID) (summary Syn
 	r.mu.Unlock()
 
 	cbPtr := r.onSuccessfulSync.Load()
-	if err == nil && cbPtr != nil {
+	if err == nil && ctx.Err() == nil && summary.Err == nil && cbPtr != nil {
 		if cb := *cbPtr; cb != nil {
 			func() {
 				defer func() {
