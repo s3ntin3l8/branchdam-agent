@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -346,6 +347,54 @@ func TestSnapshotFallsBackToRewrittenIndexForFileIndex(t *testing.T) {
 		SnapshotClient: client,
 		Index:          nodeindex.Chain{fileIdx},
 		RewrittenIndex: fileIdx,
+		PathRewrites:   []PathRewrite{{From: `D:\Videos\`, To: "/storage/"}},
+	}
+	stats, err := s.Sync(ctx)
+	if err != nil {
+		t.Fatalf("Sync: %v", err)
+	}
+	if stats.Unresolved != 0 || stats.Emitted != 1 {
+		t.Fatalf("stats = %+v, want Unresolved=0 Emitted=1", stats)
+	}
+	if got := client.calls[0].Memberships[0].SourceNodeUUID; got != "018f0000-0000-7000-8000-000000000888" {
+		t.Fatalf("SourceNodeUUID = %q, want legacy UUID", got)
+	}
+}
+
+type panicResolver struct{}
+
+func (panicResolver) Resolve(path string) (string, bool, error) {
+	return "", false, fmt.Errorf("unexpected ContentIndex call for %q", path)
+}
+
+func TestSnapshotConsultsRewrittenIndexBeforeContentIndex(t *testing.T) {
+	ctx := context.Background()
+	db := openTestDBForSyncWithClips(t, []struct {
+		timelineID, timelineName, seqID, trackID, itemID, name, mediaPath, inPoint, start, duration string
+	}{
+		{"tl1", "Master", "seq1", "track1", "item-1", "clip A", `D:\Videos\legacy.mov`, "0", "0", "10"},
+	})
+	defer func() { _ = db.Close() }()
+
+	idxPath := filepath.Join(t.TempDir(), "node-index.json")
+	if err := os.WriteFile(idxPath, []byte(`{"/storage/legacy.mov": "018f0000-0000-7000-8000-000000000888"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fileIdx, err := nodeindex.Load(idxPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	client := &fakeSnapshotSubmitter{response: branchdam.ResolveSnapshotResponse{Created: 1}}
+	s := &Syncer{
+		DB:             db,
+		AgentID:        "agent-a",
+		DatabaseURL:    "file:/tmp/resolve.db?mode=ro",
+		UseSnapshot:    true,
+		SnapshotClient: client,
+		Index:          nodeindex.Chain{fileIdx},
+		RewrittenIndex: fileIdx,
+		ContentIndex:   panicResolver{},
 		PathRewrites:   []PathRewrite{{From: `D:\Videos\`, To: "/storage/"}},
 	}
 	stats, err := s.Sync(ctx)

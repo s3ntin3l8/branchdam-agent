@@ -2,6 +2,7 @@ package nodeindex
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"sync/atomic"
@@ -224,5 +225,119 @@ func TestChainFallsBackToLegacyJSON(t *testing.T) {
 	uuid, ok, err := chain.Resolve("/legacy/path.dng")
 	if err != nil || !ok || uuid != "legacy-uuid" {
 		t.Fatalf("Chain.Resolve legacy = (%q, %v, %v), want (legacy-uuid, true, nil)", uuid, ok, err)
+	}
+}
+
+func TestContentHashResolverFirstFileExceedsBudget(t *testing.T) {
+	dir := t.TempDir()
+	big := filepath.Join(dir, "big.mov")
+	small := filepath.Join(dir, "small.mov")
+	if err := os.WriteFile(big, make([]byte, 200), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(small, make([]byte, 20), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	checker := &fakeCheckerWithDefault{uuid: "node-live"}
+	res := NewContentHashResolver(context.Background(), checker, WithHashBudget(100))
+
+	if uuid, ok, err := res.Resolve(big); err != nil || ok || uuid != "" {
+		t.Fatalf("first over-budget file Resolve = (%q, %v, %v), want (\"\", false, nil)", uuid, ok, err)
+	}
+	if uuid, ok, err := res.Resolve(small); err != nil || ok || uuid != "" {
+		t.Fatalf("post-budget file Resolve = (%q, %v, %v), want (\"\", false, nil)", uuid, ok, err)
+	}
+	if got := checker.calls.Load(); got != 0 {
+		t.Fatalf("CheckContent calls = %d, want 0", got)
+	}
+}
+
+type failingChecker struct {
+	calls atomic.Int32
+}
+
+func (f *failingChecker) CheckContent(_ context.Context, _ branchdam.ContentCheckQuery) (branchdam.ContentCheckResult, error) {
+	f.calls.Add(1)
+	return branchdam.ContentCheckResult{}, errors.New("server 500")
+}
+
+func TestContentHashResolverFailsOpenOnCheckContentError(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "clip.mov")
+	if err := os.WriteFile(p, []byte("hello"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	checker := &failingChecker{}
+	res := NewContentHashResolver(context.Background(), checker)
+
+	if uuid, ok, err := res.Resolve(p); err != nil || ok || uuid != "" {
+		t.Fatalf("first Resolve on CheckContent error = (%q, %v, %v), want (\"\", false, nil)", uuid, ok, err)
+	}
+	if uuid, ok, err := res.Resolve(p); err != nil || ok || uuid != "" {
+		t.Fatalf("second Resolve on cached error = (%q, %v, %v), want (\"\", false, nil)", uuid, ok, err)
+	}
+	if got := checker.calls.Load(); got != 1 {
+		t.Fatalf("CheckContent calls = %d, want 1 (negative entry cached)", got)
+	}
+}
+
+func TestContentHashResolverRespectsCanceledContext(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "clip.mov")
+	if err := os.WriteFile(p, []byte("hello"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	checker := &fakeCheckerWithDefault{uuid: "node-live"}
+	res := NewContentHashResolver(ctx, checker)
+
+	if _, ok, err := res.Resolve(p); err == nil || ok {
+		t.Fatalf("Resolve with canceled ctx = (%v, %v), want (false, err)", ok, err)
+	}
+	if got := checker.calls.Load(); got != 0 {
+		t.Fatalf("CheckContent calls = %d, want 0", got)
+	}
+}
+
+func TestQueueResolverSourcePathSizeCheck(t *testing.T) {
+	ctx := context.Background()
+	store := openTestQueue(t)
+	dir := t.TempDir()
+	cardFile := filepath.Join(dir, "IMG_0001.CR3")
+	if err := os.WriteFile(cardFile, []byte("new-card-different-size"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := store.InsertPending(ctx, queue.NewRecord{
+		NodeUUID:   "node-old",
+		Kind:       queue.KindMedia,
+		SourcePath: cardFile,
+		LocalPath:  filepath.Join(dir, "missing-local.CR3"),
+		SizeBytes:  5,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.MarkNodeCreatedSubmitted(ctx, "node-old", "evt-1", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.MarkArchiveCopyDone(ctx, "node-old"); err != nil {
+		t.Fatal(err)
+	}
+
+	res := NewQueueResolver(ctx, store)
+	if uuid, ok, err := res.Resolve(cardFile); err != nil || ok || uuid != "" {
+		t.Fatalf("Resolve with mismatched source_path size = (%q, %v, %v), want (\"\", false, nil)", uuid, ok, err)
+	}
+
+	// Now write a file with matching size (5 bytes) and verify it resolves.
+	if err := os.WriteFile(cardFile, []byte("12345"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if uuid, ok, err := res.Resolve(cardFile); err != nil || !ok || uuid != "node-old" {
+		t.Fatalf("Resolve with matching source_path size = (%q, %v, %v), want (node-old, true, nil)", uuid, ok, err)
 	}
 }

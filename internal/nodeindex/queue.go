@@ -2,6 +2,7 @@ package nodeindex
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 
 	"github.com/s3ntin3l8/branchdam-agent/internal/queue"
@@ -63,6 +64,14 @@ func (q *QueueResolver) Resolve(path string) (string, bool, error) {
 		}
 		if ok {
 			if uuid, valid := resolvedNodeUUID(rec); valid {
+				// source_path is not unique (a reformatted card reuses DCIM
+				// filenames); if the file is present locally with a different
+				// size, skip this row so we don't link the wrong node.
+				if rec.SizeBytes > 0 {
+					if info, statErr := os.Lstat(p); statErr == nil && (!info.Mode().IsRegular() || info.Size() != rec.SizeBytes) {
+						continue
+					}
+				}
 				return uuid, true, nil
 			}
 		}

@@ -116,6 +116,10 @@ type Syncer struct {
 	// queried with the rewritten container path when Index does not match
 	// the workstation path.
 	RewrittenIndex nodeindex.Resolver
+	// ContentIndex is an optional last-resort resolver (ContentHashResolver)
+	// queried with the workstation path only after Index and RewrittenIndex
+	// both miss.
+	ContentIndex   nodeindex.Resolver
 	Client         EdgeAttacher
 	SnapshotClient SnapshotSubmitter
 	UseSnapshot    bool // production and dry-run path; legacy path is test-only

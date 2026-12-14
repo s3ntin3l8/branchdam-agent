@@ -474,7 +474,7 @@ func (s *luminarSyncer) Sync(ctx context.Context) (tray.SyncSummary, error) {
 	}
 	defer func() { _ = catalog.Close() }()
 
-	index, _, closeResolver, err := buildNodeResolver(ctx, s.queueDBPath, s.nodeIndexPath, s.checker)
+	fastIdx, _, contentIdx, closeResolver, err := buildNodeResolver(ctx, s.queueDBPath, s.nodeIndexPath, s.checker)
 	if err != nil {
 		return tray.SyncSummary{DryRun: s.dryRun}, err
 	}
@@ -482,7 +482,7 @@ func (s *luminarSyncer) Sync(ctx context.Context) (tray.SyncSummary, error) {
 
 	syncer := &luminar.Syncer{
 		Catalog: catalog,
-		Index:   index,
+		Index:   nodeindex.Chain{fastIdx, contentIdx},
 		Client:  s.client,
 		AgentID: s.agentID,
 		DryRun:  s.dryRun,
@@ -561,10 +561,12 @@ func applePhotosSummary(st applephotos.Stats, dryRun bool) tray.SyncSummary {
 	}
 }
 
-// buildNodeResolver constructs the per-pass Chain resolver (queue.db, optional
-// JSON FileIndex, content-hash) and returns the loaded FileIndex separately so
-// Resolve can fall back to it on rewritten server paths.
-func buildNodeResolver(ctx context.Context, queueDBPath, nodeIndexPath string, checker nodeindex.ContentChecker) (index nodeindex.Resolver, fileIdx nodeindex.Resolver, closeFn func(), err error) {
+// buildNodeResolver constructs the per-pass resolvers:
+//   - fastIndex: queue.db followed by optional JSON FileIndex
+//   - fileIdx: the loaded JSON FileIndex alone (so Resolve can fall back to it
+//     on rewritten server paths before paying content-hash I/O)
+//   - contentIdx: optional ContentHashResolver (nil when checker is nil)
+func buildNodeResolver(ctx context.Context, queueDBPath, nodeIndexPath string, checker nodeindex.ContentChecker) (fastIndex nodeindex.Resolver, fileIdx nodeindex.Resolver, contentIdx nodeindex.Resolver, closeFn func(), err error) {
 	var qStore *queue.Store
 	closeFn = func() {
 		if qStore != nil {
@@ -575,28 +577,32 @@ func buildNodeResolver(ctx context.Context, queueDBPath, nodeIndexPath string, c
 	var chain nodeindex.Chain
 	if queueDBPath != "" {
 		if _, statErr := os.Stat(queueDBPath); statErr == nil {
-			qStore, err = queue.OpenReadOnly(queueDBPath)
-			if err != nil {
-				return nil, nil, closeFn, err
+			var openErr error
+			qStore, openErr = queue.OpenReadOnly(queueDBPath)
+			if openErr != nil {
+				slog.Warn("nodeindex: open queue.db read-only failed; continuing without queue resolver",
+					"path", queueDBPath, "err", openErr)
+			} else {
+				chain = append(chain, nodeindex.NewQueueResolver(ctx, qStore))
 			}
-			chain = append(chain, nodeindex.NewQueueResolver(ctx, qStore))
 		} else if !errors.Is(statErr, fs.ErrNotExist) {
-			return nil, nil, closeFn, statErr
+			slog.Warn("nodeindex: stat queue.db failed; continuing without queue resolver",
+				"path", queueDBPath, "err", statErr)
 		}
 	}
 	if nodeIndexPath != "" {
 		idx, loadErr := nodeindex.Load(nodeIndexPath)
 		if loadErr != nil {
 			closeFn()
-			return nil, nil, func() {}, loadErr
+			return nil, nil, nil, func() {}, loadErr
 		}
 		fileIdx = idx
 		chain = append(chain, idx)
 	}
 	if checker != nil {
-		chain = append(chain, nodeindex.NewContentHashResolver(ctx, checker))
+		contentIdx = nodeindex.NewContentHashResolver(ctx, checker)
 	}
-	return chain, fileIdx, closeFn, nil
+	return chain, fileIdx, contentIdx, closeFn, nil
 }
 
 // resolveDBSyncer implements tray.IntegrationSyncer over internal/resolve --
@@ -668,7 +674,7 @@ func (s *resolveDBSyncer) Sync(ctx context.Context) (tray.SyncSummary, error) {
 	}
 	defer func() { _ = db.Close() }()
 
-	index, fileIdx, closeResolver, err := buildNodeResolver(ctx, s.queueDBPath, s.nodeIndexPath, s.checker)
+	fastIdx, fileIdx, contentIdx, closeResolver, err := buildNodeResolver(ctx, s.queueDBPath, s.nodeIndexPath, s.checker)
 	if err != nil {
 		return tray.SyncSummary{DryRun: s.dryRun}, err
 	}
@@ -676,8 +682,9 @@ func (s *resolveDBSyncer) Sync(ctx context.Context) (tray.SyncSummary, error) {
 
 	syncer := &resolve.Syncer{
 		DB:              db,
-		Index:           index,
+		Index:           fastIdx,
 		RewrittenIndex:  fileIdx,
+		ContentIndex:    contentIdx,
 		Client:          s.client,
 		VirtualEmitter:  s.virtualEmitter,
 		SnapshotClient:  s.snapshotClient,

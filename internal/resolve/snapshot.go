@@ -175,6 +175,13 @@ func (s *Syncer) syncSnapshot(ctx context.Context, clips []TimelineClip) (Stats,
 				}
 			}
 		}
+		if !found && s.ContentIndex != nil {
+			var err error
+			nodeUUID, found, err = s.ContentIndex.Resolve(key.path)
+			if err != nil {
+				return stats, fmt.Errorf("resolve: content hash lookup %q: %w", key.path, err)
+			}
+		}
 		if !found {
 			if !hasRewrite {
 				stats.NoRewrite++

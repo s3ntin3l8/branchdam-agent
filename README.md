@@ -298,10 +298,12 @@ go run ./cmd/branchdam-agent luminar-sync -config config.yaml -catalog /path/to/
 ```
 
 `node-index.json` (`integrations.nodeIndexPath`) is optional for tray
-integrations — the tray resolves paths automatically from `queue.db` and
-BLAKE3 content hashing via `check-content`, falling back to `nodeIndexPath`
-when set. See [`internal/nodeindex`](internal/nodeindex/nodeindex.go)'s doc
-comment and [`docs/luminar-catalog.md`](docs/luminar-catalog.md).
+integrations — the tray resolves paths automatically from `queue.db`,
+optional `nodeIndexPath`, and then BLAKE3 content hashing via
+`check-content`. (The standalone `luminar-sync` CLI still requires
+`-node-index` or `integrations.nodeIndexPath`.) See
+[`internal/nodeindex`](internal/nodeindex/nodeindex.go)'s doc comment
+and [`docs/luminar-catalog.md`](docs/luminar-catalog.md).
 
 **Config fallback.** `-catalog` and `-node-index` fall back to `integrations.luminar.catalogPath`
 and `integrations.nodeIndexPath` in config when the flag isn't passed at all, so a config the tray

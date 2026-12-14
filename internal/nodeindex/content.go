@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	"os"
@@ -45,13 +46,6 @@ func WithHashBudget(bytes int64) ContentHashOption {
 	}
 }
 
-// WithLogger sets the logger used when the hash budget is exhausted.
-func WithLogger(logger *slog.Logger) ContentHashOption {
-	return func(r *ContentHashResolver) {
-		r.logger = logger
-	}
-}
-
 // ContentHashResolver resolves local regular files by computing their BLAKE3
 // digest and querying /api/v1/agent/check-content. Results are cached in memory
 // for the pass, keyed on path + size + mtime, and total hashed bytes are
@@ -60,7 +54,6 @@ type ContentHashResolver struct {
 	ctx     context.Context
 	checker ContentChecker
 	budget  int64
-	logger  *slog.Logger
 
 	mu          sync.Mutex
 	cache       map[contentCacheKey]contentCacheEntry
@@ -113,10 +106,10 @@ func (r *ContentHashResolver) Resolve(path string) (string, bool, error) {
 		return entry.uuid, entry.ok, nil
 	}
 
-	if r.budgetSpent || r.budget <= 0 || (r.hashed > 0 && r.hashed+size > r.budget) {
+	if r.budgetSpent || r.budget <= 0 || size > r.budget-r.hashed {
 		if !r.budgetSpent {
 			r.budgetSpent = true
-			r.log().Warn("nodeindex: content-hash budget spent; remaining paths unresolved for this pass",
+			slog.Warn("nodeindex: content-hash budget spent; remaining paths unresolved for this pass",
 				"hashedBytes", r.hashed, "budgetBytes", r.budget, "nextPath", path)
 		}
 		return "", false, nil
@@ -129,7 +122,7 @@ func (r *ContentHashResolver) Resolve(path string) (string, bool, error) {
 		}
 		return "", false, fmt.Errorf("nodeindex: open %q: %w", path, err)
 	}
-	hash, hashErr := hashing.FullHash(f)
+	hash, hashErr := hashing.FullHash(ctxReader{ctx: r.ctx, r: f})
 	_ = f.Close()
 	if hashErr != nil {
 		return "", false, fmt.Errorf("nodeindex: hash %q: %w", path, hashErr)
@@ -142,7 +135,9 @@ func (r *ContentHashResolver) Resolve(path string) (string, bool, error) {
 
 	res, err := r.checker.CheckContent(r.ctx, branchdam.ContentCheckQuery{FullHash: hash})
 	if err != nil {
-		return "", false, fmt.Errorf("nodeindex: check-content %q: %w", path, err)
+		slog.Warn("nodeindex: check-content failed; treating as unresolved", "path", path, "err", err)
+		r.cache[key] = contentCacheEntry{uuid: "", ok: false}
+		return "", false, nil
 	}
 
 	ok := res.Found && res.NodeUUID != "" && isLiveLifecycleState(res.LifecycleState)
@@ -154,11 +149,16 @@ func (r *ContentHashResolver) Resolve(path string) (string, bool, error) {
 	return uuid, ok, nil
 }
 
-func (r *ContentHashResolver) log() *slog.Logger {
-	if r.logger != nil {
-		return r.logger
+type ctxReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (c ctxReader) Read(p []byte) (int, error) {
+	if err := c.ctx.Err(); err != nil {
+		return 0, err
 	}
-	return slog.Default()
+	return c.r.Read(p)
 }
 
 func isLiveLifecycleState(state string) bool {
