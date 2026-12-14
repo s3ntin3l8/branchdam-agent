@@ -145,7 +145,7 @@ func volumeDevicePath(mountPath string) (string, error) {
 	if len(p) < 2 || p[1] != ':' || !isASCIILetter(p[0]) {
 		return "", fmt.Errorf("%w: %q", errNotDriveRoot, mountPath)
 	}
-	if len(p) > 2 && !(len(p) == 3 && (p[2] == '\\' || p[2] == '/')) {
+	if len(p) > 2 && (len(p) != 3 || (p[2] != '\\' && p[2] != '/')) {
 		return "", fmt.Errorf("%w: %q", errNotDriveRoot, mountPath)
 	}
 	return `\\.\` + strings.ToUpper(p[:1]) + ":", nil
