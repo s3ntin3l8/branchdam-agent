@@ -441,8 +441,11 @@ func drainUploadOne(uctx context.Context, up uploadDrainer, store *queue.Store, 
 		resp, err := drainTusUpload(uctx, up, store, r, opts, ts, onBytes, onVerify)
 		switch {
 		case err == nil:
+			if strings.EqualFold(resp.Status, "DEDUPLICATED") && !verifyDeduplicatedQueuedCopy(uctx, durable, store, r, onVerify, fail, attempt) {
+				return false
+			}
 			finishDrainedUpload(durable, store, r, resp, stats, fail)
-			return
+			return false
 		case errors.Is(err, branchdam.ErrTusUnsupported):
 			slog.Info("drain: the server does not support resumable uploads; using single-request uploads for the rest of this pass", "err", err)
 			ts.off = true
@@ -500,33 +503,40 @@ func drainUploadOne(uctx context.Context, up uploadDrainer, store *queue.Store, 
 		}
 		return handleDrainUploadErr(err, fail, attempt)
 	}
-	if strings.EqualFold(resp.Status, "DEDUPLICATED") {
-		// The server answers a hash it already holds before reading the
-		// body, so no byte of this copy was checked against the BLAKE3,
-		// and the size/mtime tripwire misses a same-size rewrite: re-hash
-		// it before the row is finished and the copy placed (an UPLOADED
-		// answer was checked against the bytes received). A row a card
-		// re-insert finished meanwhile may have had its copy moved: leave
-		// it, as finishDrainedUpload would, rather than fail to read it.
-		if finishedByReinsert(durable, store, r) {
-			return
-		}
-		vr, verr := rehashQueuedCopy(uctx, r, onVerify)
-		switch {
-		case verr == nil && vr.Verified:
-		case verr == nil:
-			slog.Warn("drain: the server deduplicated this upload, but the local copy no longer matches its recorded BLAKE3", "node", r.NodeUUID, "path", r.LocalPath, "want", r.FullHash, "got", vr.Hash)
-			fail("local copy changed since it was queued")
-			return
-		case uctx.Err() != nil:
-			return // shutting down: not a failed attempt
-		default:
-			attempt(fmt.Sprintf("re-hash the local copy: %v", verr))
-			return
-		}
+	if strings.EqualFold(resp.Status, "DEDUPLICATED") && !verifyDeduplicatedQueuedCopy(uctx, durable, store, r, onVerify, fail, attempt) {
+		return false
 	}
 	finishDrainedUpload(durable, store, r, resp, stats, fail)
 	return false
+}
+
+// verifyDeduplicatedQueuedCopy re-hashes r's local copy when the server
+// answered DEDUPLICATED: the server matches a hash it already holds before
+// reading the body, so no byte of this copy was checked against the BLAKE3,
+// and the size/mtime tripwire misses a same-size rewrite. Returns true when
+// finishDrainedUpload should proceed (the local copy verified), or false
+// when the caller should return (the row was already finished by a card
+// re-insert, failed, backed off, or uctx was canceled).
+func verifyDeduplicatedQueuedCopy(uctx, durable context.Context, store *queue.Store, r queue.Record, onVerify func(int64), fail, attempt func(string)) bool {
+	// A row a card re-insert finished meanwhile may have had its copy moved:
+	// leave it, as finishDrainedUpload would, rather than fail to read it.
+	if finishedByReinsert(durable, store, r) {
+		return false
+	}
+	vr, verr := rehashQueuedCopy(uctx, r, onVerify)
+	switch {
+	case verr == nil && vr.Verified:
+		return true
+	case verr == nil:
+		slog.Warn("drain: the server deduplicated this upload, but the local copy no longer matches its recorded BLAKE3", "node", r.NodeUUID, "path", r.LocalPath, "want", r.FullHash, "got", vr.Hash)
+		fail("local copy changed since it was queued")
+		return false
+	case uctx.Err() != nil:
+		return false // shutting down: not a failed attempt
+	default:
+		attempt(fmt.Sprintf("re-hash the local copy: %v", verr))
+		return false
+	}
 }
 
 // finishedByReinsert reports (and logs) whether a card re-insert finished
@@ -604,7 +614,7 @@ func drainTusUpload(uctx context.Context, up uploadDrainer, store *queue.Store, 
 // MarkUploadDone (which also clears a tus URL), then the move to the
 // server's relativePath.
 func finishDrainedUpload(durable context.Context, store *queue.Store, r queue.Record, resp *branchdam.UploadResponse, stats *DrainStats, fail func(string)) {
-	if resp.Blake3Hash != "" && !strings.EqualFold(resp.Blake3Hash, r.FullHash) {
+	if !strings.EqualFold(resp.Status, "DEDUPLICATED") && resp.Blake3Hash != "" && !strings.EqualFold(resp.Blake3Hash, r.FullHash) {
 		fail(fmt.Sprintf("server stored BLAKE3 %s for node %s at %s, local copy is %s -- the server copy differs and should be removed",
 			resp.Blake3Hash, resp.NodeUUID, resp.RelativePath, r.FullHash))
 		return

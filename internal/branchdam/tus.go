@@ -179,7 +179,8 @@ func (c *Client) TusDelete(ctx context.Context, uploadURL string) error {
 // returns ErrTusResultUnknown when the server committed every byte but
 // sent no X-Node-Uuid (look the node up by hash), ErrTusOffsetMismatch on
 // a 204 short of sizeBytes, and ErrUploadHashMismatch when opts.Blake3Hash
-// is set and X-Blake3-Hash is missing or differs.
+// is set, X-Upload-Status is not DEDUPLICATED, and X-Blake3-Hash is missing
+// or differs.
 //
 // Like Upload, the body and the response read are guarded by the idle
 // watchdog (ErrUploadStalled). After ErrUploadStalled or a cancelled ctx,
@@ -318,7 +319,7 @@ func (c *Client) TusPatch(ctx context.Context, uploadURL string, body io.Reader,
 	if out.NodeUUID == "" {
 		return nil, ErrTusResultUnknown
 	}
-	if opts.Blake3Hash != "" && !strings.EqualFold(out.Blake3Hash, opts.Blake3Hash) {
+	if !strings.EqualFold(out.Status, "DEDUPLICATED") && opts.Blake3Hash != "" && !strings.EqualFold(out.Blake3Hash, opts.Blake3Hash) {
 		reported := out.Blake3Hash
 		if reported == "" {
 			reported = "no hash"

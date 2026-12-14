@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -27,6 +28,8 @@ type drainUploadClient struct {
 	// status, when set, is the answer's status. "DEDUPLICATED" echoes the
 	// sent X-Blake3-Hash, as branchDAM does without hashing the body.
 	status string
+	// blake3Hash, when non-nil, overrides Blake3Hash in the response.
+	blake3Hash *string
 	// slow, when set, makes Upload wait that long before answering and fail
 	// with the context's error if the context ended meanwhile.
 	slow time.Duration
@@ -73,6 +76,9 @@ func (u *drainUploadClient) Upload(ctx context.Context, r io.Reader, opts branch
 	}
 	if u.status == "DEDUPLICATED" {
 		resp.BytesWritten, resp.Blake3Hash = 0, opts.Blake3Hash
+	}
+	if u.blake3Hash != nil {
+		resp.Blake3Hash = *u.blake3Hash
 	}
 	return resp, nil
 }
@@ -1123,6 +1129,78 @@ func TestFinderSidecarCollisionThroughUploadAndDrain(t *testing.T) {
 			assertFinderFile(t, filepath.Join(local, "2026", "X 2.SRT"), contents["X 2.SRT"])
 			assertFinderFile(t, filepath.Join(local, "2026", "X 2_1.SRT"), contents["X.SRT 2"])
 			assertFinderCardFiles(t, card, contents)
+		})
+	}
+}
+
+// TestDrainSingleRequestDeduplicatedWithDifferentHash: a queued single-request
+// upload receiving DEDUPLICATED with a different (or empty) BLAKE3 still
+// re-hashes the local copy, marks the row DONE with the returned node UUID,
+// keeps full_hash unchanged, and does not re-upload on the next pass. UPLOADED
+// with a different hash still fails the row.
+func TestDrainSingleRequestDeduplicatedWithDifferentHash(t *testing.T) {
+	const content = "queued single-request bytes"
+	wantLocalHash := blake3Bytes([]byte(content))
+	differentHash := strings.Repeat("dd", 32)
+	emptyHash := ""
+
+	for _, tc := range []struct {
+		name     string
+		status   string
+		respHash *string
+		wantFail bool
+	}{
+		{name: "DEDUPLICATED different hash", status: "DEDUPLICATED", respHash: &differentHash},
+		{name: "deduplicated lowercase empty hash", status: "deduplicated", respHash: &emptyHash},
+		{name: "UPLOADED different hash fails", status: "UPLOADED", respHash: &differentHash, wantFail: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			card, localRoot := filepath.Join(dir, "card"), filepath.Join(dir, "local")
+			writeUploadCardFile(t, card, "IMG_0001.JPG", content, time.Time{})
+			store, _ := openUploadQueue(t)
+			node := ingestOne(t, meteredQueueEngine(t, localRoot, store), card)[0].UploadQueueID
+
+			client := &drainUploadClient{
+				status:     tc.status,
+				blake3Hash: tc.respHash,
+				relPath:    func(branchdam.UploadOptions) string { return "2025/EXISTING.JPG" },
+			}
+			stats, err := Drain(context.Background(), client, store, "agent-1", nil)
+			if err != nil {
+				t.Fatalf("Drain: %v", err)
+			}
+			r := rowByNode(t, store, node)
+			if tc.wantFail {
+				if stats.UploadsFailed != 1 || stats.UploadsDone != 0 || r.UploadStatus != queue.StatusFailed {
+					t.Fatalf("stats=%+v row=%+v, want FAILED", stats, r)
+				}
+				return
+			}
+			if stats.UploadsDone != 1 || stats.UploadsFailed != 0 {
+				t.Fatalf("stats = %+v, want UploadsDone=1 UploadsFailed=0", stats)
+			}
+			if r.UploadStatus != queue.StatusDone {
+				t.Errorf("UploadStatus = %q, want DONE", r.UploadStatus)
+			}
+			if r.ServerNodeUUID != "srv-node-1" {
+				t.Errorf("ServerNodeUUID = %q, want srv-node-1", r.ServerNodeUUID)
+			}
+			if r.FullHash != wantLocalHash {
+				t.Errorf("FullHash = %q, want local hash %q", r.FullHash, wantLocalHash)
+			}
+			wantLocal := filepath.Join(localRoot, "2025", "EXISTING.JPG")
+			if b, err := os.ReadFile(wantLocal); err != nil || string(b) != content {
+				t.Errorf("local copy = %q, %v; want %q", b, err, content)
+			}
+
+			stats2, err := Drain(context.Background(), client, store, "agent-1", nil)
+			if err != nil {
+				t.Fatalf("second Drain: %v", err)
+			}
+			if stats2.UploadsDone != 0 || stats2.UploadsFailed != 0 || len(client.uploads) != 1 {
+				t.Errorf("second drain: stats=%+v uploads=%d, want no second upload", stats2, len(client.uploads))
+			}
 		})
 	}
 }

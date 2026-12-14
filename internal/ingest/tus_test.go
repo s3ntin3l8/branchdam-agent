@@ -97,6 +97,10 @@ type tusFake struct {
 	// createRefuse, when set, answers a create 400 with this problem+json
 	// detail.
 	createRefuse string
+	// uploadStatus and uploadHash, when set, override X-Upload-Status and
+	// X-Blake3-Hash on a completed tus PATCH.
+	uploadStatus string
+	uploadHash   *string
 }
 
 func newTusFake(t *testing.T) *tusFake {
@@ -309,8 +313,18 @@ func (f *tusFake) serveUpload(w http.ResponseWriter, r *http.Request, id string)
 		if int64(len(u.data)) == u.length && !f.noResult {
 			u.node = "srv-tus-" + id
 			w.Header().Set("X-Node-Uuid", u.node)
-			w.Header().Set("X-Upload-Status", "UPLOADED")
-			w.Header().Set("X-Blake3-Hash", blake3Bytes(u.data))
+			status := "UPLOADED"
+			if f.uploadStatus != "" {
+				status = f.uploadStatus
+			}
+			w.Header().Set("X-Upload-Status", status)
+			hash := blake3Bytes(u.data)
+			if f.uploadHash != nil {
+				hash = *f.uploadHash
+			}
+			if hash != "" {
+				w.Header().Set("X-Blake3-Hash", hash)
+			}
 			if !f.noRelPath {
 				w.Header().Set("X-Relative-Path", tusFakeDir+u.filename)
 			}
@@ -1188,6 +1202,143 @@ func TestIngestTusInterruptKeepCopyFailureDeletes(t *testing.T) {
 	}
 	if rows := allRows(t, store); len(rows) != 0 {
 		t.Fatalf("rows = %+v, want none", rows)
+	}
+}
+
+// TestIngestTusDeduplicatedWithDifferentHash: online upload mode over tus
+// accepts a DEDUPLICATED completion whose X-Blake3-Hash differs from the sent
+// bytes, returns the server node UUID, and keeps the local copy.
+func TestIngestTusDeduplicatedWithDifferentHash(t *testing.T) {
+	differentHash := strings.Repeat("ee", 32)
+	localRoot := filepath.Join(t.TempDir(), "local")
+	f := newTusFake(t)
+	f.set(func(f *tusFake) {
+		f.uploadStatus = "DEDUPLICATED"
+		f.uploadHash = &differentHash
+	})
+	e := tusEngine(f, localRoot, 1)
+	card := filepath.Join(t.TempDir(), "card")
+	writeUploadCardFile(t, card, "IMG_0001.JPG", tusPayload, time.Time{})
+	res, err := e.IngestCard(context.Background(), card)
+	if err != nil {
+		t.Fatalf("IngestCard: %v", err)
+	}
+	fr := res.Files[0]
+	if fr.Err != nil || fr.Deferred || fr.Queued {
+		t.Fatalf("unexpected file result: %+v", fr)
+	}
+	if fr.NodeUUID != "srv-tus-up1" {
+		t.Errorf("NodeUUID = %q, want srv-tus-up1", fr.NodeUUID)
+	}
+	wantLocal := filepath.Join(localRoot, filepath.FromSlash(tusFakeDir), "IMG_0001.JPG")
+	if fr.LocalPath != wantLocal {
+		t.Errorf("LocalPath = %q, want %q", fr.LocalPath, wantLocal)
+	}
+	if b, err := os.ReadFile(wantLocal); err != nil || string(b) != tusPayload {
+		t.Errorf("local copy missing or altered: len=%d err=%v", len(b), err)
+	}
+	noAgentTemps(t, localRoot)
+}
+
+// TestDrainTusDeduplicatedWithDifferentHash: Drain over tus accepts a
+// DEDUPLICATED completion with a different (or empty) X-Blake3-Hash, marks the
+// row DONE with the returned node UUID, keeps the local full_hash unchanged,
+// and performs no second upload on the next pass.
+func TestDrainTusDeduplicatedWithDifferentHash(t *testing.T) {
+	differentHash := strings.Repeat("ee", 32)
+	emptyHash := ""
+	wantLocalHash := blake3Bytes([]byte(tusPayload))
+
+	for _, tc := range []struct {
+		name     string
+		respHash *string
+	}{
+		{name: "different hash", respHash: &differentHash},
+		{name: "empty hash", respHash: &emptyHash},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			localRoot := filepath.Join(t.TempDir(), "local")
+			store, _ := openUploadQueue(t)
+			node, _ := queuedTusRow(t, store, localRoot)
+
+			f := newTusFake(t)
+			f.set(func(f *tusFake) {
+				f.uploadStatus = "deduplicated"
+				f.uploadHash = tc.respHash
+			})
+			stats := drainTus(t, f, store, time.Now(), 1)
+			if stats.UploadsDone != 1 || stats.UploadsFailed != 0 {
+				t.Fatalf("stats = %+v, want UploadsDone=1 UploadsFailed=0", stats)
+			}
+			r := rowByNode(t, store, node)
+			if r.UploadStatus != queue.StatusDone {
+				t.Errorf("UploadStatus = %q, want DONE", r.UploadStatus)
+			}
+			if r.ServerNodeUUID != "srv-tus-up1" {
+				t.Errorf("ServerNodeUUID = %q, want srv-tus-up1", r.ServerNodeUUID)
+			}
+			if r.FullHash != wantLocalHash {
+				t.Errorf("FullHash = %q, want local hash %q", r.FullHash, wantLocalHash)
+			}
+			wantLocal := filepath.Join(localRoot, filepath.FromSlash(tusFakeDir), "IMG_0001.JPG")
+			if b, err := os.ReadFile(wantLocal); err != nil || string(b) != tusPayload {
+				t.Errorf("local copy missing or altered: len=%d err=%v", len(b), err)
+			}
+
+			f.resetLog()
+			stats2 := drainTus(t, f, store, time.Now(), 1)
+			if stats2.UploadsDone != 0 || stats2.UploadsFailed != 0 || len(f.log) != 0 {
+				t.Errorf("second drain: stats=%+v log=%v, want no uploads", stats2, f.log)
+			}
+		})
+	}
+}
+
+// TestDrainTusDeduplicatedRehashFailsOnSameSizeRewrite: a queued tus upload
+// receiving DEDUPLICATED re-hashes the local copy before finishing the row, so
+// a same-size rewrite inside the recorded mtime second fails the row instead
+// of marking it DONE or moving the modified file.
+func TestDrainTusDeduplicatedRehashFailsOnSameSizeRewrite(t *testing.T) {
+	differentHash := strings.Repeat("ee", 32)
+	localRoot := filepath.Join(t.TempDir(), "local")
+	store, _ := openUploadQueue(t)
+	node, local := queuedTusRow(t, store, localRoot)
+	origRow := rowByNode(t, store, node)
+
+	rewritten := strings.Repeat("x", len(tusPayload))
+	if err := os.WriteFile(local, []byte(rewritten), 0o600); err != nil {
+		t.Fatalf("rewrite local: %v", err)
+	}
+	origTime := time.Unix(origRow.MtimeUnix, 0)
+	if err := os.Chtimes(local, origTime, origTime); err != nil {
+		t.Fatalf("chtimes local: %v", err)
+	}
+
+	f := newTusFake(t)
+	f.set(func(f *tusFake) {
+		f.uploadStatus = "DEDUPLICATED"
+		f.uploadHash = &differentHash
+	})
+	stats := drainTus(t, f, store, time.Now(), 1)
+	if stats.UploadsFailed != 1 || stats.UploadsDone != 0 {
+		t.Fatalf("stats = %+v, want UploadsFailed=1 UploadsDone=0", stats)
+	}
+	r := rowByNode(t, store, node)
+	if r.UploadStatus != queue.StatusFailed {
+		t.Errorf("UploadStatus = %q, want FAILED", r.UploadStatus)
+	}
+	if r.FullHash != origRow.FullHash {
+		t.Errorf("FullHash = %q, want %q", r.FullHash, origRow.FullHash)
+	}
+	if r.UploadResumeURL != "" {
+		t.Errorf("UploadResumeURL = %q, want cleared", r.UploadResumeURL)
+	}
+	if b, err := os.ReadFile(local); err != nil || string(b) != rewritten {
+		t.Errorf("local copy = %q, %v; want rewritten bytes kept in place", b, err)
+	}
+	moved := filepath.Join(localRoot, filepath.FromSlash(tusFakeDir), "IMG_0001.JPG")
+	if _, err := os.Stat(moved); !os.IsNotExist(err) {
+		t.Errorf("moved file at %s exists or stat err=%v, want not moved", moved, err)
 	}
 }
 

@@ -8,6 +8,7 @@ import (
 	"crypto/tls"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -290,5 +291,47 @@ func TestUploadHashChecks(t *testing.T) {
 	}
 	if _, err := c.Upload(context.Background(), bytes.NewReader([]byte("x")), UploadOptions{Blake3Hash: "nothex"}); err == nil {
 		t.Error("invalid Blake3Hash accepted")
+	}
+}
+
+func TestUploadDeduplicatedHashChecks(t *testing.T) {
+	sent := strings.Repeat("a", 64)
+	other := strings.Repeat("b", 64)
+	cases := []struct {
+		name     string
+		status   string
+		respHash string
+		wantErr  error
+	}{
+		{name: "DEDUPLICATED different hash", status: "DEDUPLICATED", respHash: other},
+		{name: "deduplicated lowercase empty hash", status: "deduplicated", respHash: ""},
+		{name: "UPLOADED different hash", status: "UPLOADED", respHash: other, wantErr: ErrUploadHashMismatch},
+		{name: "missing status different hash", status: "", respHash: other, wantErr: ErrUploadHashMismatch},
+		{name: "unknown status different hash", status: "OTHER", respHash: other, wantErr: ErrUploadHashMismatch},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, _ = io.Copy(io.Discard, r.Body)
+				w.WriteHeader(http.StatusOK)
+				_, _ = fmt.Fprintf(w, `{"nodeUuid":"node-1","status":%q,"blake3Hash":%q,"relativePath":"2026/a.jpg"}`, tc.status, tc.respHash)
+			}))
+			defer srv.Close()
+
+			c := New(srv.URL, "k")
+			resp, err := c.Upload(context.Background(), bytes.NewReader([]byte("x")), UploadOptions{Blake3Hash: sent})
+			if tc.wantErr != nil {
+				if !errors.Is(err, tc.wantErr) {
+					t.Fatalf("err = %v, want %v", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Upload: %v", err)
+			}
+			if resp.NodeUUID != "node-1" || resp.RelativePath != "2026/a.jpg" {
+				t.Errorf("resp = %+v, want NodeUUID=node-1 RelativePath=2026/a.jpg", resp)
+			}
+		})
 	}
 }
