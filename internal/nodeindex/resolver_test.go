@@ -12,23 +12,6 @@ import (
 	"github.com/s3ntin3l8/branchdam-agent/internal/queue"
 )
 
-type fakeChecker struct {
-	calls   atomic.Int32
-	results map[string]branchdam.ContentCheckResult
-	err     error
-}
-
-func (f *fakeChecker) CheckContent(_ context.Context, q branchdam.ContentCheckQuery) (branchdam.ContentCheckResult, error) {
-	f.calls.Add(1)
-	if f.err != nil {
-		return branchdam.ContentCheckResult{}, f.err
-	}
-	if res, ok := f.results[q.FullHash]; ok {
-		return res, nil
-	}
-	return branchdam.ContentCheckResult{}, nil
-}
-
 func openTestQueue(t *testing.T) *queue.Store {
 	t.Helper()
 	s, err := queue.Open(filepath.Join(t.TempDir(), "queue.db"))
@@ -126,6 +109,7 @@ func TestQueueResolverLocalAndSourceAndBadRows(t *testing.T) {
 		wantOK   bool
 	}{
 		{"by local_path", "/scratch/2026/IMG_0001.RAW", "node-offline-ok", true},
+		{"by normalized local_path", "/scratch/2026//IMG_0001.RAW", "node-offline-ok", true},
 		{"by source_path", "/card/DCIM/IMG_0001.RAW", "node-offline-ok", true},
 		{"upload done returns server uuid", "/scratch/2026/IMG_0002.JPG", "server-upload-ok", true},
 		{"upload failed not used", "/scratch/2026/IMG_0003.JPG", "", false},

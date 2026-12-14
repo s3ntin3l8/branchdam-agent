@@ -2,6 +2,7 @@ package nodeindex
 
 import (
 	"context"
+	"path/filepath"
 
 	"github.com/s3ntin3l8/branchdam-agent/internal/queue"
 )
@@ -30,26 +31,37 @@ func NewQueueResolver(ctx context.Context, store QueueLookup) *QueueResolver {
 }
 
 // Resolve looks up path by local_path first, then source_path.
+// If the verbatim path misses, it retries with filepath.Clean(filepath.FromSlash(path))
+// so forward-slash-joined catalog paths (e.g. Luminar on Windows) match native
+// paths stored in queue.db.
 func (q *QueueResolver) Resolve(path string) (string, bool, error) {
 	if q == nil || q.store == nil || path == "" {
 		return "", false, nil
 	}
-	rec, ok, err := q.store.ByLocalPath(q.ctx, path)
-	if err != nil {
-		return "", false, err
+	candidates := []string{path}
+	if norm := filepath.Clean(filepath.FromSlash(path)); norm != path {
+		candidates = append(candidates, norm)
 	}
-	if ok {
-		if uuid, valid := resolvedNodeUUID(rec); valid {
-			return uuid, true, nil
+	for _, p := range candidates {
+		rec, ok, err := q.store.ByLocalPath(q.ctx, p)
+		if err != nil {
+			return "", false, err
+		}
+		if ok {
+			if uuid, valid := resolvedNodeUUID(rec); valid {
+				return uuid, true, nil
+			}
 		}
 	}
-	rec, ok, err = q.store.BySourcePath(q.ctx, path)
-	if err != nil {
-		return "", false, err
-	}
-	if ok {
-		if uuid, valid := resolvedNodeUUID(rec); valid {
-			return uuid, true, nil
+	for _, p := range candidates {
+		rec, ok, err := q.store.BySourcePath(q.ctx, p)
+		if err != nil {
+			return "", false, err
+		}
+		if ok {
+			if uuid, valid := resolvedNodeUUID(rec); valid {
+				return uuid, true, nil
+			}
 		}
 	}
 	return "", false, nil
