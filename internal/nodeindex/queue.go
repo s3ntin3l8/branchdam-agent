@@ -41,6 +41,9 @@ func (q *QueueResolver) Resolve(path string) (string, bool, error) {
 	candidates := []string{path}
 	if norm := filepath.Clean(filepath.FromSlash(path)); norm != path {
 		candidates = append(candidates, norm)
+		if slash := filepath.ToSlash(norm); slash != path && slash != norm {
+			candidates = append(candidates, slash)
+		}
 	}
 	for _, p := range candidates {
 		rec, ok, err := q.store.ByLocalPath(q.ctx, p)

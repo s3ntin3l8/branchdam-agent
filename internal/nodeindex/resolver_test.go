@@ -30,8 +30,8 @@ func TestQueueResolverLocalAndSourceAndBadRows(t *testing.T) {
 	if err := store.InsertPending(ctx, queue.NewRecord{
 		NodeUUID:             "node-offline-ok",
 		Kind:                 queue.KindMedia,
-		SourcePath:           "/card/DCIM/IMG_0001.RAW",
-		LocalPath:            "/scratch/2026/IMG_0001.RAW",
+		SourcePath:           filepath.FromSlash("/card/DCIM/IMG_0001.RAW"),
+		LocalPath:            filepath.FromSlash("/scratch/2026/IMG_0001.RAW"),
 		ArchivePath:          "/archive/2026/IMG_0001.RAW",
 		ArchiveContainerPath: "/storage/2026/IMG_0001.RAW",
 	}); err != nil {
@@ -49,13 +49,13 @@ func TestQueueResolverLocalAndSourceAndBadRows(t *testing.T) {
 		Origin:     queue.OriginUpload,
 		NodeUUID:   "client-upload-ok",
 		Kind:       queue.KindMedia,
-		SourcePath: "/card/DCIM/IMG_0002.JPG",
-		LocalPath:  "/scratch/2026/IMG_0002.JPG",
+		SourcePath: filepath.FromSlash("/card/DCIM/IMG_0002.JPG"),
+		LocalPath:  filepath.FromSlash("/scratch/2026/IMG_0002.JPG"),
 		UploadName: "IMG_0002.JPG",
 	}); err != nil {
 		t.Fatalf("InsertPending upload ok: %v", err)
 	}
-	if _, err := store.MarkUploadDone(ctx, "client-upload-ok", "server-upload-ok", "2026/IMG_0002.JPG", "/scratch/2026/IMG_0002.JPG"); err != nil {
+	if _, err := store.MarkUploadDone(ctx, "client-upload-ok", "server-upload-ok", "2026/IMG_0002.JPG", filepath.FromSlash("/scratch/2026/IMG_0002.JPG")); err != nil {
 		t.Fatalf("MarkUploadDone: %v", err)
 	}
 
@@ -64,8 +64,8 @@ func TestQueueResolverLocalAndSourceAndBadRows(t *testing.T) {
 		Origin:     queue.OriginUpload,
 		NodeUUID:   "client-upload-failed",
 		Kind:       queue.KindMedia,
-		SourcePath: "/card/DCIM/IMG_0003.JPG",
-		LocalPath:  "/scratch/2026/IMG_0003.JPG",
+		SourcePath: filepath.FromSlash("/card/DCIM/IMG_0003.JPG"),
+		LocalPath:  filepath.FromSlash("/scratch/2026/IMG_0003.JPG"),
 		UploadName: "IMG_0003.JPG",
 	}); err != nil {
 		t.Fatalf("InsertPending upload failed: %v", err)
@@ -78,8 +78,8 @@ func TestQueueResolverLocalAndSourceAndBadRows(t *testing.T) {
 	if err := store.InsertPending(ctx, queue.NewRecord{
 		NodeUUID:   "node-pending",
 		Kind:       queue.KindMedia,
-		SourcePath: "/card/DCIM/IMG_0004.RAW",
-		LocalPath:  "/scratch/2026/IMG_0004.RAW",
+		SourcePath: filepath.FromSlash("/card/DCIM/IMG_0004.RAW"),
+		LocalPath:  filepath.FromSlash("/scratch/2026/IMG_0004.RAW"),
 	}); err != nil {
 		t.Fatalf("InsertPending pending: %v", err)
 	}
@@ -88,8 +88,8 @@ func TestQueueResolverLocalAndSourceAndBadRows(t *testing.T) {
 	if err := store.InsertPending(ctx, queue.NewRecord{
 		NodeUUID:   "node-archive-failed",
 		Kind:       queue.KindMedia,
-		SourcePath: "/card/DCIM/IMG_0005.RAW",
-		LocalPath:  "/scratch/2026/IMG_0005.RAW",
+		SourcePath: filepath.FromSlash("/card/DCIM/IMG_0005.RAW"),
+		LocalPath:  filepath.FromSlash("/scratch/2026/IMG_0005.RAW"),
 	}); err != nil {
 		t.Fatalf("InsertPending archive failed: %v", err)
 	}
@@ -108,14 +108,14 @@ func TestQueueResolverLocalAndSourceAndBadRows(t *testing.T) {
 		wantUUID string
 		wantOK   bool
 	}{
-		{"by local_path", "/scratch/2026/IMG_0001.RAW", "node-offline-ok", true},
+		{"by local_path", filepath.FromSlash("/scratch/2026/IMG_0001.RAW"), "node-offline-ok", true},
 		{"by normalized local_path", "/scratch/2026//IMG_0001.RAW", "node-offline-ok", true},
-		{"by source_path", "/card/DCIM/IMG_0001.RAW", "node-offline-ok", true},
-		{"upload done returns server uuid", "/scratch/2026/IMG_0002.JPG", "server-upload-ok", true},
-		{"upload failed not used", "/scratch/2026/IMG_0003.JPG", "", false},
-		{"pending node_created not used", "/scratch/2026/IMG_0004.RAW", "", false},
-		{"failed archive copy not used", "/scratch/2026/IMG_0005.RAW", "", false},
-		{"unknown path", "/scratch/2026/unknown.RAW", "", false},
+		{"by source_path", filepath.FromSlash("/card/DCIM/IMG_0001.RAW"), "node-offline-ok", true},
+		{"upload done returns server uuid", filepath.FromSlash("/scratch/2026/IMG_0002.JPG"), "server-upload-ok", true},
+		{"upload failed not used", filepath.FromSlash("/scratch/2026/IMG_0003.JPG"), "", false},
+		{"pending node_created not used", filepath.FromSlash("/scratch/2026/IMG_0004.RAW"), "", false},
+		{"failed archive copy not used", filepath.FromSlash("/scratch/2026/IMG_0005.RAW"), "", false},
+		{"unknown path", filepath.FromSlash("/scratch/2026/unknown.RAW"), "", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			uuid, ok, err := res.Resolve(tc.path)
