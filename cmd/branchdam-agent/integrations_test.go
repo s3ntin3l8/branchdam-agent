@@ -626,3 +626,82 @@ func TestApplePhotosSummaryAccountsEveryBucket(t *testing.T) {
 		t.Errorf("summary = %+v", sum)
 	}
 }
+
+func TestBuildNodeResolverDegradesGracefullyWhenQueueDBUnavailable(t *testing.T) {
+	dir := t.TempDir()
+	jsonPath := filepath.Join(dir, "node-index.json")
+	if err := os.WriteFile(jsonPath, []byte(`{"/legacy/clip.mov": "uuid-legacy"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	dirAsDB := filepath.Join(dir, "dir-as-db")
+	if err := os.Mkdir(dirAsDB, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	regularFile := filepath.Join(dir, "not-a-dir")
+	if err := os.WriteFile(regularFile, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	statErrDB := filepath.Join(regularFile, "queue.db")
+
+	validDB := filepath.Join(dir, "valid-queue.db")
+	qStore, err := queue.Open(validDB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if err := qStore.InsertPending(ctx, queue.NewRecord{
+		NodeUUID:   "uuid-queue",
+		Kind:       queue.KindMedia,
+		SourcePath: "/card/clip.mov",
+		LocalPath:  "/scratch/clip.mov",
+		SizeBytes:  10,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := qStore.MarkNodeCreatedSubmitted(ctx, "uuid-queue", "evt-1", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := qStore.MarkArchiveCopyDone(ctx, "uuid-queue"); err != nil {
+		t.Fatal(err)
+	}
+	if err := qStore.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	cases := []struct {
+		name        string
+		queueDBPath string
+		wantQueue   bool
+	}{
+		{name: "db missing", queueDBPath: filepath.Join(dir, "missing.db"), wantQueue: false},
+		{name: "db unopenable directory", queueDBPath: dirAsDB, wantQueue: false},
+		{name: "db stat error ENOTDIR", queueDBPath: statErrDB, wantQueue: false},
+		{name: "db openable", queueDBPath: validDB, wantQueue: true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fastIdx, fileIdx, _, closeFn, err := buildNodeResolver(ctx, tc.queueDBPath, jsonPath, nil)
+			if err != nil {
+				t.Fatalf("buildNodeResolver error = %v, want nil", err)
+			}
+			defer closeFn()
+
+			if fileIdx == nil {
+				t.Fatal("fileIdx = nil, want non-nil")
+			}
+			if uuid, ok, err := fastIdx.Resolve("/legacy/clip.mov"); err != nil || !ok || uuid != "uuid-legacy" {
+				t.Fatalf("Resolve JSON hit = (%q, %v, %v), want (uuid-legacy, true, nil)", uuid, ok, err)
+			}
+			uuid, ok, err := fastIdx.Resolve("/scratch/clip.mov")
+			if err != nil {
+				t.Fatalf("Resolve queue path err = %v", err)
+			}
+			if ok != tc.wantQueue || (tc.wantQueue && uuid != "uuid-queue") {
+				t.Fatalf("Resolve queue path = (%q, %v), want ok=%v", uuid, ok, tc.wantQueue)
+			}
+		})
+	}
+}

@@ -106,12 +106,15 @@ func (r *ContentHashResolver) Resolve(path string) (string, bool, error) {
 		return entry.uuid, entry.ok, nil
 	}
 
-	if r.budgetSpent || r.budget <= 0 || size > r.budget-r.hashed {
+	if r.budgetSpent || r.budget <= 0 {
 		if !r.budgetSpent {
 			r.budgetSpent = true
 			slog.Warn("nodeindex: content-hash budget spent; remaining paths unresolved for this pass",
 				"hashedBytes", r.hashed, "budgetBytes", r.budget, "nextPath", path)
 		}
+		return "", false, nil
+	}
+	if size > r.budget-r.hashed {
 		return "", false, nil
 	}
 

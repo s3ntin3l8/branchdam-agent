@@ -408,3 +408,57 @@ func TestSnapshotConsultsRewrittenIndexBeforeContentIndex(t *testing.T) {
 		t.Fatalf("SourceNodeUUID = %q, want legacy UUID", got)
 	}
 }
+
+type recordingResolver struct {
+	queried []string
+	uuidBy  map[string]string
+}
+
+func (r *recordingResolver) Resolve(path string) (string, bool, error) {
+	r.queried = append(r.queried, path)
+	u, ok := r.uuidBy[path]
+	return u, ok, nil
+}
+
+func TestSnapshotResolvesContentIndexWithWorkstationPath(t *testing.T) {
+	ctx := context.Background()
+	const clipPath = `D:\Videos\new_export.mov`
+	const wantUUID = "018f0000-0000-7000-8000-000000000999"
+	db := openTestDBForSyncWithClips(t, []struct {
+		timelineID, timelineName, seqID, trackID, itemID, name, mediaPath, inPoint, start, duration string
+	}{
+		{"tl1", "Master", "seq1", "track1", "item-1", "clip A", clipPath, "0", "0", "10"},
+	})
+	defer func() { _ = db.Close() }()
+
+	emptyIdx := &recordingResolver{}
+	contentIdx := &recordingResolver{
+		uuidBy: map[string]string{clipPath: wantUUID},
+	}
+
+	client := &fakeSnapshotSubmitter{response: branchdam.ResolveSnapshotResponse{Created: 1}}
+	s := &Syncer{
+		DB:             db,
+		AgentID:        "agent-a",
+		DatabaseURL:    "file:/tmp/resolve.db?mode=ro",
+		UseSnapshot:    true,
+		SnapshotClient: client,
+		Index:          nodeindex.Chain{emptyIdx},
+		RewrittenIndex: emptyIdx,
+		ContentIndex:   contentIdx,
+		PathRewrites:   []PathRewrite{{From: `D:\Videos\`, To: "/storage/"}},
+	}
+	stats, err := s.Sync(ctx)
+	if err != nil {
+		t.Fatalf("Sync: %v", err)
+	}
+	if stats.Unresolved != 0 || stats.Emitted != 1 {
+		t.Fatalf("stats = %+v, want Unresolved=0 Emitted=1", stats)
+	}
+	if got := client.calls[0].Memberships[0].SourceNodeUUID; got != wantUUID {
+		t.Fatalf("SourceNodeUUID = %q, want %q", got, wantUUID)
+	}
+	if len(contentIdx.queried) != 1 || contentIdx.queried[0] != clipPath {
+		t.Fatalf("ContentIndex queried = %v, want [%q] (workstation path, not rewritten)", contentIdx.queried, clipPath)
+	}
+}

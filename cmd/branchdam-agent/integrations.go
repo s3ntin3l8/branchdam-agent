@@ -575,20 +575,9 @@ func buildNodeResolver(ctx context.Context, queueDBPath, nodeIndexPath string, c
 	}
 
 	var chain nodeindex.Chain
-	if queueDBPath != "" {
-		if _, statErr := os.Stat(queueDBPath); statErr == nil {
-			var openErr error
-			qStore, openErr = queue.OpenReadOnly(queueDBPath)
-			if openErr != nil {
-				slog.Warn("nodeindex: open queue.db read-only failed; continuing without queue resolver",
-					"path", queueDBPath, "err", openErr)
-			} else {
-				chain = append(chain, nodeindex.NewQueueResolver(ctx, qStore))
-			}
-		} else if !errors.Is(statErr, fs.ErrNotExist) {
-			slog.Warn("nodeindex: stat queue.db failed; continuing without queue resolver",
-				"path", queueDBPath, "err", statErr)
-		}
+	if qRes, store := openQueueResolver(ctx, queueDBPath); qRes != nil {
+		qStore = store
+		chain = append(chain, qRes)
 	}
 	if nodeIndexPath != "" {
 		idx, loadErr := nodeindex.Load(nodeIndexPath)
@@ -603,6 +592,29 @@ func buildNodeResolver(ctx context.Context, queueDBPath, nodeIndexPath string, c
 		contentIdx = nodeindex.NewContentHashResolver(ctx, checker)
 	}
 	return chain, fileIdx, contentIdx, closeFn, nil
+}
+
+// openQueueResolver opens queueDBPath read-only and wraps it in a QueueResolver,
+// degrading to (nil, nil) on missing, unreadable, or un-stat-able paths so
+// JSON-index and content-hash resolution remain available.
+func openQueueResolver(ctx context.Context, queueDBPath string) (nodeindex.Resolver, *queue.Store) {
+	if queueDBPath == "" {
+		return nil, nil
+	}
+	if _, statErr := os.Stat(queueDBPath); statErr != nil {
+		if !errors.Is(statErr, fs.ErrNotExist) {
+			slog.Warn("nodeindex: stat queue.db failed; continuing without queue resolver",
+				"path", queueDBPath, "err", statErr)
+		}
+		return nil, nil
+	}
+	qStore, openErr := queue.OpenReadOnly(queueDBPath)
+	if openErr != nil {
+		slog.Warn("nodeindex: open queue.db read-only failed; continuing without queue resolver",
+			"path", queueDBPath, "err", openErr)
+		return nil, nil
+	}
+	return nodeindex.NewQueueResolver(ctx, qStore), qStore
 }
 
 // resolveDBSyncer implements tray.IntegrationSyncer over internal/resolve --

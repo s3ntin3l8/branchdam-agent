@@ -68,7 +68,7 @@ func (q *QueueResolver) Resolve(path string) (string, bool, error) {
 				// filenames); if the file is present locally with a different
 				// size, skip this row so we don't link the wrong node.
 				if rec.SizeBytes > 0 {
-					if info, statErr := os.Lstat(p); statErr == nil && (!info.Mode().IsRegular() || info.Size() != rec.SizeBytes) {
+					if info, statErr := os.Stat(p); statErr == nil && info.Size() != rec.SizeBytes {
 						continue
 					}
 				}

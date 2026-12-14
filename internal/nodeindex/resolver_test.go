@@ -152,8 +152,8 @@ func TestContentHashResolverCachesAndRespectsBudget(t *testing.T) {
 	// Compute expected BLAKE3 of 60 zero bytes.
 	// Use a permissive checker that matches any fullHash to a live node.
 	checker := &fakeCheckerWithDefault{uuid: "node-live-1"}
-	// Budget = 100 bytes: f1 (60B) fits, f2 (60B) would exceed 100B so budget is spent,
-	// f3 (20B) is also unresolved once budget is spent.
+	// Budget = 100 bytes: f1 (60B) fits, f2 (60B) exceeds remaining 40B so it
+	// is skipped without spending the budget, and f3 (20B) still resolves.
 	res := NewContentHashResolver(context.Background(), checker, WithHashBudget(100))
 
 	// Symlink must be ignored (Lstat, no follow).
@@ -178,16 +178,16 @@ func TestContentHashResolverCachesAndRespectsBudget(t *testing.T) {
 		t.Fatalf("CheckContent calls = %d, want 1 (cached)", got)
 	}
 
-	// f2 exceeds budget (60 + 60 > 100): unresolved, no CheckContent call.
+	// f2 exceeds remaining budget (60 + 60 > 100): unresolved, no CheckContent call.
 	if _, ok, err := res.Resolve(f2); err != nil || ok {
 		t.Fatalf("over-budget f2 Resolve = (%v, %v), want (false, nil)", ok, err)
 	}
-	// f3 after budget spent: unresolved even though 60+20 <= 100.
-	if _, ok, err := res.Resolve(f3); err != nil || ok {
-		t.Fatalf("post-budget f3 Resolve = (%v, %v), want (false, nil)", ok, err)
+	// f3 still fits in remaining budget (60 + 20 <= 100): resolves.
+	if uuid, ok, err := res.Resolve(f3); err != nil || !ok || uuid != "node-live-1" {
+		t.Fatalf("within-remaining-budget f3 Resolve = (%q, %v, %v), want (node-live-1, true, nil)", uuid, ok, err)
 	}
-	if got := checker.calls.Load(); got != 1 {
-		t.Fatalf("CheckContent calls after budget spent = %d, want 1", got)
+	if got := checker.calls.Load(); got != 2 {
+		t.Fatalf("CheckContent calls = %d, want 2", got)
 	}
 
 	// Cached f1 still resolves even after budget is spent.
@@ -245,11 +245,11 @@ func TestContentHashResolverFirstFileExceedsBudget(t *testing.T) {
 	if uuid, ok, err := res.Resolve(big); err != nil || ok || uuid != "" {
 		t.Fatalf("first over-budget file Resolve = (%q, %v, %v), want (\"\", false, nil)", uuid, ok, err)
 	}
-	if uuid, ok, err := res.Resolve(small); err != nil || ok || uuid != "" {
-		t.Fatalf("post-budget file Resolve = (%q, %v, %v), want (\"\", false, nil)", uuid, ok, err)
+	if uuid, ok, err := res.Resolve(small); err != nil || !ok || uuid != "node-live" {
+		t.Fatalf("within-budget file after skipped oversized file Resolve = (%q, %v, %v), want (\"node-live\", true, nil)", uuid, ok, err)
 	}
-	if got := checker.calls.Load(); got != 0 {
-		t.Fatalf("CheckContent calls = %d, want 0", got)
+	if got := checker.calls.Load(); got != 1 {
+		t.Fatalf("CheckContent calls = %d, want 1", got)
 	}
 }
 
@@ -339,5 +339,29 @@ func TestQueueResolverSourcePathSizeCheck(t *testing.T) {
 	}
 	if uuid, ok, err := res.Resolve(cardFile); err != nil || !ok || uuid != "node-old" {
 		t.Fatalf("Resolve with matching source_path size = (%q, %v, %v), want (node-old, true, nil)", uuid, ok, err)
+	}
+
+	// Symlinked source_path with matching target size must also resolve.
+	linkCardFile := filepath.Join(dir, "IMG_0002_LINK.CR3")
+	if err := os.Symlink(cardFile, linkCardFile); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.InsertPending(ctx, queue.NewRecord{
+		NodeUUID:   "node-old-link",
+		Kind:       queue.KindMedia,
+		SourcePath: linkCardFile,
+		LocalPath:  filepath.Join(dir, "missing-local-link.CR3"),
+		SizeBytes:  5,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.MarkNodeCreatedSubmitted(ctx, "node-old-link", "evt-2", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.MarkArchiveCopyDone(ctx, "node-old-link"); err != nil {
+		t.Fatal(err)
+	}
+	if uuid, ok, err := res.Resolve(linkCardFile); err != nil || !ok || uuid != "node-old-link" {
+		t.Fatalf("Resolve with symlinked source_path = (%q, %v, %v), want (node-old-link, true, nil)", uuid, ok, err)
 	}
 }
