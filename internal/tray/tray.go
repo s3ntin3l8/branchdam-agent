@@ -1980,11 +1980,11 @@ func (r *Runner) TriggerSync(ctx context.Context, id IntegrationID) (summary Syn
 			func() {
 				defer func() {
 					if rec := recover(); rec != nil {
-						slog.Error("onSuccessfulSync callback panicked; runtime state will not be persisted this pass", "integration", id, "panic", rec)
+						slog.Error("onSuccessfulSync callback panicked; runtime state will not be persisted this pass", "integration", agentlog.Sanitize(string(id)), "panic", rec)
 					}
 				}()
 				if saveErr := cb(id, summary.At); saveErr != nil {
-					slog.Warn("runtime state save failed; the last-sync signal will not survive the next restart", "integration", id, "err", saveErr)
+					slog.Warn("runtime state save failed; the last-sync signal will not survive the next restart", "integration", agentlog.Sanitize(string(id)), "err", saveErr)
 				}
 			}()
 		}
