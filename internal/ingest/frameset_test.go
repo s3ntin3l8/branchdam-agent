@@ -337,3 +337,79 @@ func TestSourceFolderName(t *testing.T) {
 		t.Errorf("relative path: %q, want %q", got, filepath.Base(cwd))
 	}
 }
+
+func TestFrameSetMediaTypeFolder(t *testing.T) {
+	exif := &ExifResult{CameraModel: "DJI-Pocket-3"}
+	tlVars := (&Engine{}).buildTemplateVars(exif, filepath.FromSlash("/card/DCIM/001_0189/TIMELAPSE_0001.JPG"), frameTime)
+	panoVars := (&Engine{}).buildTemplateVars(exif, filepath.FromSlash("/card/DCIM/001_0023/PANO_0001.JPG"), frameTime)
+
+	for _, tc := range []struct {
+		name string
+		tpl  string
+		vars TemplateVars
+		want string
+	}{
+		{
+			name: "timelapse under media_type folder",
+			tpl:  "{yyyy}/{mm}/{media_type}/{original_name}",
+			vars: tlVars,
+			want: "2026/08/timelapse/DJI-Pocket-3_001_0189/TIMELAPSE_0001.JPG",
+		},
+		{
+			name: "panorama under media_type folder",
+			tpl:  "{media_type}/{original_name}",
+			vars: panoVars,
+			want: "panorama/DJI-Pocket-3_001_0023/PANO_0001.JPG",
+		},
+		{
+			name: "timelapse with mixed media_type segment",
+			tpl:  "{yyyy}-{media_type}/{original_name}",
+			vars: tlVars,
+			want: "2026-timelapse/timelapse_DJI-Pocket-3_001_0189/TIMELAPSE_0001.JPG",
+		},
+		{
+			name: "panorama without media_type",
+			tpl:  "{yyyy}/{mm}/{original_name}",
+			vars: panoVars,
+			want: "2026/08/panorama_DJI-Pocket-3_001_0023/PANO_0001.JPG",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := RenderPath(tc.tpl, tc.vars); got != tc.want {
+				t.Errorf("RenderPath(%q) = %q, want %q", tc.tpl, got, tc.want)
+			}
+		})
+	}
+
+	// Second frame of the same set (even across midnight) lands in the same unprefixed folder.
+	e, _, local := dualWriteEngine(t, &fakeClient{})
+	e.Ingest.PathTemplate = "{yyyy}/{yyyy}-{mm}-{dd}/{media_type}/{original_name}"
+	ingestOne(t, e, midnightCard(t))
+	want := []string{
+		"2026/2026-08-31/timelapse/unknown_camera_001_0189/TIMELAPSE_0001.JPG",
+		"2026/2026-08-31/timelapse/unknown_camera_001_0189/TIMELAPSE_0002.JPG",
+	}
+	if got := treeFiles(t, local); !slices.Equal(got, want) {
+		t.Errorf("local = %v, want %v", got, want)
+	}
+}
+
+func TestFrameSetRecallUnprefixed(t *testing.T) {
+	const tpl = "{yyyy}/{mm}/{media_type}/{original_name}"
+	frames := make(frameSets)
+	frames.recall(
+		filepath.FromSlash("/card/DCIM/Timelapse/001_0189/TIMELAPSE_0001.JPG"),
+		filepath.FromSlash("2026/08/timelapse/DJI-Pocket-3_001_0189"),
+	)
+	vars := TemplateVars{
+		CapturedAt:   time.Date(2026, 9, 1, 0, 1, 0, 0, time.UTC),
+		CameraModel:  "DJI-Pocket-3",
+		MediaType:    "timelapse",
+		OriginalName: "TIMELAPSE_0002.JPG",
+		SourceFolder: "001_0189",
+	}
+	frames.pin(tpl, &vars)
+	if got, want := RenderPath(tpl, vars), "2026/08/timelapse/DJI-Pocket-3_001_0189/TIMELAPSE_0002.JPG"; got != want {
+		t.Errorf("RenderPath after recall = %q, want %q", got, want)
+	}
+}

@@ -54,5 +54,37 @@
     "capturedAt": 1786000000,
     "template": "{yyyy}/{mm}/{original_name}",
     "expected": "2026/08/DJI_0001.JPG"
+  },
+  {
+    "sourceFolder": "001_0189",
+    "fileName": "TIMELAPSE_0001.JPG",
+    "cameraModel": "DJI-Pocket-3",
+    "capturedAt": 1786000000,
+    "template": "{yyyy}/{mm}/{media_type}/{original_name}",
+    "expected": "2026/08/timelapse/DJI-Pocket-3_001_0189/TIMELAPSE_0001.JPG"
+  },
+  {
+    "sourceFolder": "001_0023",
+    "fileName": "PANO_0001.JPG",
+    "cameraModel": "DJI-OsmoAction4",
+    "capturedAt": 1786000000,
+    "template": "{yyyy}/{mm}/{media_type}/{original_name}",
+    "expected": "2026/08/panorama/DJI-OsmoAction4_001_0023/PANO_0001.JPG"
+  },
+  {
+    "sourceFolder": "001_0189",
+    "fileName": "TIMELAPSE_0001.JPG",
+    "cameraModel": "DJI-Pocket-3",
+    "capturedAt": 1786000000,
+    "template": "{yyyy}-{media_type}/{original_name}",
+    "expected": "2026-timelapse/timelapse_DJI-Pocket-3_001_0189/TIMELAPSE_0001.JPG"
+  },
+  {
+    "sourceFolder": "001_0023",
+    "fileName": "PANO_0001.JPG",
+    "cameraModel": "DJI-OsmoAction4",
+    "capturedAt": 1786000000,
+    "template": "{yyyy}-{media_type}/{original_name}",
+    "expected": "2026-panorama/panorama_DJI-OsmoAction4_001_0023/PANO_0001.JPG"
   }
 ]

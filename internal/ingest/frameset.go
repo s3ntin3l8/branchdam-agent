@@ -37,9 +37,44 @@ func frameSetKind(sourceFolder, fileName string) (kind string, ok bool) {
 	return "", false
 }
 
-// frameSetFolder is the folder a frame goes into,
-// "<kind>_<camera model>_<source folder>", or ok=false for any other file.
-func frameSetFolder(vars TemplateVars) (string, bool) {
+// templateHasMediaTypeFolder reports whether tpl's directory part contains
+// {media_type} as a whole path segment.
+func templateHasMediaTypeFolder(tpl string) bool {
+	if tpl == "" {
+		tpl = DefaultPathTemplate
+	}
+	slash := strings.LastIndex(tpl, "/")
+	if slash < 0 {
+		return false
+	}
+	for seg := range strings.SplitSeq(tpl[:slash], "/") {
+		if seg == "{media_type}" {
+			return true
+		}
+	}
+	return false
+}
+
+// hasKindAncestor reports whether relDir's parent path has kind as a whole
+// segment, matching an unprefixed set folder placed under {media_type}.
+func hasKindAncestor(relDir, kind string) bool {
+	parent := filepath.ToSlash(filepath.Dir(relDir))
+	if parent == "." || parent == "" {
+		return false
+	}
+	for seg := range strings.SplitSeq(parent, "/") {
+		if seg == kind {
+			return true
+		}
+	}
+	return false
+}
+
+// frameSetFolder is the folder a frame goes into:
+// "<camera model>_<source folder>" when tpl has {media_type} as a whole
+// directory segment, "<kind>_<camera model>_<source folder>" otherwise,
+// or ok=false for any other file.
+func frameSetFolder(tpl string, vars TemplateVars) (string, bool) {
 	kind, ok := frameSetKind(vars.SourceFolder, vars.OriginalName)
 	if !ok {
 		return "", false
@@ -48,7 +83,11 @@ func frameSetFolder(vars TemplateVars) (string, bool) {
 	if cameraModel == "" {
 		cameraModel = "unknown_camera"
 	}
-	return kind + "_" + sanitizeSegment(cameraModel) + "_" + vars.SourceFolder, true
+	folder := sanitizeSegment(cameraModel) + "_" + vars.SourceFolder
+	if !templateHasMediaTypeFolder(tpl) {
+		folder = kind + "_" + folder
+	}
+	return folder, true
 }
 
 // sourceFolderName is the name of srcPath's immediate parent folder, what the
@@ -90,7 +129,7 @@ type frameSetDirs struct {
 // pinned directory is what keeps the suffixed copy in its set. A file that
 // already follows a master is left alone. Returns nil for any other file.
 func (s frameSets) pin(tpl string, vars *TemplateVars) *frameSetDirs {
-	folder, ok := frameSetFolder(*vars)
+	folder, ok := frameSetFolder(tpl, *vars)
 	if !ok || vars.destinationDir != "" {
 		return nil
 	}
@@ -115,7 +154,9 @@ func (s frameSets) recall(srcPath, relDir string) {
 		return
 	}
 	folder := filepath.Base(relDir)
-	if !strings.HasPrefix(folder, kind+"_") || !strings.HasSuffix(folder, "_"+sourceFolder) {
+	prefixed := strings.HasPrefix(folder, kind+"_")
+	unprefixed := hasKindAncestor(relDir, kind) && len(folder) > len(sourceFolder)+1
+	if (!prefixed && !unprefixed) || !strings.HasSuffix(folder, "_"+sourceFolder) {
 		return
 	}
 	if s[folder] == nil {

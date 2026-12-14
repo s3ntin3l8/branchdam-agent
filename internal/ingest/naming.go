@@ -26,7 +26,7 @@ type TemplateVars struct {
 	CapturedAt   time.Time // falls back to mtime from 1990 onward, then ingest time
 	CameraMake   string    // falls back to "unknown_make" when empty
 	CameraModel  string    // falls back to "unknown_camera" when empty (EXIF absent, or no exiftool)
-	MediaType    string    // "video", "photo", "audio", or "other"
+	MediaType    string    // "video", "photo", "audio", "timelapse", "panorama", or "other"
 	LensModel    string    // falls back to "unknown_lens" when empty
 	OriginalName string    // the source file's logical base name
 	SourceFolder string    // the source file's parent folder name; only affects frame-set files
@@ -51,13 +51,17 @@ func sourceCaptureTime(exif *ExifResult, modTime time.Time) (time.Time, bool) {
 func (e *Engine) buildTemplateVars(exif *ExifResult, srcPath string, modTime time.Time) TemplateVars {
 	name, _ := logicalCardName(srcPath)
 	vars := TemplateVars{OriginalName: name, SourceFolder: sourceFolderName(srcPath), MediaType: "other"}
-	switch ext := extNoDot(name); {
-	case isVideoExt(ext):
-		vars.MediaType = "video"
-	case isImageExt(ext):
-		vars.MediaType = "photo"
-	case isAudioExt(ext):
-		vars.MediaType = "audio"
+	if kind, ok := frameSetKind(vars.SourceFolder, name); ok {
+		vars.MediaType = kind
+	} else {
+		switch ext := extNoDot(name); {
+		case isVideoExt(ext):
+			vars.MediaType = "video"
+		case isImageExt(ext):
+			vars.MediaType = "photo"
+		case isAudioExt(ext):
+			vars.MediaType = "audio"
+		}
 	}
 	captured, ok := sourceCaptureTime(exif, modTime)
 	if !ok {
@@ -179,7 +183,11 @@ func RenderPath(tpl string, vars TemplateVars) string {
 	}
 	mediaType := vars.MediaType
 	if mediaType == "" {
-		mediaType = "other"
+		if kind, ok := frameSetKind(vars.SourceFolder, vars.OriginalName); ok {
+			mediaType = kind
+		} else {
+			mediaType = "other"
+		}
 	}
 	lensModel := strings.TrimSpace(vars.LensModel)
 	if lensModel == "" {
@@ -207,7 +215,7 @@ func RenderPath(tpl string, vars TemplateVars) string {
 	if vars.destinationDir != "" {
 		return filepath.ToSlash(filepath.Join(vars.destinationDir, filepath.Base(rendered)))
 	}
-	if folder, ok := frameSetFolder(vars); ok {
+	if folder, ok := frameSetFolder(tpl, vars); ok {
 		name := strings.LastIndex(rendered, "/") + 1
 		return rendered[:name] + folder + "/" + rendered[name:]
 	}
