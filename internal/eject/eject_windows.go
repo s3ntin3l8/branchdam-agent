@@ -9,8 +9,10 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// Eject safely ejects the removable volume holding mountPath (`E:\` or any
-// path on it): it opens the volume, then locks it (FSCTL_LOCK_VOLUME,
+// Eject safely ejects the removable volume at mountPath (`E:`, `E:\`, `E:/`,
+// or `\\.\E:`; any path below a drive root is refused with errNotDriveRoot so
+// a folder-mounted volume is left mounted rather than ejecting its parent
+// drive): it opens the volume, then locks it (FSCTL_LOCK_VOLUME,
 // retried while another process briefly holds a file open), dismounts it
 // (FSCTL_DISMOUNT_VOLUME), clears any media-removal lock
 // (IOCTL_STORAGE_MEDIA_REMOVAL, PreventMediaRemoval=FALSE) and ejects the

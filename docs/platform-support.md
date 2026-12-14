@@ -50,7 +50,9 @@ least the fsync+close+reopen floor and often better, but it does not prove the b
 from the device the way `O_DIRECT` and `FILE_FLAG_NO_BUFFERING` do, and `requireUnbuffered`
 cannot close that gap on macOS.
 
-**Windows eject** reports which step failed (`eject.StepError`): a lock that never succeeds means
+**Windows eject** requires a drive root (`E:`, `E:\`, `E:/`, or `\\.\E:`); any path below a drive
+root is refused with `StepOpen`, leaving a folder-mounted volume mounted rather than ejecting its
+parent drive. It reports which step failed (`eject.StepError`): a lock that never succeeds means
 a file on the card is still open (nothing is dismounted or ejected); a failure after the dismount
 means the card is already safe to pull, only the eject itself didn't happen.
 

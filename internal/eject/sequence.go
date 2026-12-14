@@ -124,14 +124,17 @@ func runEjectSequence(path string, ctl volumeControl, sleep func(time.Duration))
 	return nil
 }
 
-// errNoDriveLetter is volumeDevicePath's refusal for anything that is not a
-// drive-letter path or an already-formed \\.\X: device path -- a UNC share
-// or a folder mounted without a letter cannot be ejected this way.
-var errNoDriveLetter = errors.New("no drive letter found")
+// errNotDriveRoot is volumeDevicePath's refusal for anything that is not a
+// Windows drive root (`E:`, `E:\`, `E:/`) or an already-formed `\\.\E:`
+// device path -- a UNC share, a subfolder, or a folder-mounted volume cannot
+// be ejected by drive letter without risking the host drive.
+var errNotDriveRoot = errors.New("path is not a drive root")
 
-// volumeDevicePath turns a Windows mount path (`E:\`, `E:`, `E:\DCIM\100`,
-// or an already-formed `\\.\E:`) into the volume device path CreateFile
-// needs to open the whole volume (`\\.\E:`). Parsed by hand rather than with
+// volumeDevicePath turns a Windows drive root (`E:`, `E:\`, `E:/`, or an
+// already-formed `\\.\E:`, case-insensitive letter) into the volume device
+// path CreateFile needs to open the whole volume (`\\.\E:`). Anything below
+// the drive root returns an error so Eject never ejects the parent drive of
+// a folder-mounted volume. Parsed by hand rather than with
 // filepath.VolumeName so it behaves identically -- and is tested -- on
 // every OS.
 func volumeDevicePath(mountPath string) (string, error) {
@@ -140,10 +143,10 @@ func volumeDevicePath(mountPath string) (string, error) {
 		p = rest
 	}
 	if len(p) < 2 || p[1] != ':' || !isASCIILetter(p[0]) {
-		return "", fmt.Errorf("%w in %q", errNoDriveLetter, mountPath)
+		return "", fmt.Errorf("%w: %q", errNotDriveRoot, mountPath)
 	}
-	if len(p) > 2 && p[2] != '\\' && p[2] != '/' {
-		return "", fmt.Errorf("%w in %q", errNoDriveLetter, mountPath)
+	if len(p) > 2 && (len(p) != 3 || (p[2] != '\\' && p[2] != '/')) {
+		return "", fmt.Errorf("%w: %q", errNotDriveRoot, mountPath)
 	}
 	return `\\.\` + strings.ToUpper(p[:1]) + ":", nil
 }
