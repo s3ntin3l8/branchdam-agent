@@ -164,11 +164,11 @@ func (s *Syncer) Sync(ctx context.Context) (Stats, error) {
 		}
 		s.syncOne(ctx, a, &stats)
 	}
-	if !s.LivePhotos {
-		return stats, nil
-	}
 	if err := ctx.Err(); err != nil {
 		return stats, err
+	}
+	if !s.LivePhotos {
+		return stats, nil
 	}
 	live, err := s.Library.LivePhotoAssets(ctx)
 	if err != nil {
@@ -180,6 +180,9 @@ func (s *Syncer) Sync(ctx context.Context) (Stats, error) {
 			return stats, err
 		}
 		s.syncLivePhoto(ctx, a, &stats)
+	}
+	if err := ctx.Err(); err != nil {
+		return stats, err
 	}
 	return stats, nil
 }

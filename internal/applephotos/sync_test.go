@@ -399,3 +399,29 @@ func TestIsPathElement(t *testing.T) {
 		}
 	}
 }
+
+type cancelingAttacher struct {
+	cancel context.CancelFunc
+}
+
+func (c *cancelingAttacher) PostEdgeAttached(ctx context.Context, _ string, _ branchdam.EdgeAttachedPayload) (*branchdam.EventResponse, error) {
+	c.cancel()
+	return nil, ctx.Err()
+}
+
+func TestSyncSurfacesContextCancellationOnLastAsset(t *testing.T) {
+	lib, checker := resolvedLibrary(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	s := &Syncer{
+		Library: mustOpen(t, lib),
+		Checker: checker,
+		Client:  &cancelingAttacher{cancel: cancel},
+		AgentID: "agent-1",
+		Logger:  quietLogger(),
+	}
+	if _, err := s.Sync(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Sync err = %v, want context.Canceled", err)
+	}
+}

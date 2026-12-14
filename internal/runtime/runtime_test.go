@@ -652,3 +652,70 @@ func TestStateJSONMembershipCapReached(t *testing.T) {
 		t.Error("ResolveMembershipCapReached should be true after round-trip")
 	}
 }
+
+func TestStateJSONIntegrationLastSyncAtOnlyNotCollapsed(t *testing.T) {
+	when := time.Date(2026, 12, 14, 10, 30, 0, 0, time.UTC)
+	st := State{
+		IntegrationLastSyncAt: map[string]time.Time{
+			"applephotos": when,
+		},
+	}
+	b, err := json.Marshal(st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(b) == "{}" {
+		t.Fatalf("State with only IntegrationLastSyncAt collapsed to {}")
+	}
+	var back State
+	if err := json.Unmarshal(b, &back); err != nil {
+		t.Fatal(err)
+	}
+	got, ok := back.IntegrationLastSyncAt["applephotos"]
+	if !ok || !got.Equal(when) {
+		t.Errorf("IntegrationLastSyncAt[applephotos] = %v (ok=%v), want %v", got, ok, when)
+	}
+}
+
+func TestStateJSONIntegrationLastSyncAtEmptyOmit(t *testing.T) {
+	st := State{
+		LastHandshakeAt:       time.Date(2026, 9, 15, 12, 0, 0, 0, time.UTC),
+		IntegrationLastSyncAt: map[string]time.Time{},
+	}
+	b, err := json.Marshal(st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), "integrationLastSyncAt") {
+		t.Errorf("empty IntegrationLastSyncAt should be omitted, got: %s", b)
+	}
+}
+
+func TestStateJSONIntegrationLastSyncAtForwardCompat(t *testing.T) {
+	when := time.Date(2026, 12, 14, 10, 30, 0, 0, time.UTC)
+	st := State{
+		LastHandshakeAt: when,
+		ResolveScopeID:  "scope-1",
+		IntegrationLastSyncAt: map[string]time.Time{
+			"applephotos": when,
+		},
+	}
+	b, err := json.Marshal(st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Simulate an older binary's State struct without IntegrationLastSyncAt.
+	var legacy struct {
+		LastHandshakeAt time.Time `json:"lastHandshakeAt,omitempty"`
+		ResolveScopeID  string    `json:"resolveScopeId,omitempty"`
+	}
+	if err := json.Unmarshal(b, &legacy); err != nil {
+		t.Fatalf("legacy struct unmarshal failed: %v", err)
+	}
+	if !legacy.LastHandshakeAt.Equal(when) {
+		t.Errorf("legacy LastHandshakeAt = %v, want %v", legacy.LastHandshakeAt, when)
+	}
+	if legacy.ResolveScopeID != "scope-1" {
+		t.Errorf("legacy ResolveScopeID = %q, want %q", legacy.ResolveScopeID, "scope-1")
+	}
+}

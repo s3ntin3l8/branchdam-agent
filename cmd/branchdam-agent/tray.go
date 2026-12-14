@@ -636,7 +636,7 @@ func runTrayCmd(args []string) int {
 
 	// Runtime state persistence (issue #149): see
 	// wireRuntimeStatePersistence below for the full contract.
-	wireRuntimeStatePersistence(runner)
+	lastSyncAt := wireRuntimeStatePersistence(runner)
 
 	settings := newConfigSettings(resolvedPath, cfg, runner)
 	settings.SetServerLocations(serverLocations)
@@ -658,7 +658,7 @@ func runTrayCmd(args []string) int {
 		id, interval := b.ID, b.Interval
 		go startPeriodicVar(ctx, integrationSyncCheckInterval, func() time.Duration {
 			return interval(settings.currentConfig())
-		}, b.passTimeout(), func(pctx context.Context) {
+		}, b.passTimeout(), lastSyncAt[string(id)], func(pctx context.Context) {
 			runner.TriggerSync(pctx, id)
 		})
 	}
@@ -1111,8 +1111,8 @@ func writeTrayVersion(path, ver string) error {
 // stays a one-liner that calls wireRuntimeStateWithOps
 // with the real ops, and the test code can call the same
 // function with synthetic ops.
-func wireRuntimeStatePersistence(runner *tray.Runner) {
-	wireRuntimeStateWithOps(runner, runtimeStateOps{
+func wireRuntimeStatePersistence(runner *tray.Runner) map[string]time.Time {
+	return wireRuntimeStateWithOps(runner, runtimeStateOps{
 		Path: runtimeState.Path,
 		Load: runtimeState.Load,
 		Save: runtimeState.Save,
@@ -1133,23 +1133,27 @@ type runtimeStateOps struct {
 	Save func(path string, st runtimeState.State) error
 }
 
-func wireRuntimeStateWithOps(runner *tray.Runner, ops runtimeStateOps) {
+func wireRuntimeStateWithOps(runner *tray.Runner, ops runtimeStateOps) map[string]time.Time {
 	runtimePath, pathErr := ops.Path()
 	if pathErr != nil {
 		slog.Warn("could not resolve runtime state path; cross-restart LastHandshakeAt will not survive this session", "err", pathErr)
-		return
+		return nil
 	}
 	rt, loadErr := ops.Load(runtimePath)
 	switch {
 	case loadErr != nil:
 		slog.Error("runtime state load FAILED; cross-restart LastHandshakeAt is unavailable this session and the next save will be skipped to avoid overwriting an unreadable file with a fresh one (investigate filesystem permissions on the runtime state file)", "path", runtimePath, "err", loadErr)
+		return nil
 	case !rt.LastHandshakeAt.IsZero():
 		runner.SeedLastHandshakeAt(rt.LastHandshakeAt)
 		slog.Info("seeded LastHandshakeAt from runtime state", "path", runtimePath, "at", rt.LastHandshakeAt)
 		runner.SetOnSuccessfulHandshake(handshakeSaveCallback(ops, runtimePath))
+		runner.SetOnSuccessfulSync(syncSaveCallback(ops, runtimePath))
 	default:
 		runner.SetOnSuccessfulHandshake(handshakeSaveCallback(ops, runtimePath))
+		runner.SetOnSuccessfulSync(syncSaveCallback(ops, runtimePath))
 	}
+	return rt.IntegrationLastSyncAt
 }
 
 // handshakeSaveCallback returns the callback invoked on every successful
@@ -1172,7 +1176,24 @@ func handshakeSaveCallback(ops runtimeStateOps, runtimePath string) func(t time.
 			ResolveEmittedMemberships:   cur.ResolveEmittedMemberships,
 			ResolveMembershipCapReached: cur.ResolveMembershipCapReached,
 			ResolveScopeID:              cur.ResolveScopeID,
+			IntegrationLastSyncAt:       cur.IntegrationLastSyncAt,
 		})
+	}
+}
+
+func syncSaveCallback(ops runtimeStateOps, runtimePath string) func(id tray.IntegrationID, t time.Time) error {
+	return func(id tray.IntegrationID, t time.Time) error {
+		runtimeStateWriteMu.Lock()
+		defer runtimeStateWriteMu.Unlock()
+		cur, err := ops.Load(runtimePath)
+		if err != nil {
+			return err
+		}
+		if cur.IntegrationLastSyncAt == nil {
+			cur.IntegrationLastSyncAt = make(map[string]time.Time)
+		}
+		cur.IntegrationLastSyncAt[string(id)] = t
+		return ops.Save(runtimePath, cur)
 	}
 }
 
@@ -1242,7 +1263,12 @@ func wireResolveSyncCallback(runtimePath string) func(entries []tray.SyncMembers
 		if err != nil {
 			return err
 		}
-		st := runtimeState.State{LastHandshakeAt: rt.LastHandshakeAt, ResolveScopeID: rt.ResolveScopeID}
+		st := runtimeState.State{
+			LastHandshakeAt:             rt.LastHandshakeAt,
+			ResolveScopeID:              rt.ResolveScopeID,
+			ResolveMembershipCapReached: rt.ResolveMembershipCapReached,
+			IntegrationLastSyncAt:       rt.IntegrationLastSyncAt,
+		}
 		if len(entries) > 0 {
 			st.ResolveEmittedMemberships = make([]runtimeState.MembershipEntry, len(entries))
 			for i, m := range entries {
