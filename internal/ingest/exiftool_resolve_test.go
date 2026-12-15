@@ -111,6 +111,27 @@ func TestResolveExiftoolBundledSymlinkEscapingTheBundleIsIgnored(t *testing.T) {
 	}
 }
 
+func TestResolveExiftoolBundledDirectorySymlinkEscapingTheBundleIsIgnored(t *testing.T) {
+	for _, goos := range []string{"darwin", "windows"} {
+		t.Run(goos, func(t *testing.T) {
+			bundled := resolveEnv(t, goos)
+			dir := filepath.Dir(bundled)
+			outside := t.TempDir()
+			name := filepath.Base(bundled)
+			writeExe(t, filepath.Join(outside, name))
+			if err := os.RemoveAll(dir); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(outside, dir); err != nil {
+				t.Skip("symlinks unsupported")
+			}
+			if path, _ := ResolveExiftool(""); path != "" {
+				t.Fatalf("resolved %q through an exiftool directory symlinked out of the bundle", path)
+			}
+		})
+	}
+}
+
 func TestResolveExiftoolFollowsSymlinkedExecutable(t *testing.T) {
 	bundled := resolveEnv(t, "darwin")
 	real := exiftoolExecutable
