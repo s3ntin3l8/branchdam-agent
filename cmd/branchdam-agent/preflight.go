@@ -20,14 +20,14 @@ type helloCaller interface {
 	Hello(ctx context.Context) (*branchdam.HelloResponse, error)
 }
 
-// lookPathFunc/runVersionFunc are LookExiftool/exec.Command("...", "-ver")
+// lookPathFunc/runVersionFunc are ResolveExiftool/exec.Command("...", "-ver")
 // indirections so tests can simulate "exiftool missing" or "exiftool
 // present" deterministically, independent of the actual test machine's PATH.
-type lookPathFunc func(configuredPath string) (string, error)
+type lookPathFunc func(configuredPath string) (path, source string)
 type runVersionFunc func(path string) (string, error)
 
-func defaultLookPath(configuredPath string) (string, error) {
-	return ingest.LookExiftool(configuredPath)
+func defaultLookPath(configuredPath string) (string, string) {
+	return ingest.ResolveExiftool(configuredPath)
 }
 
 func defaultRunVersion(path string) (string, error) {
@@ -105,16 +105,16 @@ func runPreflightChecks(
 	}
 
 	// 2. Check the same exiftool executable that ingest will pool.
-	if path, err := lookPath(cfg.Ingest.ExiftoolPath); err != nil {
-		searched := "PATH and standard Homebrew locations"
+	if path, source := lookPath(cfg.Ingest.ExiftoolPath); path == "" {
+		searched := "the bundled copy, PATH and standard Homebrew locations"
 		if cfg.Ingest.ExiftoolPath != "" {
 			searched = fmt.Sprintf("for %q", cfg.Ingest.ExiftoolPath)
 		}
 		checks = append(checks, mcpserver.NewCheck("exiftool", "WARN", fmt.Sprintf("exiftool not found (searched %s) -- pHash RAW fallback and metadata extraction will be skipped", searched)))
 	} else if ver, err := runVersion(path); err != nil {
-		checks = append(checks, mcpserver.NewCheck("exiftool", "WARN", fmt.Sprintf("exiftool found at %s but `-ver` failed: %v", path, err)))
+		checks = append(checks, mcpserver.NewCheck("exiftool", "WARN", fmt.Sprintf("exiftool found at %s (%s) but `-ver` failed: %v", path, source, err)))
 	} else {
-		checks = append(checks, mcpserver.NewCheck("exiftool", "OK", fmt.Sprintf("exiftool %s found at %s", ver, path)))
+		checks = append(checks, mcpserver.NewCheck("exiftool", "OK", fmt.Sprintf("exiftool %s found at %s (%s)", ver, path, source)))
 	}
 
 	// 3. Workstation -> container path mappings. Required before any real

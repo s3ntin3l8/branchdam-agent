@@ -171,6 +171,17 @@ Section "Install"
     File "..\..\dist\branchdam-agent-tray.exe"
     File "..\..\dist\branchdam-agent-ui.exe"
 
+    ; Pinned ExifTool (make fetch-exiftool), unmodified except that
+    ; exiftool(-k).exe is renamed to exiftool.exe: exiftool.exe, its
+    ; exiftool_files\ Perl runtime, the upstream README.txt and our LICENSE
+    ; and THIRD_PARTY_NOTICES.md. Wiped first so an upgrade never leaves files
+    ; of an older ExifTool behind. It is updated only by running a newer
+    ; installer, not by self-update.
+    RMDir /r "$INSTDIR\exiftool"
+    SetOutPath "$INSTDIR\exiftool"
+    File /r "..\..\dist\third_party\exiftool\windows\*.*"
+    SetOutPath "$INSTDIR"
+
     ; Ensure config directory exists
     CreateDirectory "$APPDATA\branchdam-agent"
 
@@ -277,6 +288,10 @@ Section "Uninstall"
     Delete "$INSTDIR\branchdam-agent.exe.previous.version"
     Delete "$INSTDIR\branchdam-agent-tray.exe.previous.version"
     Delete "$INSTDIR\branchdam-agent-ui.exe.previous.version"
+
+    ; The bundled ExifTool (installed by the installer, never by self-update).
+    ; Recursive, but only ever this one subdirectory of $INSTDIR.
+    RMDir /r "$INSTDIR\exiftool"
     RMDir "$INSTDIR"
 
     ; config.yaml is deliberately left in place -- an uninstall/reinstall

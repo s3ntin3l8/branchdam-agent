@@ -10,6 +10,9 @@ repos:
     rev: v5.0.0
     hooks:
       - id: trailing-whitespace
+        # Verbatim copy of Perl's Artistic and Copying licence texts, which
+        # contain trailing whitespace; they must ship unchanged.
+        exclude: ^third_party/exiftool/LICENSE$
       - id: end-of-file-fixer
         # These are byte-for-byte snapshots of third-party output (an
         # embedded trust-root JSON, and the real .cert release asset

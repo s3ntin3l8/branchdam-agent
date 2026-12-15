@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"os"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -303,47 +302,23 @@ func valFloatPtr(row map[string]any, key string) *float64 {
 // this agent needs (read + sidecar merge; no WriteTags, no ffprobe/ffmpeg
 // -- those stay server-side).
 type Exiftool struct {
-	path string
-	pool *exiftool.Pool
+	path   string
+	source string // ExiftoolSource* the path was resolved from
+	pool   *exiftool.Pool
 }
 
-// Finder-launched macOS apps have a minimal PATH that omits Homebrew.
-var exiftoolFallbackPaths = []string{"/opt/homebrew/bin/exiftool", "/usr/local/bin/exiftool"}
-
-// LookExiftool resolves a configured executable, or searches PATH and then
-// the standard Homebrew locations when configuredPath is empty.
-func LookExiftool(configuredPath string) (string, error) {
-	if configuredPath != "" {
-		return exec.LookPath(configuredPath)
-	}
-	path, err := exec.LookPath("exiftool")
-	if err == nil {
-		return path, nil
-	}
-	for _, candidate := range exiftoolFallbackPaths {
-		path, err := exec.LookPath(candidate)
-		if err != nil {
-			continue
-		}
-		if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() {
-			return path, nil
-		}
-	}
-	return "", err
-}
-
-// NewExiftool resolves exiftool via PATH, then the Homebrew locations.
+// NewExiftool resolves exiftool through ResolveExiftool with no configured path.
 func NewExiftool() *Exiftool {
 	return NewExiftoolAt("")
 }
 
-// NewExiftoolAt creates a pool for the executable resolved by LookExiftool.
+// NewExiftoolAt creates a pool for the executable ResolveExiftool picks.
 func NewExiftoolAt(configuredPath string) *Exiftool {
-	path, err := LookExiftool(configuredPath)
-	if err != nil {
+	path, source := ResolveExiftool(configuredPath)
+	if path == "" {
 		return &Exiftool{}
 	}
-	return &Exiftool{path: path, pool: exiftool.NewPool(path)}
+	return &Exiftool{path: path, source: source, pool: exiftool.NewPool(path)}
 }
 
 // HasExiftool reports whether exiftool was found at construction time.
@@ -351,6 +326,10 @@ func (e *Exiftool) HasExiftool() bool { return e.path != "" }
 
 // Path returns the resolved exiftool binary path, or "" if unavailable.
 func (e *Exiftool) Path() string { return e.path }
+
+// Source returns where Path was resolved from (ExiftoolSourceConfigured,
+// ExiftoolSourceBundled or ExiftoolSourcePath), or "" if unavailable.
+func (e *Exiftool) Source() string { return e.source }
 
 // Pool returns the pooled exiftool subprocess manager backing this
 // Exiftool, or nil if none was constructed (e.g. exiftool unavailable, or

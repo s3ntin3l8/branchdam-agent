@@ -148,8 +148,19 @@ jobs:
           # ("ci-check"/"manual-test") has no leading "v" to strip, so
           # passes through unchanged.
           echo "INSTALLER_VERSION=$(echo "${{ env.RELEASE_VERSION }}" | sed -E 's/^v//')" >> "$GITHUB_ENV"
+      # Pinned ExifTool (third_party/exiftool): SHA-256 verified before it is
+      # unpacked, then bundled by the installer step below. Not part of the
+      # self-update zip -- ExifTool on Windows updates by running a newer
+      # installer.
       - name: Build installer
         run: |
+          make fetch-exiftool
+          # The installer stages exiftool.exe, exiftool_files/, LICENSE and
+          # THIRD_PARTY_NOTICES.md from here; fail before makensis if any is
+          # missing (the .exe cannot be run on this Linux runner).
+          for f in exiftool.exe exiftool_files LICENSE THIRD_PARTY_NOTICES.md; do
+            test -e "dist/third_party/exiftool/windows/$f" || { echo "::error::installer staging dir is missing $f"; exit 1; }
+          done
           cd installer/windows
           makensis -DVERSION="${{ env.INSTALLER_VERSION }}" -DPRODUCT_VERSION_QUAD="${{ env.PRODUCT_VERSION_QUAD }}" branchdam-agent.nsi
           mv branchdam-agent-setup.exe "../../dist/branchdam-agent-${{ env.RELEASE_VERSION }}-setup.exe"
@@ -205,8 +216,14 @@ jobs:
       # no separate console binary is needed the way Windows needs one
       # (macOS has no link-time GUI/console split; LSUIElement is a bundle
       # property, not a linker flag).
+      # make fetch-exiftool downloads the pinned ExifTool, verifies its
+      # SHA-256 and unpacks it; mkbundle copies it to
+      # Contents/Resources/exiftool. It must happen before the signing step
+      # below so the resources are sealed in the bundle signature.
       - name: Assemble bundle
-        run: go run ./tools/mkbundle -app dist/branchdam-agent.app -binary dist/branchdam-agent -ui-binary dist/branchdam-agent-ui -version "$RELEASE_VERSION"
+        run: |
+          make fetch-exiftool
+          go run ./tools/mkbundle -app dist/branchdam-agent.app -binary dist/branchdam-agent -ui-binary dist/branchdam-agent-ui -exiftool-dir dist/third_party/exiftool/darwin -version "$RELEASE_VERSION"
       # Ad-hoc signs the BUNDLE (not just its inner binary, which Go's
       # darwin/arm64 linker already ad-hoc signs on its own -- confirmed via
       # LC_CODE_SIGNATURE on the built Mach-O). An unsigned bundle is what
@@ -228,6 +245,14 @@ jobs:
         run: |
           codesign --force --sign - dist/branchdam-agent.app
           codesign --verify --strict --verbose=2 dist/branchdam-agent.app
+      - name: Verify bundled ExifTool
+        run: |
+          got="$(dist/branchdam-agent.app/Contents/Resources/exiftool/exiftool -ver)"
+          want="$(tr -d '[:space:]' < third_party/exiftool/VERSION)"
+          if [ "$got" != "$want" ]; then
+            echo "::error::bundled ExifTool reports $got, third_party/exiftool/VERSION pins $want"
+            exit 1
+          fi
       # Tars ONLY the bundle -- shipping a bare binary alongside it would
       # put two archive entries with the base name "branchdam-agent" in
       # the same tar, and go-selfupdate's unarchiveTar returns whichever

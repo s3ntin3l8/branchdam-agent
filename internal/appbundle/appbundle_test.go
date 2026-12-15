@@ -55,7 +55,7 @@ func TestWrite(t *testing.T) {
 	}
 
 	appDir := filepath.Join(dir, "branchdam-agent.app")
-	if err := Write(appDir, binPath, "", "v1.0.0"); err != nil {
+	if err := Write(appDir, binPath, "", "", "v1.0.0"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -82,7 +82,7 @@ func TestWrite(t *testing.T) {
 		t.Errorf("icon at %s is not a valid .icns file", iconPath)
 	}
 
-	if err := Write(appDir, binPath, "", "v1.0.0"); err == nil {
+	if err := Write(appDir, binPath, "", "", "v1.0.0"); err == nil {
 		t.Error("Write over an existing bundle should fail, got nil error")
 	}
 }
@@ -104,7 +104,7 @@ func TestWriteWithUIBinary(t *testing.T) {
 	}
 
 	appDir := filepath.Join(dir, "branchdam-agent.app")
-	if err := Write(appDir, binPath, uiBinPath, "v1.0.0"); err != nil {
+	if err := Write(appDir, binPath, uiBinPath, "", "v1.0.0"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -119,5 +119,80 @@ func TestWriteWithUIBinary(t *testing.T) {
 	}
 	if runtime.GOOS != "windows" && info.Mode().Perm()&0o111 == 0 {
 		t.Errorf("UI binary not executable: mode %v", info.Mode())
+	}
+}
+
+func TestWriteWithExiftoolDir(t *testing.T) {
+	tmp := t.TempDir()
+	binPath := filepath.Join(tmp, "branchdam-agent")
+	if err := os.WriteFile(binPath, []byte("bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	et := filepath.Join(tmp, "et")
+	if err := os.MkdirAll(filepath.Join(et, "lib", "Image"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	files := map[string]os.FileMode{
+		"exiftool":               0o755,
+		"lib/Image/ExifTool.pm":  0o644,
+		"LICENSE":                0o644,
+		"THIRD_PARTY_NOTICES.md": 0o644,
+		"README":                 0o644,
+	}
+	for name, mode := range files {
+		if err := os.WriteFile(filepath.Join(et, name), []byte(name), mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	appDir := filepath.Join(tmp, "out.app")
+	if err := Write(appDir, binPath, "", et, "v1.0.0"); err != nil {
+		t.Fatalf("Write: %v", err)
+	}
+	dst := filepath.Join(appDir, "Contents", "Resources", "exiftool")
+	for name, mode := range files {
+		info, err := os.Stat(filepath.Join(dst, name))
+		if err != nil {
+			t.Fatalf("missing %s: %v", name, err)
+		}
+		if (info.Mode()&0o111 != 0) != (mode&0o111 != 0) {
+			t.Errorf("%s mode = %v, want executable=%v", name, info.Mode(), mode&0o111 != 0)
+		}
+	}
+	if st, err := os.Stat(filepath.Join(dst, "lib")); err != nil || !st.IsDir() {
+		t.Errorf("lib/ not copied: %v", err)
+	}
+}
+
+func TestWriteWithoutExiftoolDirOmitsIt(t *testing.T) {
+	tmp := t.TempDir()
+	binPath := filepath.Join(tmp, "branchdam-agent")
+	if err := os.WriteFile(binPath, []byte("bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	appDir := filepath.Join(tmp, "out.app")
+	if err := Write(appDir, binPath, "", "", "v1.0.0"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(appDir, "Contents", "Resources", "exiftool")); !os.IsNotExist(err) {
+		t.Errorf("exiftool dir present without -exiftool-dir: %v", err)
+	}
+}
+
+func TestWriteRejectsSymlinkInExiftoolDir(t *testing.T) {
+	tmp := t.TempDir()
+	binPath := filepath.Join(tmp, "branchdam-agent")
+	if err := os.WriteFile(binPath, []byte("bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	et := filepath.Join(tmp, "et")
+	if err := os.MkdirAll(et, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("/etc/passwd", filepath.Join(et, "link")); err != nil {
+		t.Skip("symlinks unsupported")
+	}
+	if err := Write(filepath.Join(tmp, "out.app"), binPath, "", et, "v1.0.0"); err == nil {
+		t.Fatal("expected an error for a symlink in the exiftool dir")
 	}
 }

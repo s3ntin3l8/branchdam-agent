@@ -190,10 +190,12 @@ see "Releases" below. See
 [`docs/platform-support.md`](docs/platform-support.md) for the full support matrix, including
 why Windows ships two `.exe`s and what's not yet implemented per platform.
 
-The agent searches `PATH` for ExifTool, then checks `/opt/homebrew/bin/exiftool` and
-`/usr/local/bin/exiftool` so it can find Homebrew installations when launched from Finder.
-Set `ingest.exiftoolPath` to select a specific executable. Without ExifTool, ingestion continues
-with reduced metadata and RAW-preview perceptual hashing support.
+The macOS app and the Windows installer include a pinned ExifTool (see
+[Third-party software](#third-party-software)), which the agent uses by default. Set
+`ingest.exiftoolPath` to use your own copy instead; that setting wins over the bundled one. Without
+a bundled copy (the Linux tarball, or a macOS machine without `/usr/bin/perl`) the agent searches
+`PATH`, then `/opt/homebrew/bin/exiftool` and `/usr/local/bin/exiftool`. Without ExifTool,
+ingestion continues with reduced metadata and RAW-preview perceptual hashing support.
 
 ## Quick Start
 
@@ -539,6 +541,24 @@ unsigned; expect a SmartScreen warning on first run. The macOS bundle is ad-hoc 
 [`docs/platform-support.md`](docs/platform-support.md#ad-hoc-signing-not-notarization)) but not
 notarized, so it still shows Gatekeeper's ordinary unidentified-developer warning -- right-click
 the app and choose **Open** to get past it.
+
+## Third-party software
+
+The macOS app and the Windows installer ship **ExifTool 13.68** by Phil Harvey
+(<https://exiftool.org>), unmodified (the Windows executable is renamed from `exiftool(-k).exe` to
+`exiftool.exe`). ExifTool is free software, licensed under the same terms as Perl itself; we
+distribute it under the Artistic License. The agent only runs it as a separate program.
+
+- **macOS:** `branchdam-agent.app/Contents/Resources/exiftool/` (run with the system `/usr/bin/perl`).
+- **Windows:** the `exiftool\` folder in the install directory (with its Perl runtime in `exiftool_files\`).
+- **Licence and notices:** `LICENSE` and `THIRD_PARTY_NOTICES.md` sit next to ExifTool in both packages;
+  see [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
+- **Source:** the Standard Version of this exact release is at
+  <https://sourceforge.net/projects/exiftool/files/> (`Image-ExifTool-13.68.tar.gz`).
+- **Your own copy:** set `ingest.exiftoolPath` to the executable you want; it overrides the bundled one.
+- **Linux tarball:** ExifTool is not bundled; install it from your distribution.
+
+branchDAM Agent is not affiliated with or endorsed by ExifTool's author.
 
 ## License
 
