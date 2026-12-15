@@ -155,7 +155,7 @@ func TestWriteWithExiftoolDir(t *testing.T) {
 		if err != nil {
 			t.Fatalf("missing %s: %v", name, err)
 		}
-		if (info.Mode()&0o111 != 0) != (mode&0o111 != 0) {
+		if runtime.GOOS != "windows" && (info.Mode()&0o111 != 0) != (mode&0o111 != 0) {
 			t.Errorf("%s mode = %v, want executable=%v", name, info.Mode(), mode&0o111 != 0)
 		}
 	}

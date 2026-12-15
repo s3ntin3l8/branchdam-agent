@@ -3,6 +3,7 @@ package ingest
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -20,6 +21,9 @@ func writeExe(t *testing.T, path string) {
 // the bundled script would have.
 func resolveEnv(t *testing.T, goos string) (bundled string) {
 	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("fakes POSIX executables (mode bits, extensionless exec lookup)")
+	}
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
