@@ -41,7 +41,8 @@ They ship unchanged, with the licence and readme files they came with:
 - `exiftool_files\lib\Image\ExifTool\README`
 
 The upstream `README.txt` is installed beside `exiftool.exe`; on macOS the
-upstream `README` is installed beside the `exiftool` script.
+upstream `README` is installed beside the `exiftool` script, and
+`lib/Image/ExifTool/README` ships under `Contents/Resources/exiftool/`.
 
 ### Not affiliated
 

@@ -105,6 +105,20 @@ func bundledExiftool() string {
 	if err != nil {
 		return ""
 	}
+	// The exiftool directory itself must not be a link out of the app or
+	// install dir: its resolved location has to equal the expected one under
+	// the resolved executable directory.
+	realExeDir, err := filepath.EvalSymlinks(exeDir)
+	if err != nil {
+		return ""
+	}
+	wantRoot := filepath.Join(realExeDir, "exiftool")
+	if exiftoolGOOS == "darwin" {
+		wantRoot = filepath.Join(filepath.Dir(realExeDir), "Resources", "exiftool")
+	}
+	if realRoot != wantRoot {
+		return ""
+	}
 	realCandidate, err := filepath.EvalSymlinks(candidate)
 	if err != nil || !strings.HasPrefix(realCandidate, realRoot+string(filepath.Separator)) {
 		return ""

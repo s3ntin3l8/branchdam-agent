@@ -798,10 +798,14 @@ separate, explicit action regardless of this flag. The install refuses while an 
 flight, for the whole duration of the download and apply, not just at the moment the click is
 handled -- `internal/tray.Runner.TryLockIdle` holds the same gate `TriggerIngest` does.
 
-**Bundled ExifTool.** On macOS the `.app` carries ExifTool under `Contents/Resources/exiftool/`, so
-self-update (which replaces the whole bundle and re-signs it) updates ExifTool together with the
-agent. On Windows the self-update zip stays the three `.exe` files only; ExifTool lives in
-`$INSTDIR\exiftool\` and is updated by running a newer installer.
+**Bundled ExifTool.** The macOS `.app` and the Windows installer carry ExifTool (macOS:
+`Contents/Resources/exiftool/`; Windows: `$INSTDIR\exiftool\`). Self-update does **not** refresh
+it on either platform: on macOS it replaces only the inner binaries (`Contents/MacOS/...`) and
+re-signs the bundle, and on Windows the self-update zip stays the three `.exe` files only. An
+install that predates the bundled ExifTool, and any later ExifTool version bump, therefore reaches
+a machine only by reinstalling from the new `.dmg` (macOS) or running the newer installer
+(Windows). Until then the agent falls back to `PATH` and the Homebrew locations. Having self-update
+refresh `Contents/Resources/exiftool/` is tracked in #493.
 
 **Self-update requires a per-user install location.** Applying writes a replacement binary next
 to the running one, which needs write permission on the containing directory --
