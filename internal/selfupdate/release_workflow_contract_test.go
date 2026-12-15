@@ -332,6 +332,22 @@ func TestReleaseWorkflowSignsDarwinBundleBeforePackaging(t *testing.T) {
 		}
 	}
 
+	// The bundled ExifTool must be in the bundle before it is signed, so the
+	// resources are sealed in the signature, and is checked after signing.
+	assembleStep, assembleIndex := workflowStep(t, darwin, "Assemble bundle")
+	for _, want := range []string{"make fetch-exiftool", "-exiftool-dir dist/third_party/exiftool/darwin"} {
+		if !strings.Contains(assembleStep.Run, want) {
+			t.Errorf("darwin assemble step is missing %q", want)
+		}
+	}
+	if assembleIndex >= signIndex {
+		t.Errorf("build-darwin must assemble the bundle (with ExifTool) before signing it (assemble=%d sign=%d)", assembleIndex, signIndex)
+	}
+	verifyStep, verifyIndex := workflowStep(t, darwin, "Verify bundled ExifTool")
+	if verifyIndex <= signIndex || !strings.Contains(verifyStep.Run, "exiftool -ver") || !strings.Contains(verifyStep.Run, "third_party/exiftool/VERSION") {
+		t.Errorf("darwin must run the bundled exiftool -ver against VERSION after signing (verify=%d sign=%d)", verifyIndex, signIndex)
+	}
+
 	_, packageIndex := workflowStep(t, darwin, "Package")
 	if packageIndex <= signIndex {
 		t.Errorf("build-darwin must sign before packaging the tarball (sign=%d package=%d) -- otherwise the self-update payload ships unsigned", signIndex, packageIndex)
@@ -409,5 +425,35 @@ func TestWindowsInstallerDesktopLaunchContract(t *testing.T) {
 	}
 	if strings.Contains(script, `Section "Start at login"`) {
 		t.Error("installer must not manage autostart independently of tray.startOnLogin")
+	}
+}
+
+// TestReleaseWorkflowWindowsInstallerBundlesExiftool pins that the installer
+// is built from a verified ExifTool staging dir, while the self-update zip
+// keeps shipping the three .exe files only.
+func TestReleaseWorkflowWindowsInstallerBundlesExiftool(t *testing.T) {
+	b, err := os.ReadFile("../../.github/workflows/release-binaries.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var workflow struct {
+		Jobs map[string]releaseWorkflowJob `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal(b, &workflow); err != nil {
+		t.Fatal(err)
+	}
+	windows, ok := workflow.Jobs["build-windows"]
+	if !ok {
+		t.Fatal("release workflow is missing build-windows job")
+	}
+	installer, _ := workflowStep(t, windows, "Build installer")
+	for _, want := range []string{"make fetch-exiftool", "exiftool.exe", "exiftool_files", "LICENSE", "THIRD_PARTY_NOTICES.md"} {
+		if !strings.Contains(installer.Run, want) {
+			t.Errorf("windows installer step is missing %q", want)
+		}
+	}
+	pkg, _ := workflowStep(t, windows, "Package")
+	if strings.Contains(pkg.Run, "exiftool") {
+		t.Error("the Windows self-update zip must not contain ExifTool")
 	}
 }

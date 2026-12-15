@@ -23,6 +23,7 @@ func run(args []string) int {
 	appDir := fs.String("app", "", "output bundle path, e.g. dist/branchdam-agent.app")
 	binPath := fs.String("binary", "", "path to the built branchdam-agent binary to bundle")
 	uiBinPath := fs.String("ui-binary", "", "path to the built branchdam-agent-ui binary to bundle (optional)")
+	exiftoolDir := fs.String("exiftool-dir", "", "directory holding the unpacked ExifTool to copy to Contents/Resources/exiftool (optional)")
 	ver := fs.String("version", "dev", "version string to render into Info.plist")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -33,7 +34,7 @@ func run(args []string) int {
 		return 2
 	}
 
-	if err := appbundle.Write(*appDir, *binPath, *uiBinPath, *ver); err != nil {
+	if err := appbundle.Write(*appDir, *binPath, *uiBinPath, *exiftoolDir, *ver); err != nil {
 		fmt.Fprintf(os.Stderr, "mkbundle: %v\n", err)
 		return 1
 	}

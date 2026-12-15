@@ -10,7 +10,7 @@ SHELL := /usr/bin/env bash
 # failing step, not by relaxing the global flag. Leave this as-is unless
 # a concrete target needs the override.
 .SHELLFLAGS := -eu -o pipefail -c
-.PHONY: help install-hooks test lint fmt vet tidy vulncheck contract-sync build build-windows build-darwin build-darwin-app build-darwin-dmg clean check
+.PHONY: help install-hooks test lint fmt vet tidy vulncheck contract-sync build build-windows build-darwin build-darwin-app build-darwin-dmg clean check fetch-exiftool
 
 # VERSION stamps main.version via -X ldflags -- unset (the default "dev")
 # for a local build, since internal/selfupdate refuses to self-update a
@@ -162,12 +162,15 @@ build-windows: ## Cross-compile the Windows binaries (from any host) -- see READ
 build-darwin: ## Build-only check for darwin/arm64, EXCLUDING internal/tray and cmd/branchdam-agent -- see README
 	CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build $$(go list ./... | grep -v '/internal/tray$$' | grep -v '/cmd/branchdam-agent$$')
 
-build-darwin-app: ## Build + assemble the .app bundle -- macOS host only (internal/tray needs cgo on darwin, so this isn't cross-compilable)
+fetch-exiftool: ## Fetch the pinned ExifTool (third_party/exiftool), verify its SHA-256, unpack into dist/third_party/exiftool
+	tools/fetch-exiftool.sh
+
+build-darwin-app: fetch-exiftool ## Build + assemble the .app bundle -- macOS host only (internal/tray needs cgo on darwin, so this isn't cross-compilable)
 	mkdir -p dist
 	go build -ldflags="-X main.version=$(VERSION)" -o dist/branchdam-agent ./cmd/branchdam-agent
 	go build -tags production -ldflags="-X main.version=$(VERSION)" -o dist/branchdam-agent-ui ./cmd/branchdam-agent-ui
 	rm -rf dist/branchdam-agent.app
-	go run ./tools/mkbundle -app dist/branchdam-agent.app -binary dist/branchdam-agent -ui-binary dist/branchdam-agent-ui -version "$(VERSION)"
+	go run ./tools/mkbundle -app dist/branchdam-agent.app -binary dist/branchdam-agent -ui-binary dist/branchdam-agent-ui -exiftool-dir dist/third_party/exiftool/darwin -version "$(VERSION)"
 
 build-darwin-dmg: build-darwin-app ## Build styled .dmg installer -- macOS host only, requires: brew install create-dmg
 	rm -rf dist/dmg-root dist/background.png
@@ -191,4 +194,6 @@ check: build vet test vulncheck build-windows build-darwin ## One-shot pre-PR ga
 
 clean: ## Remove build artifacts and caches
 	rm -f coverage.txt
+	chmod -R u+w dist/third_party 2>/dev/null || true
+	rm -rf dist/third_party
 	go clean -testcache

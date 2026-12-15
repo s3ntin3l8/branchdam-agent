@@ -60,6 +60,16 @@ The safety comes from the migration contract instead (`internal/queue/migrations
   `ADD COLUMN` with a `DEFAULT`, never a rename, drop, or new constraint that older code would violate.
 - Call out a schema change in the PR description so the release notes can mention it.
 
+## Updating the bundled ExifTool
+
+The macOS app and Windows installer ship the ExifTool pinned in `third_party/exiftool/`. To update it:
+bump `VERSION` to the current production release (https://exiftool.org/ver.txt), update `SHA256SUMS` for
+`Image-ExifTool-<ver>.tar.gz` and `exiftool-<ver>_64.zip` from https://exiftool.org/checksums.txt (and check
+both archives exist in the SourceForge file archive), and run `make fetch-exiftool`. Then check that
+`THIRD_PARTY_NOTICES.md` still matches what ships: the version and URLs, the copyright line in
+`third_party/exiftool/LICENSE`, and the list of licence and readme files under `exiftool_files/`. A test fails
+if `VERSION` and the notices disagree.
+
 <!-- mullion:pointer:start -->
 See `AGENTS.md`'s Workflow Conventions section for our process rules.
 <!-- mullion:pointer:end -->

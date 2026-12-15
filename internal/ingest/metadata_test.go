@@ -189,8 +189,8 @@ func TestEngineExiftoolDiscovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	exiftoolFallbackPaths = []string{missing, directory, bin}
-	if path, err := LookExiftool(missing); err == nil || path != "" {
-		t.Fatalf("explicitly configured missing path resolved to %q, err = %v", path, err)
+	if path, source := ResolveExiftool(missing); path != "" || source != "" {
+		t.Fatalf("explicitly configured missing path resolved to %q (%s)", path, source)
 	}
 
 	logs := captureSlog(t)
@@ -203,7 +203,7 @@ func TestEngineExiftoolDiscovery(t *testing.T) {
 	if err := json.Unmarshal(logs.Bytes(), &entry); err != nil {
 		t.Fatal(err)
 	}
-	if entry["level"] != "INFO" || entry["path"] != bin {
+	if entry["level"] != "INFO" || entry["path"] != bin || entry["source"] != ExiftoolSourcePath {
 		t.Errorf("exiftool selection log = %v", entry)
 	}
 

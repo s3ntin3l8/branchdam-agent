@@ -22,11 +22,9 @@ func (f *fakeHelloCaller) Hello(_ context.Context) (*branchdam.HelloResponse, er
 	return f.resp, f.err
 }
 
-func fakeLookPathFound(_ string) (string, error) { return "/usr/bin/exiftool", nil }
-func fakeLookPathMissing(_ string) (string, error) {
-	return "", errors.New("exec: \"exiftool\": executable file not found in $PATH")
-}
-func fakeRunVersionOK(_ string) (string, error) { return "13.10", nil }
+func fakeLookPathFound(_ string) (string, string)   { return "/usr/bin/exiftool", "path" }
+func fakeLookPathMissing(_ string) (string, string) { return "", "" }
+func fakeRunVersionOK(_ string) (string, error)     { return "13.10", nil }
 
 func baseCfg() config.Config {
 	return config.Config{
@@ -148,11 +146,11 @@ func TestRunPreflightChecksExiftoolMissingIsWarnNotFail(t *testing.T) {
 
 func TestRunPreflightChecksUsesDefaultExiftoolDiscovery(t *testing.T) {
 	const homebrewPath = "/opt/homebrew/bin/exiftool"
-	lookPath := func(configuredPath string) (string, error) {
+	lookPath := func(configuredPath string) (string, string) {
 		if configuredPath != "" {
 			t.Fatalf("configured exiftool path = %q, want empty for default discovery", configuredPath)
 		}
-		return homebrewPath, nil
+		return homebrewPath, "path"
 	}
 	runVersion := func(path string) (string, error) {
 		if path != homebrewPath {
@@ -163,7 +161,7 @@ func TestRunPreflightChecksUsesDefaultExiftoolDiscovery(t *testing.T) {
 	client := &fakeHelloCaller{resp: &branchdam.HelloResponse{OK: true, Version: "0.42.0"}}
 	checks, ok := runPreflightChecks(context.Background(), baseCfg(), client, lookPath, runVersion)
 	for _, c := range checks {
-		if ok && c.Status == "OK" && strings.Contains(c.Detail, "exiftool 13.10 found at "+homebrewPath) {
+		if ok && c.Status == "OK" && strings.Contains(c.Detail, "exiftool 13.10 found at "+homebrewPath+" (path)") {
 			return
 		}
 	}
@@ -179,9 +177,9 @@ func TestRunPreflightChecksUsesConfiguredExiftoolPath(t *testing.T) {
 	cfg.Ingest.ExiftoolPath = "/opt/exiftool/exiftool-13"
 
 	var lookedUp []string
-	lookPath := func(file string) (string, error) {
+	lookPath := func(file string) (string, string) {
 		lookedUp = append(lookedUp, file)
-		return "/opt/exiftool/exiftool-13", nil
+		return "/opt/exiftool/exiftool-13", "configured"
 	}
 
 	client := &fakeHelloCaller{resp: &branchdam.HelloResponse{OK: true, Version: "0.42.0"}}
@@ -252,4 +250,20 @@ func TestCheckResultTextPadding(t *testing.T) {
 	if got := (mcpserver.CheckResult{Status: "FAIL", Detail: "x"}).String(); got != "[FAIL] x" {
 		t.Fatalf("FAIL line = %q", got)
 	}
+}
+
+func TestRunPreflightChecksReportsBundledExiftool(t *testing.T) {
+	const bundled = "/Applications/branchdam-agent.app/Contents/Resources/exiftool/exiftool"
+	lookPath := func(string) (string, string) { return bundled, "bundled" }
+	client := &fakeHelloCaller{resp: &branchdam.HelloResponse{OK: true, Version: "0.42.0"}}
+	checks, ok := runPreflightChecks(context.Background(), baseCfg(), client, lookPath, fakeRunVersionOK)
+	if !ok {
+		t.Fatalf("expected ok=true, got %v", checks)
+	}
+	for _, c := range checks {
+		if c.Status == "OK" && strings.Contains(c.Detail, "found at "+bundled+" (bundled)") {
+			return
+		}
+	}
+	t.Fatalf("expected an OK exiftool check naming (bundled), got %v", checks)
 }

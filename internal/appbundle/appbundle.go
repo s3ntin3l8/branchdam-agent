@@ -15,6 +15,7 @@ package appbundle
 import (
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -159,7 +160,14 @@ func RenderInfoPlist(version string) string {
 // agent-ui's binary is copied in too, at Contents/MacOS/<UIBinaryName>,
 // a second file in the same directory rather than a second bundle
 // executable (see UIBinaryName's own doc comment).
-func Write(appDir, binPath, uiBinPath, version string) error {
+//
+// exiftoolDir is optional too (pass "" to skip it) -- when set, the whole
+// directory (the exiftool script, its lib/, README, LICENSE and
+// THIRD_PARTY_NOTICES.md) is copied to Contents/Resources/<ExiftoolDirName>/
+// with file modes preserved, so the script keeps its executable bit. It is
+// copied before the caller signs the bundle, so the resources are sealed in
+// the bundle signature.
+func Write(appDir, binPath, uiBinPath, exiftoolDir, version string) error {
 	if _, err := os.Stat(appDir); err == nil {
 		return fmt.Errorf("appbundle: %s already exists", appDir)
 	}
@@ -197,7 +205,69 @@ func Write(appDir, binPath, uiBinPath, version string) error {
 		}
 	}
 
+	if exiftoolDir != "" {
+		if err := copyTree(exiftoolDir, filepath.Join(resourcesDir, ExiftoolDirName)); err != nil {
+			return fmt.Errorf("appbundle: copy exiftool: %w", err)
+		}
+	}
+
 	return nil
+}
+
+// ExiftoolDirName is the directory under Contents/Resources that holds the
+// bundled ExifTool. internal/ingest's resolver looks for
+// ../Resources/<ExiftoolDirName>/exiftool relative to the executable.
+const ExiftoolDirName = "exiftool"
+
+// copyTree copies the directory src to dst, preserving file modes. Only
+// directories and regular files are accepted: a symlink or special file in
+// the tree is an error, since it could point outside the bundle.
+func copyTree(src, dst string) error {
+	return filepath.WalkDir(src, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(src, path)
+		if err != nil {
+			return err
+		}
+		target := filepath.Join(dst, rel)
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		switch {
+		case d.IsDir():
+			return os.MkdirAll(target, 0o755)
+		case info.Mode().IsRegular():
+			mode := os.FileMode(0o644)
+			if info.Mode()&0o111 != 0 {
+				mode = 0o755
+			}
+			return copyFileMode(path, target, mode)
+		default:
+			return fmt.Errorf("%s: unsupported file type %s", path, info.Mode().Type())
+		}
+	})
+}
+
+func copyFileMode(src, dst string, mode os.FileMode) (copyErr error) {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = in.Close() }()
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if closeErr := out.Close(); copyErr == nil && closeErr != nil {
+			copyErr = closeErr
+		}
+	}()
+	_, err = io.Copy(out, in)
+	return err
 }
 
 func copyExecutable(src, dst string) (copyErr error) {

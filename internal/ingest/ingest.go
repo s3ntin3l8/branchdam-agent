@@ -186,7 +186,7 @@ func NewEngine(client nodeCreator, agentID string, ingestCfg config.IngestConfig
 		IsMetered: netgate.IsMetered,
 	}
 	if e.Exiftool.HasExiftool() {
-		slog.Info("ingest: using exiftool", "path", e.Exiftool.Path())
+		slog.Info("ingest: using exiftool", "path", e.Exiftool.Path(), "source", e.Exiftool.Source())
 	} else {
 		slog.Warn("ingest: exiftool unavailable; capture dates come from file modification times or ingest time")
 	}

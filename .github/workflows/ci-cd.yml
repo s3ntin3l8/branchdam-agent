@@ -70,6 +70,9 @@ jobs:
       # that a compile would have caught immediately. make build-windows
       # above already produced both dist/*.exe the installer's File
       # directives need, so this compiles the real script, not a stub.
+      # The script installs the pinned ExifTool from dist/third_party, so the
+      # compile needs it unpacked (this also checks the pinned SHA-256s).
+      - run: make fetch-exiftool
       - run: sudo apt-get update && sudo apt-get install -y nsis
       - run: makensis -DVERSION=ci-check branchdam-agent.nsi
         working-directory: installer/windows
