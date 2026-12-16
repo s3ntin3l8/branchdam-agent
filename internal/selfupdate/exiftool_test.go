@@ -140,6 +140,22 @@ func TestApplyBundledExiftoolFailureLeavesCurrent(t *testing.T) {
 	}
 }
 
+// Files vanishing from the new folder (another process's cleanup) must not
+// let CURRENT switch to it, even when -ver still passes.
+func TestApplyBundledExiftoolIncompleteFolder(t *testing.T) {
+	old := runExiftoolVersion
+	t.Cleanup(func() { runExiftoolVersion = old })
+	runExiftoolVersion = func(exe string) (string, error) {
+		return "13.70", os.Remove(filepath.Join(filepath.Dir(exe), "exiftool_files", "perl.dll"))
+	}
+	layout, root := exiftoolInstall(t, "13.68")
+	if err := applyBundledExiftool(layout, zipNew); err == nil {
+		t.Fatal("want an error")
+	}
+	assertEntries(t, root, "13.68", "CURRENT")
+	assertVersion(t, root, bundledexiftool.CurrentFile, "13.68")
+}
+
 // A folder of the new version already there (left by a rollback) survives a
 // failed retry and is replaced by a successful one.
 func TestApplyBundledExiftoolExistingVersionFolder(t *testing.T) {

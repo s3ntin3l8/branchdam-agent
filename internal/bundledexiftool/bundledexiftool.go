@@ -86,6 +86,11 @@ func WriteVersion(root, name, v string) error {
 // RestorePrevious puts PreviousFile back as CurrentFile when it exists and
 // names a version folder that still exists, and reports whether it did.
 func RestorePrevious(root string) (bool, error) {
+	// No folder at all is nothing to restore. That includes a plain file of
+	// that name, such as an exiftool binary next to the agent on Linux.
+	if info, err := os.Stat(root); errors.Is(err, os.ErrNotExist) || (err == nil && !info.IsDir()) {
+		return false, nil
+	}
 	v, err := ReadVersion(root, PreviousFile)
 	if errors.Is(err, os.ErrNotExist) {
 		return false, nil

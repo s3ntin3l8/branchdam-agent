@@ -117,6 +117,13 @@ func applyBundledExiftool(layout InstallLayout, zipPath string) (err error) {
 		return fmt.Errorf("exiftool -ver printed %q, want %q", got, ver)
 	}
 
+	// Checked last, right before the switch: a tray starting while the CLI
+	// updates runs Cleanup, which can delete files out of this unreferenced
+	// folder, and -ver alone would not notice.
+	if err := checkExtracted(final, files); err != nil {
+		return err
+	}
+
 	if currentErr == nil {
 		if err := bundledexiftool.WriteVersion(root, bundledexiftool.PreviousFile, current); err != nil {
 			return fmt.Errorf("write %s: %w", bundledexiftool.PreviousFile, err)
@@ -124,6 +131,21 @@ func applyBundledExiftool(layout InstallLayout, zipPath string) (err error) {
 	}
 	if err := bundledexiftool.WriteVersion(root, bundledexiftool.CurrentFile, ver); err != nil {
 		return fmt.Errorf("write %s: %w", bundledexiftool.CurrentFile, err)
+	}
+	return nil
+}
+
+// checkExtracted reports whether every file of the set is in dir at its
+// archived size.
+func checkExtracted(dir string, files map[string]*zip.File) error {
+	for rel, f := range files {
+		info, err := os.Stat(filepath.Join(dir, rel))
+		if err != nil {
+			return fmt.Errorf("extracted ExifTool is incomplete: %w", err)
+		}
+		if uint64(info.Size()) != f.UncompressedSize64 {
+			return fmt.Errorf("extracted ExifTool is incomplete: %s has the wrong size", rel)
+		}
 	}
 	return nil
 }

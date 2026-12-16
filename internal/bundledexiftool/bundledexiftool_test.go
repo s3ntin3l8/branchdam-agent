@@ -89,6 +89,14 @@ func TestCleanupMissingRoot(t *testing.T) {
 	}
 }
 
+func TestRestorePreviousRootIsAFile(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, Dir, "a binary")
+	if ok, err := RestorePrevious(filepath.Join(dir, Dir)); ok || err != nil {
+		t.Fatalf("got %v, %v, want nothing to restore", ok, err)
+	}
+}
+
 func TestRestorePrevious(t *testing.T) {
 	root := t.TempDir()
 	mkdir(t, root, "13.10", "13.20")
