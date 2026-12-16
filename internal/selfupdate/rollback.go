@@ -90,6 +90,9 @@ func PreviousVersion(layout InstallLayout) (string, error) {
 // back too (CURRENT.previous). Failing that is logged, not returned: the
 // newer ExifTool works with the older agent.
 //
+// In a macOS bundle, Contents/Resources/exiftool.previous/ is moved back over
+// exiftool/ the same way, before the re-sign.
+//
 // When layout.InfoPlist is set, it is rewritten to the rolled-back
 // version once every target has been restored, exactly as Apply does for
 // the version it applies. This happens BEFORE the version sidecar is
@@ -135,6 +138,9 @@ func Rollback(layout InstallLayout) (string, error) {
 	// inside updateBundleInfoPlist's own (best-effort) resign step can't
 	// undo that -- see its doc comment for why that's the right call.
 	if layout.InfoPlist != "" {
+		if err := restorePreviousBundleExiftool(layout); err != nil {
+			slog.Warn("selfupdate: rollback: could not restore the previous bundled ExifTool", "err", err)
+		}
 		if err := updateBundleInfoPlist(layout.InfoPlist, prevVersion); err != nil {
 			return "", err
 		}

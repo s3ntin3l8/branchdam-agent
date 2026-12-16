@@ -813,9 +813,14 @@ its old folders until a tray runs. A lock on `$INSTDIR\exiftool\.lock` keeps a s
 a running update or rollback from changing the folder at the same time. An update applied by an agent older than this feature replaces only the binaries, so
 ExifTool follows with the update after that (or by running a newer installer).
 
-Self-update on macOS does **not** refresh ExifTool: it replaces only the inner binaries
-(`Contents/MacOS/...`) and re-signs the bundle, so a new version arrives only by reinstalling from
-the new `.dmg`. Having self-update refresh `Contents/Resources/exiftool/` is tracked in #493. Where
+On macOS the self-update tarball carries the whole `.app`, and after the binaries have swapped
+self-update extracts `Contents/Resources/exiftool/` from the already verified tarball into
+`exiftool.partial/`, checks that it runs (`/usr/bin/perl exiftool -ver`), and, if the version differs
+from the installed one (or none is installed), renames it into place, keeping the replaced tree as
+`exiftool.previous/` for a rollback. The bundle is re-signed afterwards. A failed refresh does not
+fail or undo the agent update: the old ExifTool (or none) stays and the update result carries a
+warning. This first takes effect on the update **after** the release that introduces it, because that
+release is installed by the older updater; reinstalling from the `.dmg` gets ExifTool at once. Where
 there is no bundled copy, the agent falls back to `PATH` and the Homebrew locations.
 
 **Self-update requires a per-user install location.** Applying writes a replacement binary next

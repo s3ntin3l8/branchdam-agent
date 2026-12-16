@@ -192,8 +192,8 @@ why Windows ships two `.exe`s and what's not yet implemented per platform.
 
 The macOS app and the Windows installer include a pinned ExifTool (see
 [Third-party software](#third-party-software)), which the agent uses by default. Set
-`ingest.exiftoolPath` to use your own copy instead; that setting wins over the bundled one. Self-update refreshes the bundled ExifTool on Windows; on
-macOS a newer one arrives only by reinstalling from the new `.dmg`. Without
+`ingest.exiftoolPath` to use your own copy instead; that setting wins over the bundled one. Self-update refreshes the bundled ExifTool on Windows and
+macOS. Without
 a bundled copy (the Linux tarball, or a macOS machine without `/usr/bin/perl`) the agent searches
 `PATH`, then `/opt/homebrew/bin/exiftool` and `/usr/local/bin/exiftool`. Without ExifTool,
 ingestion continues with reduced metadata and RAW-preview perceptual hashing support.
