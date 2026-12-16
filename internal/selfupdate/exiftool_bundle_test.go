@@ -114,7 +114,16 @@ func stubBundleSeams(t *testing.T, layout InstallLayout) *[]string {
 	}
 	registerAppBundle = func(string) error { return nil }
 	signed := &[]string{}
+	// Captured here: a test may clear layout.InfoPlist afterwards.
+	dir := bundleExiftoolDir(layout)
 	withResignAppBundle(t, func(string) error {
+		// Nothing under Resources may change after the seal.
+		if _, err := os.Lstat(dir + ".partial"); err == nil {
+			t.Error("exiftool.partial still present at re-sign")
+		}
+		if prev := previousExiftool(layout); prev != "" && prev >= installedExiftool(layout) {
+			t.Errorf("stale exiftool.previous %q present at re-sign", prev)
+		}
 		*signed = append(*signed, installedExiftool(layout))
 		return nil
 	})
@@ -345,6 +354,25 @@ func TestRollbackKeepsBundleExiftoolWhenRestoreFails(t *testing.T) {
 		t.Errorf("ExifTool = %q, want 13.70", got)
 	}
 	assertNoPartial(t, layout)
+}
+
+func TestRollbackWithoutBundleLeavesResourcesAlone(t *testing.T) {
+	layout := bundleLayout(t, "13.70")
+	stubBundleSeams(t, layout)
+	resources := bundleExiftoolDir(layout)
+	writeTestFile(t, filepath.Join(resources+".previous", "exiftool"), "13.68")
+	writeTestFile(t, layout.Primary+rollbackSuffix, "v0")
+	writeTestFile(t, layout.Primary+rollbackVersionSuffix, "1.0.0")
+	layout.InfoPlist = ""
+
+	if _, err := Rollback(layout); err != nil {
+		t.Fatalf("Rollback: %v", err)
+	}
+	for dir, want := range map[string]string{resources: "13.70", resources + ".previous": "13.68"} {
+		if b, _ := os.ReadFile(filepath.Join(dir, "exiftool")); string(b) != want {
+			t.Errorf("%s = %q, want %q", dir, b, want)
+		}
+	}
 }
 
 func TestApplyWithoutBundleLeavesResourcesAlone(t *testing.T) {
