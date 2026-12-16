@@ -4365,3 +4365,10 @@ func TestTriggerSyncOnSuccessfulSyncCallback(t *testing.T) {
 		}
 	})
 }
+
+func TestUpdateStatusNoteShowsExiftoolWarning(t *testing.T) {
+	st := UpdateStatus{Enabled: true, Phase: UpdatePhaseRestarting, Applied: "1.14.1", Warning: "WARN: bundled ExifTool not updated"}
+	if got := st.Note(); !strings.Contains(got, "1.14.1") || !strings.Contains(got, st.Warning) {
+		t.Errorf("Note() = %q, want the version and the warning", got)
+	}
+}

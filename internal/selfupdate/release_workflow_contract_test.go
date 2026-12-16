@@ -189,6 +189,27 @@ func TestReleaseWorkflowMatchesUpdaterAttestationContract(t *testing.T) {
 		t.Error("Windows package must contain the console, tray, and UI executables")
 	}
 	assertVersionedAsset(t, packageStep.Run, "windows-amd64.zip")
+	_, installerIndex := workflowStep(t, windows, "Build installer")
+	_, pkgIndex := workflowStep(t, windows, "Package")
+	if pkgIndex <= installerIndex {
+		t.Error("the zip must be packaged after make fetch-exiftool")
+	}
+	// The staging dir holds exiftool.exe, LICENSE and THIRD_PARTY_NOTICES.md
+	// (checked above and by tools/fetch-exiftool.sh); all of it is copied to
+	// exiftool/<ver>/ and added recursively, without -j.
+	for _, want := range []string{
+		`ver="$(tr -d '[:space:]' < third_party/exiftool/VERSION)"`,
+		`mkdir -p "dist/zip-stage/exiftool/$ver"`,
+		`cp -R dist/third_party/exiftool/windows/. "dist/zip-stage/exiftool/$ver/"`,
+		`for f in exiftool.exe LICENSE THIRD_PARTY_NOTICES.md; do`,
+		`test -f "dist/zip-stage/exiftool/$ver/$f"`,
+		`(cd dist/zip-stage && zip -r "../$zipname" exiftool)`,
+	} {
+		if !strings.Contains(packageStep.Run, want) {
+			t.Errorf("windows package step is missing %q", want)
+		}
+	}
+
 	windowsArtifact := workflowUses(t, windows, "actions/upload-artifact")
 	if !strings.Contains(fmt.Sprint(windowsArtifact.With["path"]), "windows-amd64.zip") {
 		t.Error("Windows build artifact must include the packaged updater ZIP")
@@ -429,8 +450,9 @@ func TestWindowsInstallerDesktopLaunchContract(t *testing.T) {
 }
 
 // TestReleaseWorkflowWindowsInstallerBundlesExiftool pins that the installer
-// and the self-update zip are both built from the verified ExifTool staging
-// dir, under exiftool/<ver>/.
+// is built from the verified ExifTool staging dir, into exiftool\<ver>\ with
+// a CURRENT file. (The zip's ExifTool contents are pinned by
+// TestReleaseWorkflowMatchesUpdaterAttestationContract.)
 func TestReleaseWorkflowWindowsInstallerBundlesExiftool(t *testing.T) {
 	b, err := os.ReadFile("../../.github/workflows/release-binaries.yml")
 	if err != nil {
@@ -446,32 +468,12 @@ func TestReleaseWorkflowWindowsInstallerBundlesExiftool(t *testing.T) {
 	if !ok {
 		t.Fatal("release workflow is missing build-windows job")
 	}
-	installer, installerIndex := workflowStep(t, windows, "Build installer")
+	installer, _ := workflowStep(t, windows, "Build installer")
 	for _, want := range []string{"make fetch-exiftool", "exiftool.exe", "exiftool_files", "LICENSE", "THIRD_PARTY_NOTICES.md"} {
 		if !strings.Contains(installer.Run, want) {
 			t.Errorf("windows installer step is missing %q", want)
 		}
 	}
-	pkg, pkgIndex := workflowStep(t, windows, "Package")
-	if pkgIndex <= installerIndex {
-		t.Error("the zip must be packaged after make fetch-exiftool")
-	}
-	// The staging dir holds exiftool.exe, LICENSE and THIRD_PARTY_NOTICES.md
-	// (checked above and by tools/fetch-exiftool.sh); all of it is copied to
-	// exiftool/<ver>/ and added recursively, without -j.
-	for _, want := range []string{
-		`ver="$(tr -d '[:space:]' < third_party/exiftool/VERSION)"`,
-		`mkdir -p "dist/zip-stage/exiftool/$ver"`,
-		`cp -R dist/third_party/exiftool/windows/. "dist/zip-stage/exiftool/$ver/"`,
-		`for f in exiftool.exe LICENSE THIRD_PARTY_NOTICES.md; do`,
-		`test -f "dist/zip-stage/exiftool/$ver/$f"`,
-		`(cd dist/zip-stage && zip -r "../$zipname" exiftool)`,
-	} {
-		if !strings.Contains(pkg.Run, want) {
-			t.Errorf("windows package step is missing %q", want)
-		}
-	}
-
 	nsi, err := os.ReadFile("../../installer/windows/branchdam-agent.nsi")
 	if err != nil {
 		t.Fatal(err)
