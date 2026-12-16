@@ -66,7 +66,10 @@ func assertEntries(t *testing.T, root string, want ...string) {
 	}
 	var got []string
 	for _, e := range entries {
-		got = append(got, e.Name())
+		// The folder's lock file stays behind by design.
+		if e.Name() != ".lock" {
+			got = append(got, e.Name())
+		}
 	}
 	if len(got) != len(want) {
 		t.Fatalf("%s holds %v, want %v", root, got, want)
@@ -240,4 +243,24 @@ func TestForgetPreviousExiftool(t *testing.T) {
 	forgetPreviousExiftool(layout)
 	assertVersion(t, root, bundledexiftool.PreviousFile, "")
 	assertVersion(t, root, bundledexiftool.CurrentFile, "13.70")
+}
+
+// A tray starting while the CLI updates runs Cleanup at the point where the
+// new folder exists and CURRENT doesn't name it yet.
+func TestApplyBundledExiftoolConcurrentCleanup(t *testing.T) {
+	layout, root := exiftoolInstall(t, "13.68")
+	var cleanupErr error
+	stubExiftoolVersion(t, "13.70", nil)
+	runExiftoolVersion = func(string) (string, error) {
+		cleanupErr = bundledexiftool.Cleanup(root)
+		return "13.70", nil
+	}
+	if err := applyBundledExiftool(layout, zipNew); err != nil {
+		t.Fatal(err)
+	}
+	if !errors.Is(cleanupErr, bundledexiftool.ErrLocked) {
+		t.Errorf("Cleanup during apply = %v, want ErrLocked", cleanupErr)
+	}
+	assertVersion(t, root, bundledexiftool.CurrentFile, "13.70")
+	assertEntries(t, filepath.Join(root, "13.70"), "LICENSE", "THIRD_PARTY_NOTICES.md", "exiftool.exe", "exiftool_files")
 }

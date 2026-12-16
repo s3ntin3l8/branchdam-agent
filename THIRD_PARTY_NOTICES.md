@@ -27,7 +27,7 @@ when it exits.
 
 The full licence texts are in [`third_party/exiftool/LICENSE`](third_party/exiftool/LICENSE),
 which is installed next to ExifTool (`Contents/Resources/exiftool/` in the
-macOS app, `exiftool\` in the Windows install directory).
+macOS app, `exiftool\<version>\` in the Windows install directory).
 
 ### Perl runtime bundled with the Windows build
 

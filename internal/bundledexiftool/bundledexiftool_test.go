@@ -1,6 +1,7 @@
 package bundledexiftool
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -117,4 +118,68 @@ func TestRestorePrevious(t *testing.T) {
 		t.Errorf("CURRENT = %q, want 13.10", v)
 	}
 	assertExists(t, filepath.Join(root, PreviousFile), false)
+}
+
+func TestCleanupDeletesNothingWhileLocked(t *testing.T) {
+	root := filepath.Join(t.TempDir(), Dir)
+	mkdir(t, root, "13.10", "13.20", "13.40.partial")
+	write(t, root, CurrentFile, "13.20")
+
+	unlock, err := Lock(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Cleanup(root); !errors.Is(err, ErrLocked) {
+		t.Errorf("Cleanup = %v, want ErrLocked", err)
+	}
+	assertExists(t, filepath.Join(root, "13.10"), true)
+	assertExists(t, filepath.Join(root, "13.40.partial"), true)
+
+	unlock()
+	if err := Cleanup(root); err != nil {
+		t.Fatal(err)
+	}
+	assertExists(t, filepath.Join(root, "13.10"), false)
+	assertExists(t, filepath.Join(root, "13.40.partial"), false)
+}
+
+func TestRestorePreviousWaitsForTheLock(t *testing.T) {
+	old := lockWait
+	lockWait = 0
+	t.Cleanup(func() { lockWait = old })
+
+	root := filepath.Join(t.TempDir(), Dir)
+	mkdir(t, root, "13.10", "13.20")
+	write(t, root, CurrentFile, "13.20")
+	write(t, root, PreviousFile, "13.10")
+
+	unlock, err := Lock(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+	if ok, err := RestorePrevious(root); ok || !errors.Is(err, ErrLocked) {
+		t.Errorf("RestorePrevious = %v, %v, want false, ErrLocked", ok, err)
+	}
+	if v, err := ReadVersion(root, CurrentFile); v != "13.20" {
+		t.Errorf("CURRENT = %q (%v), want 13.20", v, err)
+	}
+}
+
+func TestRestorePreviousIgnoresLinkedRoot(t *testing.T) {
+	outside := t.TempDir()
+	mkdir(t, outside, "13.10")
+	write(t, outside, CurrentFile, "13.20")
+	write(t, outside, PreviousFile, "13.10")
+	root := filepath.Join(t.TempDir(), Dir)
+	if err := os.Symlink(outside, root); err != nil {
+		t.Skipf("symlink: %v", err)
+	}
+
+	if ok, err := RestorePrevious(root); ok || err != nil {
+		t.Errorf("RestorePrevious = %v, %v, want false, nil", ok, err)
+	}
+	if v, err := ReadVersion(outside, CurrentFile); v != "13.20" {
+		t.Errorf("CURRENT = %q (%v), want 13.20", v, err)
+	}
 }

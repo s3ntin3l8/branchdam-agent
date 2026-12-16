@@ -815,8 +815,8 @@ func runTrayCmd(args []string) int {
 	}
 
 	// Drop ExifTool version folders earlier self-updates left behind. After
-	// the bind, so a second launch can't delete a folder the running tray's
-	// update is extracting.
+	// the bind, so only the tray that owns this install does it; Cleanup's
+	// lock keeps it clear of a CLI update running at the same time.
 	if runtime.GOOS == "windows" && selfExe != "" {
 		if err := bundledexiftool.Cleanup(filepath.Join(filepath.Dir(selfExe), bundledexiftool.Dir)); err != nil {
 			slog.Info("could not remove every old ExifTool folder; retrying next start", "err", err)

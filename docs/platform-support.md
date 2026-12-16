@@ -808,7 +808,9 @@ new version from the already verified zip, checks that `exiftool.exe -ver` print
 only then replaces `CURRENT`, keeping the old value in `CURRENT.previous` for a rollback. A failed
 ExifTool update does not fail or undo the agent update: the old ExifTool stays in use and the
 update result carries a warning. The next tray start deletes version folders that neither file
-names. An update applied by an agent older than this feature replaces only the binaries, so
+names; only the tray does this, so an install updated solely with `branchdam-agent update` keeps
+its old folders until a tray runs. A lock on `$INSTDIR\exiftool\.lock` keeps a starting tray and
+a running update or rollback from changing the folder at the same time. An update applied by an agent older than this feature replaces only the binaries, so
 ExifTool follows with the update after that (or by running a newer installer).
 
 Self-update on macOS does **not** refresh ExifTool: it replaces only the inner binaries

@@ -2,8 +2,9 @@
 // Windows install: <install dir>\exiftool\<ver>\, plus the CURRENT file
 // naming the version in use and CURRENT.previous naming the one a rollback
 // restores. The installer and self-update write this layout; the agent
-// reads it. Every function takes the exiftool folder itself ("root") and
-// none of them is platform-specific.
+// reads it. Every function takes the exiftool folder itself ("root").
+// Whoever changes CURRENT or deletes folders holds the folder's lock, so a
+// starting tray and an updating CLI cannot interleave.
 package bundledexiftool
 
 import (
@@ -84,13 +85,19 @@ func WriteVersion(root, name, v string) error {
 }
 
 // RestorePrevious puts PreviousFile back as CurrentFile when it exists and
-// names a version folder that still exists, and reports whether it did.
+// names a version folder that still exists, and reports whether it did. A
+// root that is a link is left alone.
 func RestorePrevious(root string) (bool, error) {
 	// No folder at all is nothing to restore. That includes a plain file of
 	// that name, such as an exiftool binary next to the agent on Linux.
-	if info, err := os.Stat(root); errors.Is(err, os.ErrNotExist) || (err == nil && !info.IsDir()) {
+	if info, err := os.Lstat(root); errors.Is(err, os.ErrNotExist) || (err == nil && !info.IsDir()) {
 		return false, nil
 	}
+	unlock, err := Lock(root)
+	if err != nil {
+		return false, err
+	}
+	defer unlock()
 	v, err := ReadVersion(root, PreviousFile)
 	if errors.Is(err, os.ErrNotExist) {
 		return false, nil
@@ -117,8 +124,9 @@ func RestorePrevious(root string) (bool, error) {
 // nor PreviousFile names, and leftover partial folders. Without a readable,
 // valid CurrentFile only partial folders are deleted. Anything else under
 // root (including a flat layout's exiftool_files) is left alone, and so is
-// root itself when it is a link. Failures (a file still open) are returned
-// for logging; the next call tries again.
+// root itself when it is a link. While another process holds the lock
+// nothing is deleted and ErrLocked is returned. That and other failures (a
+// file still open) are returned for logging; the next call tries again.
 func Cleanup(root string) error {
 	info, err := os.Lstat(root)
 	if errors.Is(err, os.ErrNotExist) {
@@ -130,6 +138,12 @@ func Cleanup(root string) error {
 	if !info.IsDir() {
 		return nil
 	}
+	// Held across reading the CURRENT files and every deletion.
+	unlock, err := tryLock(root)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	entries, err := os.ReadDir(root)
 	if err != nil {
 		return err

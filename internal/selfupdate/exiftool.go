@@ -53,15 +53,23 @@ func applyBundledExiftool(layout InstallLayout, zipPath string) (err error) {
 	}
 
 	root := bundledExiftoolRoot(layout)
-	current, currentErr := bundledexiftool.ReadVersion(root, bundledexiftool.CurrentFile)
-	if currentErr == nil && current == ver {
-		return nil
-	}
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		return err
 	}
 	if info, err := os.Lstat(root); err != nil || !info.IsDir() {
 		return fmt.Errorf("%s is not a plain directory", root)
+	}
+	// Held until CURRENT is switched (the defers below run before this
+	// unlock), so a starting tray's Cleanup can't delete the new folder
+	// while nothing names it yet.
+	unlock, err := bundledexiftool.Lock(root)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	current, currentErr := bundledexiftool.ReadVersion(root, bundledexiftool.CurrentFile)
+	if currentErr == nil && current == ver {
+		return nil
 	}
 
 	final := filepath.Join(root, ver)
@@ -117,9 +125,8 @@ func applyBundledExiftool(layout InstallLayout, zipPath string) (err error) {
 		return fmt.Errorf("exiftool -ver printed %q, want %q", got, ver)
 	}
 
-	// Checked last, right before the switch: a tray starting while the CLI
-	// updates runs Cleanup, which can delete files out of this unreferenced
-	// folder, and -ver alone would not notice.
+	// Checked last, right before the switch: -ver alone would not notice
+	// files something else (a virus scanner) removed from the folder.
 	if err := checkExtracted(final, files); err != nil {
 		return err
 	}
