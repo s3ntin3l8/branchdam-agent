@@ -27,6 +27,8 @@
 !ifndef PRODUCT_VERSION_QUAD
     !define PRODUCT_VERSION_QUAD "0.0.0.0"
 !endif
+; The bundled ExifTool's version, which names its folder.
+!searchparse /file "..\..\third_party\exiftool\VERSION" "" EXIFTOOL_VERSION
 !define PRODUCT_NAME "branchDAM Agent"
 !define PRODUCT_PUBLISHER "branchDAM"
 !define PRODUCT_WEB_SITE "https://github.com/s3ntin3l8/branchdam-agent"
@@ -174,13 +176,17 @@ Section "Install"
     ; Pinned ExifTool (make fetch-exiftool), unmodified except that
     ; exiftool(-k).exe is renamed to exiftool.exe: exiftool.exe, its
     ; exiftool_files\ Perl runtime, the upstream README.txt and our LICENSE
-    ; and THIRD_PARTY_NOTICES.md. Wiped first so an upgrade never leaves files
-    ; of an older ExifTool behind. It is updated only by running a newer
-    ; installer, not by self-update.
+    ; and THIRD_PARTY_NOTICES.md, in exiftool\<version>\ with the version
+    ; named in exiftool\CURRENT. Wiped first so an upgrade never leaves files
+    ; of an older ExifTool behind. Self-update adds newer versions beside it
+    ; (internal/bundledexiftool).
     RMDir /r "$INSTDIR\exiftool"
-    SetOutPath "$INSTDIR\exiftool"
+    SetOutPath "$INSTDIR\exiftool\${EXIFTOOL_VERSION}"
     File /r "..\..\dist\third_party\exiftool\windows\*.*"
     SetOutPath "$INSTDIR"
+    FileOpen $0 "$INSTDIR\exiftool\CURRENT" w
+    FileWrite $0 "${EXIFTOOL_VERSION}$\r$\n"
+    FileClose $0
 
     ; Ensure config directory exists
     CreateDirectory "$APPDATA\branchdam-agent"
@@ -289,7 +295,7 @@ Section "Uninstall"
     Delete "$INSTDIR\branchdam-agent-tray.exe.previous.version"
     Delete "$INSTDIR\branchdam-agent-ui.exe.previous.version"
 
-    ; The bundled ExifTool (installed by the installer, never by self-update).
+    ; The bundled ExifTool, every version the installer or self-update put there.
     ; Recursive, but only ever this one subdirectory of $INSTDIR.
     RMDir /r "$INSTDIR\exiftool"
     RMDir "$INSTDIR"

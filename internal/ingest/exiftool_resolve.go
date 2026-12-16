@@ -1,12 +1,15 @@
 package ingest
 
 import (
+	"errors"
 	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	"github.com/s3ntin3l8/branchdam-agent/internal/bundledexiftool"
 )
 
 // Where ResolveExiftool found the binary.
@@ -66,6 +69,31 @@ func ResolveExiftool(configuredPath string) (path, source string) {
 	return "", ""
 }
 
+// windowsExiftoolRel returns the path of exiftool.exe below a Windows
+// install's exiftool folder: <CURRENT>\exiftool.exe, or the flat layout of
+// an older installer when there is no CURRENT file. ok is false when the
+// bundled copy must be skipped.
+func windowsExiftoolRel(root string) (rel string, ok bool) {
+	ver, err := bundledexiftool.ReadVersion(root, bundledexiftool.CurrentFile)
+	switch {
+	case err == nil:
+		rel = filepath.Join(ver, "exiftool.exe")
+	case errors.Is(err, os.ErrNotExist):
+		rel = "exiftool.exe"
+	default:
+		slog.Info("ingest: bundled exiftool skipped: CURRENT is not usable", "err", err)
+		return "", false
+	}
+	if _, err := os.Stat(filepath.Join(root, rel)); err != nil {
+		// Only worth a line when there is an exiftool folder at all.
+		if _, rootErr := os.Stat(root); rootErr == nil {
+			slog.Info("ingest: bundled exiftool skipped", "err", err)
+		}
+		return "", false
+	}
+	return rel, true
+}
+
 // bundledExiftool returns the absolute path of the ExifTool shipped next to
 // the running executable, or "". The executable's symlinks are resolved
 // first, and the candidate (also symlink-resolved) must be a regular,
@@ -96,6 +124,12 @@ func bundledExiftool() string {
 		root = filepath.Join(exeDir, "..", "Resources", "exiftool")
 	} else {
 		root = filepath.Join(exeDir, "exiftool")
+	}
+	if exiftoolGOOS == "windows" {
+		var ok bool
+		if rel, ok = windowsExiftoolRel(root); !ok {
+			return ""
+		}
 	}
 	candidate := filepath.Join(root, rel)
 	if _, err := os.Stat(candidate); err != nil {

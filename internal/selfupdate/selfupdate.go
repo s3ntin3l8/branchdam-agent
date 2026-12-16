@@ -56,6 +56,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"runtime"
 
 	"github.com/Masterminds/semver/v3"
 	su "github.com/creativeprojects/go-selfupdate"
@@ -116,13 +117,17 @@ func (u *Updater) Check(ctx context.Context, currentVersion string) (CheckResult
 
 // Apply downloads and applies the latest release to every path in layout,
 // siblings first and layout.Primary last (see InstallLayout's doc
-// comment), and returns the version string that was applied. Refuses
+// comment), and returns the version that was applied. Refuses
 // with ErrVersionNotSemver, ErrNotNewer, or ErrTargetNotWritable before
 // downloading anything. When layout.InfoPlist is set (the running binary
 // is inside a macOS .app bundle), the plist is rewritten locally after
 // the binary swap succeeds -- go-selfupdate only ever replaces the
 // bundle's inner binary, never the bundle itself, so nothing else keeps
 // CFBundleVersion in sync.
+//
+// On Windows, once every binary has swapped, the bundled ExifTool carried by
+// the same verified archive is installed too (applyBundledExiftool). A
+// failure there does not fail Apply: it is reported in ApplyResult.Warning.
 //
 // Each target is applied through its OWN go-selfupdate Updater instance,
 // configured with an OldSavePath of "<target>.previous" -- go-selfupdate's
@@ -158,23 +163,23 @@ func (u *Updater) Check(ctx context.Context, currentVersion string) (CheckResult
 // applyAllTargets), wasting the download. Callers should use
 // context.WithoutCancel plus their own timeout instead of passing a
 // shutdown context straight through.
-func (u *Updater) Apply(ctx context.Context, currentVersion string, layout InstallLayout) (string, error) {
+func (u *Updater) Apply(ctx context.Context, currentVersion string, layout InstallLayout) (ApplyResult, error) {
 	if _, err := semver.NewVersion(currentVersion); err != nil {
-		return "", fmt.Errorf("%w: %q", ErrVersionNotSemver, currentVersion)
+		return ApplyResult{}, fmt.Errorf("%w: %q", ErrVersionNotSemver, currentVersion)
 	}
 	for _, dir := range layout.targetDirs() {
 		if err := checkWritable(dir); err != nil {
-			return "", err
+			return ApplyResult{}, err
 		}
 	}
 
 	repo := su.ParseSlug(u.repoSlug)
 	release, found, err := u.up.DetectLatest(ctx, repo)
 	if err != nil {
-		return "", fmt.Errorf("selfupdate: detect latest release for %s: %w", u.repoSlug, err)
+		return ApplyResult{}, fmt.Errorf("selfupdate: detect latest release for %s: %w", u.repoSlug, err)
 	}
 	if !found || !release.GreaterThan(currentVersion) {
-		return "", ErrNotNewer
+		return ApplyResult{}, ErrNotNewer
 	}
 
 	// NEW: preflight. Fetches .sig + .cert for every release target's
@@ -194,7 +199,7 @@ func (u *Updater) Apply(ctx context.Context, currentVersion string, layout Insta
 		})
 	}
 	if err := sigstorePreflight(ctx, preflightAssets, cache); err != nil {
-		return "", err
+		return ApplyResult{}, err
 	}
 
 	err = applyAllTargets(layout, currentVersion, func(target string) error {
@@ -214,7 +219,11 @@ func (u *Updater) Apply(ctx context.Context, currentVersion string, layout Insta
 		return nil
 	})
 	if err != nil {
-		return "", err
+		return ApplyResult{}, err
+	}
+
+	if runtime.GOOS == "windows" {
+		forgetPreviousExiftool(layout)
 	}
 
 	// Every target is already live on the new version by this point, so a
@@ -222,11 +231,16 @@ func (u *Updater) Apply(ctx context.Context, currentVersion string, layout Insta
 	// can't undo that -- see its doc comment.
 	if layout.InfoPlist != "" {
 		if err := updateBundleInfoPlist(layout.InfoPlist, release.Version()); err != nil {
-			return "", err
+			return ApplyResult{}, err
 		}
 	}
 
-	return release.Version(), nil
+	result := ApplyResult{Version: release.Version()}
+	if runtime.GOOS == "windows" {
+		result.Warning = applyExiftoolFromArchive(layout, cache.verifiedArchive(release.AssetName))
+	}
+
+	return result, nil
 }
 
 // applyAllTargets swaps every target in layout (siblings first, Primary

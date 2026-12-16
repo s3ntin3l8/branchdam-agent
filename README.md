@@ -192,8 +192,8 @@ why Windows ships two `.exe`s and what's not yet implemented per platform.
 
 The macOS app and the Windows installer include a pinned ExifTool (see
 [Third-party software](#third-party-software)), which the agent uses by default. Set
-`ingest.exiftoolPath` to use your own copy instead; that setting wins over the bundled one. Self-update does not refresh the bundled ExifTool (and an
-existing install gains it only by reinstalling from the new `.dmg` or installer). Without
+`ingest.exiftoolPath` to use your own copy instead; that setting wins over the bundled one. Self-update refreshes the bundled ExifTool on Windows; on
+macOS a newer one arrives only by reinstalling from the new `.dmg`. Without
 a bundled copy (the Linux tarball, or a macOS machine without `/usr/bin/perl`) the agent searches
 `PATH`, then `/opt/homebrew/bin/exiftool` and `/usr/local/bin/exiftool`. Without ExifTool,
 ingestion continues with reduced metadata and RAW-preview perceptual hashing support.
@@ -551,7 +551,7 @@ The macOS app and the Windows installer ship **ExifTool 13.68** by Phil Harvey
 distribute it under the Artistic License. The agent only runs it as a separate program.
 
 - **macOS:** `branchdam-agent.app/Contents/Resources/exiftool/` (run with the system `/usr/bin/perl`).
-- **Windows:** the `exiftool\` folder in the install directory (with its Perl runtime in `exiftool_files\`).
+- **Windows:** the `exiftool\<version>\` folder in the install directory (with its Perl runtime in `exiftool_files\`).
 - **Licence and notices:** `LICENSE` and `THIRD_PARTY_NOTICES.md` sit next to ExifTool in both packages;
   see [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
 - **Source:** the Standard Version of this exact release is at

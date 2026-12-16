@@ -149,9 +149,8 @@ jobs:
           # passes through unchanged.
           echo "INSTALLER_VERSION=$(echo "${{ env.RELEASE_VERSION }}" | sed -E 's/^v//')" >> "$GITHUB_ENV"
       # Pinned ExifTool (third_party/exiftool): SHA-256 verified before it is
-      # unpacked, then bundled by the installer step below. Not part of the
-      # self-update zip -- ExifTool on Windows updates by running a newer
-      # installer.
+      # unpacked, then bundled by the installer step below and by the
+      # self-update zip in "Package".
       - name: Build installer
         run: |
           make fetch-exiftool
@@ -166,8 +165,17 @@ jobs:
           mv branchdam-agent-setup.exe "../../dist/branchdam-agent-${{ env.RELEASE_VERSION }}-setup.exe"
       - name: Package
         run: |
-          cd dist
-          zip -j "branchdam-agent-${{ env.RELEASE_VERSION }}-windows-amd64.zip" branchdam-agent.exe branchdam-agent-tray.exe branchdam-agent-ui.exe
+          zipname="branchdam-agent-${{ env.RELEASE_VERSION }}-windows-amd64.zip"
+          (cd dist && zip -j "$zipname" branchdam-agent.exe branchdam-agent-tray.exe branchdam-agent-ui.exe)
+          # ExifTool goes under exiftool/<ver>/, where self-update's
+          # applyBundledExiftool looks for it.
+          ver="$(tr -d '[:space:]' < third_party/exiftool/VERSION)"
+          mkdir -p "dist/zip-stage/exiftool/$ver"
+          cp -R dist/third_party/exiftool/windows/. "dist/zip-stage/exiftool/$ver/"
+          for f in exiftool.exe LICENSE THIRD_PARTY_NOTICES.md; do
+            test -f "dist/zip-stage/exiftool/$ver/$f" || { echo "::error::update zip is missing exiftool/$ver/$f"; exit 1; }
+          done
+          (cd dist/zip-stage && zip -r "../$zipname" exiftool)
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows-amd64

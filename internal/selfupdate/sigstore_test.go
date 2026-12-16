@@ -621,6 +621,9 @@ func TestSigstoreValidatorCompose(t *testing.T) {
 		if err := v.Validate(filename, archive, sums); err != nil {
 			t.Fatalf("Validate: %v", err)
 		}
+		if !bytes.Equal(cache.verifiedArchive(filename), archive) {
+			t.Error("a verified archive must be kept for the bundled ExifTool step")
+		}
 	})
 
 	t.Run("SHA256 mismatch aborts before Sigstore", func(t *testing.T) {
@@ -642,11 +645,32 @@ func TestSigstoreValidatorCompose(t *testing.T) {
 		if err == nil {
 			t.Fatal("Validate accepted a SHA256 mismatch; want error")
 		}
+		if cache.verifiedArchive(filename) != nil {
+			t.Error("an archive failing SHA-256 must not be kept")
+		}
 		// Should be a SHA256 error, not a Sigstore error. The
 		// go-selfupdate ChecksumValidator error has a specific
 		// string; just check it's not the Sigstore sentinel.
 		if errors.Is(err, ErrSigstoreVerificationFailed) {
 			t.Errorf("Validate returned a Sigstore error on SHA256 mismatch; SHA256 check should have aborted first: %v", err)
+		}
+	})
+
+	t.Run("bad signature keeps nothing", func(t *testing.T) {
+		ca, caPriv := testCAKeypair(t, "compose bad signature CA")
+		leaf, leafPriv := signLeafWithProductionIdentity(t, ca, caPriv, "compose bad signature leaf")
+		sig := signECDSAP256SHA256(t, leafPriv, []byte("other bytes"))
+
+		cache := newAttestCache()
+		cache.put(filename, encodeSigBase64(t, sig), encodeCertPEM(t, leaf))
+		withTestTrustedRoot(t, ca)
+
+		v := &sigstoreValidator{cache: cache}
+		if err := v.Validate(filename, archive, sums); !errors.Is(err, ErrSigstoreVerificationFailed) {
+			t.Fatalf("err = %v, want ErrSigstoreVerificationFailed", err)
+		}
+		if cache.verifiedArchive(filename) != nil {
+			t.Error("an archive failing Sigstore must not be kept")
 		}
 	})
 

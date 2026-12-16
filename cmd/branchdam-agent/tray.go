@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-
 	"net/url"
 	"os"
 	"os/exec"
@@ -25,6 +24,7 @@ import (
 	"github.com/s3ntin3l8/branchdam-agent/internal/agentlog"
 	"github.com/s3ntin3l8/branchdam-agent/internal/autostart"
 	"github.com/s3ntin3l8/branchdam-agent/internal/branchdam"
+	"github.com/s3ntin3l8/branchdam-agent/internal/bundledexiftool"
 	"github.com/s3ntin3l8/branchdam-agent/internal/config"
 	"github.com/s3ntin3l8/branchdam-agent/internal/ingest"
 	"github.com/s3ntin3l8/branchdam-agent/internal/protocolhandler"
@@ -814,6 +814,15 @@ func runTrayCmd(args []string) int {
 		}
 	}
 
+	// Drop ExifTool version folders earlier self-updates left behind. After
+	// the bind, so only the tray that owns this install does it; Cleanup's
+	// lock keeps it clear of a CLI update running at the same time.
+	if runtime.GOOS == "windows" && selfExe != "" {
+		if err := bundledexiftool.Cleanup(filepath.Join(filepath.Dir(selfExe), bundledexiftool.Dir)); err != nil {
+			slog.Info("could not remove every old ExifTool folder; retrying next start", "err", err)
+		}
+	}
+
 	// Keep the branchdam:// protocol registration current (Windows): a
 	// self-update replaces only the executables, so an install that predates
 	// the installer's registration would otherwise keep a dead "Pair with
@@ -906,6 +915,12 @@ func runTrayCmd(args []string) int {
 			reason = fmt.Sprintf("updated to %s", outcome.AppliedVersion)
 		}
 		slog.Info("restarting", "reason", reason)
+		// The restart drops the updater's status, so say it where it stays.
+		if warning := updater.Status().Warning; warning != "" && !outcome.RolledBack {
+			nctx, ncancel := context.WithTimeout(context.Background(), 10*time.Second)
+			trayNotifyOS(dialog)(nctx, "branchDAM Agent", warning)
+			ncancel()
+		}
 		fmt.Printf("branchdam-agent tray: %s, restarting\n", reason)
 		if err := relaunchSelf(selfExe, os.Args[1:]); err != nil {
 			return fail("%s but failed to restart: %v", reason, err)

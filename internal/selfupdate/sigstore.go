@@ -326,6 +326,9 @@ func verifyCertChain(leaf *x509.Certificate, tr *root.TrustedRoot, observerTimes
 type attestCache struct {
 	mu     sync.Mutex
 	byName map[string]attestPair
+	// verified holds each archive that passed both checks, so the bundled
+	// ExifTool can be taken from it without downloading it again.
+	verified map[string][]byte
 }
 
 type attestPair struct {
@@ -333,7 +336,7 @@ type attestPair struct {
 }
 
 func newAttestCache() *attestCache {
-	return &attestCache{byName: make(map[string]attestPair)}
+	return &attestCache{byName: make(map[string]attestPair), verified: make(map[string][]byte)}
 }
 
 func (c *attestCache) put(name string, sig, cert []byte) {
@@ -347,6 +350,19 @@ func (c *attestCache) lookup(name string) (sig, cert []byte, ok bool) {
 	defer c.mu.Unlock()
 	p, ok := c.byName[name]
 	return p.sig, p.cert, ok
+}
+
+func (c *attestCache) keepVerified(name string, archive []byte) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.verified[name] = archive
+}
+
+// verifiedArchive returns the archive that passed validation, or nil.
+func (c *attestCache) verifiedArchive(name string) []byte {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.verified[name]
 }
 
 // assetAttestation pairs the asset name (cache key) with the URL
@@ -472,5 +488,9 @@ func (v *sigstoreValidator) Validate(filename string, release, asset []byte) err
 		// preflight, or preflight didn't run for this asset name).
 		return fmt.Errorf("%w: no preflighted attestation for %s", ErrSigstoreAttestationMissing, filename)
 	}
-	return sigstoreVerify(release, sig, cert)
+	if err := sigstoreVerify(release, sig, cert); err != nil {
+		return err
+	}
+	v.cache.keepVerified(filename, release)
+	return nil
 }

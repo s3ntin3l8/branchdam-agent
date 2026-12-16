@@ -217,6 +217,9 @@ type UpdateStatus struct {
 	// Applied is set to the version string once ApplyLatest has
 	// succeeded this session.
 	Applied string
+	// Warning is set with Applied when the update succeeded but the bundled
+	// ExifTool could not be updated with it.
+	Warning string `json:"Warning,omitempty"`
 	// RolledBack is set together with Applied (and Phase restarting) when
 	// the swap that just completed was a rollback to the previous
 	// version rather than a forward update, so the restart is logged as
@@ -269,6 +272,9 @@ func (u UpdateStatus) Note() string {
 		}
 		return u.Phase
 	case u.Applied != "":
+		if u.Warning != "" {
+			return fmt.Sprintf("updated to %s -- restarting (%s)", u.Applied, u.Warning)
+		}
 		return fmt.Sprintf("updated to %s -- restarting", u.Applied)
 	case u.Unavailable:
 		return "unavailable (not a released build)"

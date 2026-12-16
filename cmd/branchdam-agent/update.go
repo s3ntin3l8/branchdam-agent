@@ -106,13 +106,16 @@ func runUpdateCmd(args []string) int {
 	applyCtx, cancelApply := context.WithTimeout(context.Background(), *timeout)
 	defer cancelApply()
 
-	appliedVersion, err := up.Apply(applyCtx, version, layout)
+	applied, err := up.Apply(applyCtx, version, layout)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "branchdam-agent update: apply: %v\n", err)
 		return 1
 	}
 
-	fmt.Printf("branchdam-agent update: applied %s\n", appliedVersion)
+	fmt.Printf("branchdam-agent update: applied %s\n", applied.Version)
+	if applied.Warning != "" {
+		fmt.Fprintf(os.Stderr, "branchdam-agent update: %s\n", applied.Warning)
+	}
 	return 0
 }
 
