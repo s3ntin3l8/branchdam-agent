@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.27.0](https://github.com/s3ntin3l8/branchdam-agent/compare/v1.26.0...v1.27.0) (2026-12-16)
+
+
+### Features
+
+* **selfupdate:** refresh the bundled ExifTool in the macOS app during self-update ([e3c4825](https://github.com/s3ntin3l8/branchdam-agent/commit/e3c4825148aa361d0182e925bb37a1c28628b0f0))
+* **selfupdate:** update the bundled ExifTool on Windows through self-update ([fa3e182](https://github.com/s3ntin3l8/branchdam-agent/commit/fa3e18278303a4abeb5bb494d2130f77c1cb301f))
+
 ## [1.26.0](https://github.com/s3ntin3l8/branchdam-agent/compare/v1.25.0...v1.26.0) (2026-12-14)
 
 
