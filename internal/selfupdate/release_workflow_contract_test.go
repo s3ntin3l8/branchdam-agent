@@ -228,6 +228,11 @@ func TestReleaseWorkflowMatchesUpdaterAttestationContract(t *testing.T) {
 	}
 	darwinPackage, _ := workflowStep(t, darwinForAssets, "Package")
 	assertVersionedAsset(t, darwinPackage.Run, "darwin-arm64.tar.gz")
+	// Self-update reads ExifTool from the tarball under tarExiftoolDir.
+	appName, _, _ := strings.Cut(tarExiftoolDir, "/")
+	if !strings.Contains(darwinPackage.Run, "-C dist") || !strings.HasSuffix(strings.TrimSpace(darwinPackage.Run), " "+appName) {
+		t.Errorf("darwin tarball must hold %s at its root: %q", appName, darwinPackage.Run)
+	}
 	darwinDMG, _ := workflowStep(t, darwinForAssets, "Build DMG")
 	assertVersionedAsset(t, darwinDMG.Run, "darwin-arm64.dmg")
 	assertCreateDMGAppDropLink(t, darwinDMG.Run)

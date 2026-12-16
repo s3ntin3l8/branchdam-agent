@@ -128,6 +128,9 @@ func (u *Updater) Check(ctx context.Context, currentVersion string) (CheckResult
 // On Windows, once every binary has swapped, the bundled ExifTool carried by
 // the same verified archive is installed too (applyBundledExiftool). A
 // failure there does not fail Apply: it is reported in ApplyResult.Warning.
+// A macOS bundle (layout.InfoPlist set) has its
+// Contents/Resources/exiftool/ refreshed the same way, before the plist
+// rewrite so the re-sign seals the new files (applyBundleExiftool).
 //
 // Each target is applied through its OWN go-selfupdate Updater instance,
 // configured with an OldSavePath of "<target>.previous" -- go-selfupdate's
@@ -202,7 +205,7 @@ func (u *Updater) Apply(ctx context.Context, currentVersion string, layout Insta
 		return ApplyResult{}, err
 	}
 
-	err = applyAllTargets(layout, currentVersion, func(target string) error {
+	applyOne := func(target string) error {
 		targetUpdater, err := su.NewUpdater(su.Config{
 			// The composed validator runs SHA256 (defense in depth)
 			// then Sigstore verify. The cache is populated by the
@@ -217,8 +220,17 @@ func (u *Updater) Apply(ctx context.Context, currentVersion string, layout Insta
 			return fmt.Errorf("selfupdate: apply %s to %s: %w", release.Version(), target, err)
 		}
 		return nil
+	}
+	return finishApply(layout, currentVersion, release.Version(), applyOne, func() []byte {
+		return cache.verifiedArchive(release.AssetName)
 	})
-	if err != nil {
+}
+
+// finishApply is Apply after the release is chosen and preflighted: it swaps
+// the targets through applyOne, then does everything that follows. archive
+// returns the release archive that passed validation during the swap, or nil.
+func finishApply(layout InstallLayout, currentVersion, version string, applyOne func(target string) error, archive func() []byte) (ApplyResult, error) {
+	if err := applyAllTargets(layout, currentVersion, applyOne); err != nil {
 		return ApplyResult{}, err
 	}
 
@@ -229,15 +241,15 @@ func (u *Updater) Apply(ctx context.Context, currentVersion string, layout Insta
 	// Every target is already live on the new version by this point, so a
 	// failure inside updateBundleInfoPlist's own (best-effort) resign step
 	// can't undo that -- see its doc comment.
+	result := ApplyResult{Version: version}
 	if layout.InfoPlist != "" {
-		if err := updateBundleInfoPlist(layout.InfoPlist, release.Version()); err != nil {
+		// Before the plist rewrite: its re-sign must seal the new files.
+		result.Warning = applyBundleExiftool(layout, archive())
+		if err := updateBundleInfoPlist(layout.InfoPlist, version); err != nil {
 			return ApplyResult{}, err
 		}
-	}
-
-	result := ApplyResult{Version: release.Version()}
-	if runtime.GOOS == "windows" {
-		result.Warning = applyExiftoolFromArchive(layout, cache.verifiedArchive(release.AssetName))
+	} else if runtime.GOOS == "windows" {
+		result.Warning = applyExiftoolFromArchive(layout, archive())
 	}
 
 	return result, nil

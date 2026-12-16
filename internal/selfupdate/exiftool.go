@@ -240,6 +240,12 @@ func applyExiftoolFromArchive(layout InstallLayout, archive []byte) (warning str
 	if err == nil {
 		return ""
 	}
+	return exiftoolWarning(err)
+}
+
+// exiftoolWarning logs a failed ExifTool update and returns the warning the
+// update result carries.
+func exiftoolWarning(err error) string {
 	slog.Warn("selfupdate: bundled ExifTool not updated; keeping the old one", "err", err)
 	return fmt.Sprintf("WARN: bundled ExifTool not updated, the old one stays in use: %v", err)
 }
