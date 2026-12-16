@@ -222,7 +222,8 @@ func extractTarEntry(dest string, hdr *tar.Header, r io.Reader) (err error) {
 }
 
 // restorePreviousBundleExiftool puts exiftool.previous/ back over exiftool/
-// for a rollback. Without a .previous the current tree stays.
+// for a rollback. Without a .previous the current tree stays. Once the old
+// tree is back, failing to delete the replaced one is only logged.
 func restorePreviousBundleExiftool(layout InstallLayout) error {
 	dir := bundleExiftoolDir(layout)
 	previous := dir + bundleExiftoolPreviousSuffix
@@ -256,5 +257,8 @@ func restorePreviousBundleExiftool(layout InstallLayout) error {
 		}
 		return err
 	}
-	return os.RemoveAll(aside)
+	if err := os.RemoveAll(aside); err != nil {
+		slog.Warn("selfupdate: rollback: could not remove the replaced ExifTool", "path", aside, "err", err)
+	}
+	return nil
 }
