@@ -799,13 +799,22 @@ flight, for the whole duration of the download and apply, not just at the moment
 handled -- `internal/tray.Runner.TryLockIdle` holds the same gate `TriggerIngest` does.
 
 **Bundled ExifTool.** The macOS `.app` and the Windows installer carry ExifTool (macOS:
-`Contents/Resources/exiftool/`; Windows: `$INSTDIR\exiftool\`). Self-update does **not** refresh
-it on either platform: on macOS it replaces only the inner binaries (`Contents/MacOS/...`) and
-re-signs the bundle, and on Windows the self-update zip stays the three `.exe` files only. An
-install that predates the bundled ExifTool, and any later ExifTool version bump, therefore reaches
-a machine only by reinstalling from the new `.dmg` (macOS) or running the newer installer
-(Windows). Until then the agent falls back to `PATH` and the Homebrew locations. Having self-update
-refresh `Contents/Resources/exiftool/` is tracked in #493.
+`Contents/Resources/exiftool/`; Windows: `$INSTDIR\exiftool\<version>\`).
+
+On Windows the self-update zip carries it too, under `exiftool/<version>/`. A running agent holds
+its ExifTool's files open, so each version gets its own folder and `$INSTDIR\exiftool\CURRENT` (one
+line, `<version>`) names the one in use. After the binaries have swapped, self-update extracts a
+new version from the already verified zip, checks that `exiftool.exe -ver` prints that version, and
+only then replaces `CURRENT`, keeping the old value in `CURRENT.previous` for a rollback. A failed
+ExifTool update does not fail or undo the agent update: the old ExifTool stays in use and the
+update result carries a warning. The next tray start deletes version folders that neither file
+names. An update applied by an agent older than this feature replaces only the binaries, so
+ExifTool follows with the update after that (or by running a newer installer).
+
+Self-update on macOS does **not** refresh ExifTool: it replaces only the inner binaries
+(`Contents/MacOS/...`) and re-signs the bundle, so a new version arrives only by reinstalling from
+the new `.dmg`. Having self-update refresh `Contents/Resources/exiftool/` is tracked in #493. Where
+there is no bundled copy, the agent falls back to `PATH` and the Homebrew locations.
 
 **Self-update requires a per-user install location.** Applying writes a replacement binary next
 to the running one, which needs write permission on the containing directory --

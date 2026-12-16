@@ -166,3 +166,35 @@ func TestResolveExiftoolNothingFound(t *testing.T) {
 		t.Fatalf("got %q (%s), want nothing", path, source)
 	}
 }
+
+// versionedEnv turns resolveEnv's flat Windows layout into the versioned one
+// (keeping the flat exiftool.exe) and writes CURRENT.
+func versionedEnv(t *testing.T, current string) (flat, versioned string) {
+	t.Helper()
+	flat = resolveEnv(t, "windows")
+	root := filepath.Dir(flat)
+	versioned = filepath.Join(root, "13.68", "exiftool.exe")
+	writeExe(t, versioned)
+	if err := os.WriteFile(filepath.Join(root, "CURRENT"), []byte(current), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return flat, versioned
+}
+
+func TestResolveExiftoolWindowsUsesCurrentVersion(t *testing.T) {
+	for _, current := range []string{"13.68", "13.68\r\n"} {
+		_, versioned := versionedEnv(t, current)
+		if path, source := ResolveExiftool(""); path != versioned || source != ExiftoolSourceBundled {
+			t.Fatalf("CURRENT %q: got %q (%s), want %q (bundled)", current, path, source, versioned)
+		}
+	}
+}
+
+func TestResolveExiftoolWindowsInvalidCurrentSkipsBundled(t *testing.T) {
+	for _, current := range []string{"", `..\x`, `1.0\..\..`, `13.68\exiftool.exe`, "13.68/exiftool.exe", "99.99"} {
+		versionedEnv(t, current)
+		if path, source := ResolveExiftool(""); path != "" {
+			t.Errorf("CURRENT %q: resolved %q (%s), want nothing", current, path, source)
+		}
+	}
+}

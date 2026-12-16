@@ -435,14 +435,16 @@ func (a *selfUpdateAgent) applyLatestLocked(ctx context.Context) (string, error)
 	a.mu.Lock()
 	a.st.Phase = updatePhaseVerifying
 	a.mu.Unlock()
-	appliedVersion, err := a.up.Apply(ctx, a.version, layout)
+	applied, err := a.up.Apply(ctx, a.version, layout)
 	if err != nil {
 		a.recordApplyError(err)
 		return "", err
 	}
+	appliedVersion := applied.Version
 
 	a.mu.Lock()
 	a.st.Applied = appliedVersion
+	a.st.Warning = applied.Warning
 	a.st.Phase = updatePhaseRestarting
 	a.st.Err = nil
 	a.mu.Unlock()

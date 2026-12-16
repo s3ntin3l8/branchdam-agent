@@ -19,3 +19,12 @@ func (r CheckResult) String() string {
 	}
 	return fmt.Sprintf("update available: %s -> %s", r.CurrentVersion, r.LatestVersion)
 }
+
+// ApplyResult is the outcome of a successful Apply.
+type ApplyResult struct {
+	// Version is the release now installed.
+	Version string
+	// Warning is non-empty when the agent updated but a secondary step (the
+	// bundled ExifTool) did not.
+	Warning string
+}

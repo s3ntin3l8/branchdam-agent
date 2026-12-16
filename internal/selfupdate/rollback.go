@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	suUpdate "github.com/creativeprojects/go-selfupdate/update"
+
+	"github.com/s3ntin3l8/branchdam-agent/internal/bundledexiftool"
 )
 
 // rollbackSuffix names the backup file each target's OldSavePath (see
@@ -84,6 +86,10 @@ func PreviousVersion(layout InstallLayout) (string, error) {
 // such a failure can re-run this same loop safely: whichever targets
 // already succeeded are skipped, and whichever didn't are retried.
 //
+// A bundled ExifTool that the rolled-back-from update installed is switched
+// back too (CURRENT.previous). Failing that is logged, not returned: the
+// newer ExifTool works with the older agent.
+//
 // When layout.InfoPlist is set, it is rewritten to the rolled-back
 // version once every target has been restored, exactly as Apply does for
 // the version it applies. This happens BEFORE the version sidecar is
@@ -118,6 +124,10 @@ func Rollback(layout InstallLayout) (string, error) {
 		if err := os.Remove(target + rollbackSuffix); err != nil && !os.IsNotExist(err) {
 			slog.Warn("selfupdate: rollback: could not remove consumed backup", "path", target+rollbackSuffix, "err", err)
 		}
+	}
+
+	if _, err := bundledexiftool.RestorePrevious(bundledExiftoolRoot(layout)); err != nil {
+		slog.Warn("selfupdate: rollback: could not restore the previous bundled ExifTool", "err", err)
 	}
 
 	// By this point every target has already been restored and its
