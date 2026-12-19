@@ -1,0 +1,67 @@
+package main
+
+import (
+	"context"
+	"sync"
+
+	"github.com/s3ntin3l8/branchdam-agent/internal/branchdam"
+	"github.com/s3ntin3l8/branchdam-agent/internal/localdelete"
+	"github.com/s3ntin3l8/branchdam-agent/internal/queue"
+	"github.com/s3ntin3l8/branchdam-agent/internal/tray"
+)
+
+// deleteDefaultHolder carries the delete default of the latest successful
+// handshake from the drain pass to the local-deletion reporter.
+type deleteDefaultHolder struct {
+	mu    sync.Mutex
+	value string
+	known bool
+}
+
+func (h *deleteDefaultHolder) set(v string) {
+	h.mu.Lock()
+	h.value, h.known = v, true
+	h.mu.Unlock()
+}
+
+func (h *deleteDefaultHolder) get() (string, bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.value, h.known
+}
+
+// localDeleteReporter implements tray.LocalDeleteReporter over
+// internal/localdelete.
+type localDeleteReporter struct {
+	client  *branchdam.Client
+	store   *queue.Store
+	agentID string
+	// editRoot returns the current ingest.localEditRoot.
+	editRoot func() string
+	defaults *deleteDefaultHolder
+}
+
+func toTrayCopies(items []localdelete.Item) []tray.DeletedCopy {
+	out := make([]tray.DeletedCopy, 0, len(items))
+	for _, it := range items {
+		out = append(out, tray.DeletedCopy{NodeUUID: it.NodeUUID, FileName: it.FileName, LocalPath: it.LocalPath})
+	}
+	return out
+}
+
+func (l *localDeleteReporter) Sweep(ctx context.Context) (tray.LocalDeleteSweep, error) {
+	def, known := l.defaults.get()
+	if !known {
+		return tray.LocalDeleteSweep{}, nil // no handshake yet: nothing to apply
+	}
+	res, err := localdelete.Sweep(ctx, l.client, l.store, l.agentID, l.editRoot(), def)
+	return tray.LocalDeleteSweep{
+		Sent:     res.Sent,
+		Awaiting: toTrayCopies(res.Awaiting),
+		Ask:      def == branchdam.DeleteDefaultAsk,
+	}, err
+}
+
+func (l *localDeleteReporter) Answer(ctx context.Context, trash bool) (int, error) {
+	return localdelete.Answer(ctx, l.client, l.store, l.agentID, trash)
+}

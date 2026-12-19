@@ -106,6 +106,34 @@ func trayConfirm(run dialogRunner) func(ctx context.Context, title, body string)
 	}
 }
 
+// trayLocalDeletePrompt asks "N local copies deleted. Also trash on
+// server?" with Trash on server / Keep on server buttons. Closing the
+// dialog (or a render failure) is no answer: the copies stay listed on the
+// status page and the prompt returns later.
+func trayLocalDeletePrompt(run dialogRunner) tray.LocalDeletePrompt {
+	return func(ctx context.Context, n int) tray.LocalDeleteAnswer {
+		noun := "copies"
+		if n == 1 {
+			noun = "copy"
+		}
+		_, exitCode, err := run(ctx, "-kind", "question", "-icon", "info",
+			"-title", "branchDAM Agent",
+			"-message", fmt.Sprintf("%d local %s deleted. Also trash on server?", n, noun),
+			"-ok-label", "Trash on server", "-extra-button", "Keep on server", "-cancel-label", "Decide later")
+		if err != nil {
+			slog.Warn("local deletions: prompt failed to render", "err", err)
+			return tray.LocalDeleteLater
+		}
+		switch exitCode {
+		case dialogExitOK:
+			return tray.LocalDeleteTrash
+		case dialogExitExtraButton:
+			return tray.LocalDeleteKeep
+		}
+		return tray.LocalDeleteLater
+	}
+}
+
 // trayIngestGate implements tray.IngestGate using dialogRunner (issue #79).
 type trayIngestGate struct {
 	dialog   dialogRunner
@@ -707,12 +735,17 @@ func runTrayCmd(args []string) int {
 			engine.Tier0ContainerRoot = cfg.Offline.Tier0ContainerRoot
 			settings.SetQueueStore(queueStore)
 
-			var drainer tray.Drainer = &queueDrainer{client: client, store: queueStore, agentID: cfg.AgentID, uploadCtx: ctx, uploadGate: runner.UploadGate, resumableMinBytes: cfg.Ingest.ResumableUploadMinBytes, preflightTimeoutSecs: cfg.Ingest.PreflightTimeoutSecs}
+			deleteDefaults := &deleteDefaultHolder{}
+			var drainer tray.Drainer = &queueDrainer{deleteDefault: deleteDefaults, client: client, store: queueStore, agentID: cfg.AgentID, uploadCtx: ctx, uploadGate: runner.UploadGate, resumableMinBytes: cfg.Ingest.ResumableUploadMinBytes, preflightTimeoutSecs: cfg.Ingest.PreflightTimeoutSecs}
 			var pruner tray.Pruner
 			if cfg.Prune.Enabled {
 				pruner = &queuePruner{client: client, store: queueStore, cfg: cfg}
 			}
 			runner.SetQueueDeps(&queueCountsReader{store: queueStore}, drainer, pruner)
+			runner.SetLocalDeleteReporter(&localDeleteReporter{
+				client: client, store: queueStore, agentID: cfg.AgentID, defaults: deleteDefaults,
+				editRoot: func() string { return settings.currentConfig().Ingest.LocalEditRoot },
+			}, trayLocalDeletePrompt(dialog))
 
 			// Two independent background loops, mirroring how
 			// selfUpdateAgent.Run is already started below (go
@@ -731,11 +764,13 @@ func runTrayCmd(args []string) int {
 			drainInterval := time.Duration(cfg.Offline.DrainIntervalSecsOrDefault()) * time.Second
 			go startPeriodic(ctx, drainInterval, periodicPassTimeout, func(pctx context.Context) {
 				runner.TriggerDrain(pctx)
+				runner.TriggerLocalDeleteSweep(pctx)
 			})
 			if pruner != nil {
 				pruneInterval := time.Duration(cfg.Prune.IntervalMinutesOrDefault()) * time.Minute
 				go startPeriodic(ctx, pruneInterval, periodicPassTimeout, func(pctx context.Context) {
 					runner.TriggerPrune(pctx)
+					runner.TriggerLocalDeleteSweep(pctx)
 				})
 			}
 		}

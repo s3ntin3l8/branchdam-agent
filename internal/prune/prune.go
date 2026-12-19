@@ -261,7 +261,18 @@ func Pass(ctx context.Context, w io.Writer, client *branchdam.Client, store *que
 			_, _ = fmt.Fprintf(w, "[DRY-RUN] would prune %s (%d bytes)\n", c.rec.LocalPath, c.rec.SizeBytes)
 			continue
 		}
+		// Mark the copy as the agent's own removal BEFORE deleting it, so
+		// the local-deletion sweep never reports it to the server as the
+		// user's. If the mark fails the file stays.
+		if err := store.MarkLocalCopyAgentRemoved(ctx, c.rec.NodeUUID); err != nil {
+			stats.Errors++
+			_, _ = fmt.Fprintf(w, "[ERROR] mark %s as agent-removed: %v\n", c.rec.LocalPath, err)
+			continue
+		}
 		if err := os.Remove(c.rec.LocalPath); err != nil {
+			if !errors.Is(err, fs.ErrNotExist) {
+				_ = store.ClearLocalCopyAgentRemoved(ctx, c.rec.NodeUUID)
+			}
 			stats.Errors++
 			_, _ = fmt.Fprintf(w, "[ERROR] remove %s: %v\n", c.rec.LocalPath, err)
 			continue

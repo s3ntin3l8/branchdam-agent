@@ -1,0 +1,120 @@
+package queue
+
+import (
+	"context"
+	"fmt"
+)
+
+// local_copy_state values: what became of a row's local edit copy outside
+// the ingest pipeline. The empty string means nothing is recorded.
+const (
+	// LocalCopyAgentRemoved marks a copy the agent deleted itself (prune, a
+	// server-requested removal). Such a row is never reported as a deletion.
+	LocalCopyAgentRemoved = "AGENT_REMOVED"
+	// LocalCopyDeleted marks a copy found gone that the agent did not remove,
+	// not yet reported to the server (or waiting on the operator's answer).
+	LocalCopyDeleted = "DELETED"
+	// LocalCopyReported marks a deletion the server accepted; it is sent once.
+	LocalCopyReported = "REPORTED"
+)
+
+// reportableSQL selects rows whose local edit copy is the Tier-1 scratch
+// copy of a node the server knows: a MEDIA row whose archive copy is done
+// and whose node was registered (offline/online: EVENT_NODE_CREATED
+// submitted; upload: the upload finished and the server minted its uuid).
+// A row still on its way to the server has nothing to trash there.
+const reportableSQL = `kind = 'MEDIA' AND ` +
+	`archive_copy_status IN ('DONE', 'SKIPPED') AND ` +
+	`((origin <> 'UPLOAD' AND node_created_status = 'SUBMITTED') OR ` +
+	`(origin = 'UPLOAD' AND upload_status = 'DONE' AND server_node_uuid <> ''))`
+
+// LocalCopyCandidates returns the reportable rows with no recorded local
+// copy state: the ones whose local_path DetectLocalDeletions must check.
+func (s *Store) LocalCopyCandidates(ctx context.Context) ([]Record, error) {
+	return s.listRecords(ctx, `WHERE `+reportableSQL+` AND local_copy_state = '' ORDER BY id ASC`, "local copy candidates")
+}
+
+// DeletedLocalCopies returns the rows found deleted and not yet reported
+// (state DELETED), oldest first.
+func (s *Store) DeletedLocalCopies(ctx context.Context) ([]Record, error) {
+	return s.listRecords(ctx, `WHERE `+reportableSQL+` AND local_copy_state = '`+LocalCopyDeleted+`' ORDER BY id ASC`, "deleted local copies")
+}
+
+func (s *Store) listRecords(ctx context.Context, where, what string) ([]Record, error) {
+	rows, err := s.db.QueryContext(ctx, selectCols+" "+where)
+	if err != nil {
+		return nil, fmt.Errorf("queue: list %s: %w", what, err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []Record
+	for rows.Next() {
+		rec, err := scanRecordRows(rows)
+		if err != nil {
+			return nil, fmt.Errorf("queue: scan %s: %w", what, err)
+		}
+		out = append(out, rec)
+	}
+	return out, rows.Err()
+}
+
+// ReportNodeUUID is the uuid the server knows the row's node by: the
+// upload response's nodeUuid when set, else the row's own node_uuid.
+func (r Record) ReportNodeUUID() string {
+	if r.ServerNodeUUID != "" {
+		return r.ServerNodeUUID
+	}
+	return r.NodeUUID
+}
+
+// setLocalCopyState is a compare-and-set of local_copy_state from one of
+// froms to to, reporting whether a row changed.
+func (s *Store) setLocalCopyState(ctx context.Context, nodeUUID, to string, froms ...string) (bool, error) {
+	args := []any{to, nodeUUID}
+	in := ""
+	for i, f := range froms {
+		if i > 0 {
+			in += ", "
+		}
+		in += "?"
+		args = append(args, f)
+	}
+	res, err := s.db.ExecContext(ctx, `UPDATE queue_nodes SET local_copy_state = ? WHERE node_uuid = ? AND local_copy_state IN (`+in+`)`, args...)
+	if err != nil {
+		return false, fmt.Errorf("queue: set local copy state %s for %s: %w", to, nodeUUID, err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("queue: set local copy state %s for %s: rows affected: %w", to, nodeUUID, err)
+	}
+	return n > 0, nil
+}
+
+// MarkLocalCopyAgentRemoved records that the agent is about to delete (or
+// has deleted) nodeUUID's local copy, so it is never reported as a user
+// deletion. Call it BEFORE removing the file: a crash in between then
+// leaves the copy marked, never a removal that looks like the user's.
+func (s *Store) MarkLocalCopyAgentRemoved(ctx context.Context, nodeUUID string) error {
+	_, err := s.setLocalCopyState(ctx, nodeUUID, LocalCopyAgentRemoved, "", LocalCopyDeleted)
+	return err
+}
+
+// ClearLocalCopyAgentRemoved undoes MarkLocalCopyAgentRemoved after the
+// removal failed and the copy is still there.
+func (s *Store) ClearLocalCopyAgentRemoved(ctx context.Context, nodeUUID string) error {
+	_, err := s.setLocalCopyState(ctx, nodeUUID, "", LocalCopyAgentRemoved)
+	return err
+}
+
+// MarkLocalCopyDeleted records a copy found gone that the agent did not
+// remove. It applies only to a row with no state yet and reports whether it
+// did.
+func (s *Store) MarkLocalCopyDeleted(ctx context.Context, nodeUUID string) (bool, error) {
+	return s.setLocalCopyState(ctx, nodeUUID, LocalCopyDeleted, "")
+}
+
+// MarkLocalCopyReported records that the server accepted the deletion, so
+// it is never sent again.
+func (s *Store) MarkLocalCopyReported(ctx context.Context, nodeUUID string) error {
+	_, err := s.setLocalCopyState(ctx, nodeUUID, LocalCopyReported, LocalCopyDeleted)
+	return err
+}

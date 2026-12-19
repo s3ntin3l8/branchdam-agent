@@ -1,0 +1,79 @@
+package queue
+
+import (
+	"context"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+func registeredRow(t *testing.T, s *Store, uuid string) {
+	t.Helper()
+	ctx := context.Background()
+	if err := s.InsertPending(ctx, NewRecord{NodeUUID: uuid, Kind: KindMedia, SourcePath: "/c/" + uuid, LocalPath: "/l/" + uuid, FileName: uuid}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.MarkNodeCreatedSubmitted(ctx, uuid, "e", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.MarkArchiveCopyDone(ctx, uuid); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestLocalCopyStateTransitions(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "q.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	ctx := context.Background()
+	registeredRow(t, s, "a")
+	registeredRow(t, s, "b")
+
+	if c, _ := s.LocalCopyCandidates(ctx); len(c) != 2 {
+		t.Fatalf("candidates = %d, want 2", len(c))
+	}
+	if err := s.MarkLocalCopyAgentRemoved(ctx, "a"); err != nil {
+		t.Fatal(err)
+	}
+	if ok, _ := s.MarkLocalCopyDeleted(ctx, "a"); ok {
+		t.Fatal("an agent-removed copy must not become DELETED")
+	}
+	if ok, _ := s.MarkLocalCopyDeleted(ctx, "b"); !ok {
+		t.Fatal("b should be marked DELETED")
+	}
+	if d, _ := s.DeletedLocalCopies(ctx); len(d) != 1 || d[0].NodeUUID != "b" {
+		t.Fatalf("deleted = %+v", d)
+	}
+	if err := s.MarkLocalCopyReported(ctx, "b"); err != nil {
+		t.Fatal(err)
+	}
+	if d, _ := s.DeletedLocalCopies(ctx); len(d) != 0 {
+		t.Fatalf("reported row still listed: %+v", d)
+	}
+	if c, _ := s.LocalCopyCandidates(ctx); len(c) != 0 {
+		t.Fatalf("candidates after = %d, want 0", len(c))
+	}
+	// A failed removal gives the copy back to detection.
+	if err := s.ClearLocalCopyAgentRemoved(ctx, "a"); err != nil {
+		t.Fatal(err)
+	}
+	if c, _ := s.LocalCopyCandidates(ctx); len(c) != 1 {
+		t.Fatalf("candidates after clear = %d, want 1", len(c))
+	}
+}
+
+func TestUnregisteredRowIsNotACandidate(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "q.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	if err := s.InsertPending(context.Background(), NewRecord{NodeUUID: "p", Kind: KindMedia, SourcePath: "/c/p", LocalPath: "/l/p", FileName: "p"}); err != nil {
+		t.Fatal(err)
+	}
+	if c, _ := s.LocalCopyCandidates(context.Background()); len(c) != 0 {
+		t.Fatalf("a row the server has not seen is a candidate: %+v", c)
+	}
+}

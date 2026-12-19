@@ -34,7 +34,7 @@ import (
 // currentSchemaVersion is the latest schema version Open/migrate must bring
 // a queue.db to. Bump this and add a migration entry to the migrations
 // slice whenever the schema changes in a backward-incompatible way.
-const currentSchemaVersion = 6
+const currentSchemaVersion = 7
 
 // Status values for the three independent per-step columns.
 const (
@@ -1039,7 +1039,8 @@ func (s *Store) CollectGarbage(ctx context.Context, now time.Time, retention tim
 	// sidecar after the master's server-assigned name, which only the
 	// master's row remembers.
 	finishedOld := `(` + terminalSQL + `) AND NOT ` + failedSQL + ` AND created_at_unix < ?` +
-		` AND node_uuid NOT IN (SELECT master_node_uuid FROM queue_nodes WHERE master_node_uuid <> '' AND upload_status IN ('PENDING', 'FAILED'))`
+		` AND node_uuid NOT IN (SELECT master_node_uuid FROM queue_nodes WHERE master_node_uuid <> '' AND upload_status IN ('PENDING', 'FAILED'))` +
+		` AND local_copy_state <> '` + LocalCopyDeleted + `'`
 
 	rows, err := s.db.QueryContext(ctx, `SELECT id, local_path FROM queue_nodes WHERE `+finishedOld+` ORDER BY id ASC`, cutoff)
 	if err != nil {

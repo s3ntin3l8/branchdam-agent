@@ -304,8 +304,8 @@ func TestMigrateV5ToV6AddsStorageLocationID(t *testing.T) {
 	}
 	defer func() { _ = s.Close() }()
 	var version int
-	if err := s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 6 {
-		t.Fatalf("user_version = %d, err = %v, want 6", version, err)
+	if err := s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != currentSchemaVersion {
+		t.Fatalf("user_version = %d, err = %v, want %d", version, err, currentSchemaVersion)
 	}
 	ctx := context.Background()
 	r, ok, err := s.ByNodeUUID(ctx, "v5-up")

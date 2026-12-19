@@ -131,7 +131,25 @@ type NodeMovedPayload struct {
 // NodeDeletedPayload is the payload for EVENT_NODE_DELETED.
 type NodeDeletedPayload struct {
 	NodeUUID string `json:"nodeUuid"`
+	// Scope says where the delete applies: DeleteScopeHere (the server only
+	// audits it) or DeleteScopeEverywhere (it trashes the node even when
+	// another device uploaded it). Empty is omitted, which an older server
+	// reads as its own default.
+	Scope string `json:"scope,omitempty"`
 }
+
+// Delete scopes of NodeDeletedPayload.Scope.
+const (
+	DeleteScopeHere       = "here"
+	DeleteScopeEverywhere = "everywhere"
+)
+
+// Per-device delete defaults the handshake's deleteDefault carries.
+const (
+	DeleteDefaultIgnore = "ignore"
+	DeleteDefaultTrash  = "trash"
+	DeleteDefaultAsk    = "ask"
+)
 
 // PathRebasedPayload is the payload for EVENT_PATH_REBASED.
 type PathRebasedPayload struct {
@@ -248,6 +266,10 @@ type HandshakeResponse struct {
 	// does not act on it
 	// (contract-only; see docs/platform-support.md).
 	TrashOnDeviceDeletion bool `json:"trashOnDeviceDeletion,omitempty"`
+	// DeleteDefault is this device's delete default, set on the server's
+	// Companion pairing page: DeleteDefaultIgnore, DeleteDefaultTrash or
+	// DeleteDefaultAsk. Absent from a server older than branchdam#1260.
+	DeleteDefault string `json:"deleteDefault,omitempty"`
 }
 
 // IngestTarget is the handshake's ingestTarget: the server disk new uploads

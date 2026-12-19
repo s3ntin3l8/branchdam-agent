@@ -121,6 +121,9 @@ type queueDrainer struct {
 	// (ingest.WithPreflightTimeoutSecs; 0 is the default, negative
 	// disables it).
 	preflightTimeoutSecs int
+	// deleteDefault receives each successful handshake's delete default
+	// for the local-deletion reporter. Nil when none is wired.
+	deleteDefault *deleteDefaultHolder
 }
 
 func (d *queueDrainer) Drain(ctx context.Context) (tray.DrainSummary, error) {
@@ -135,6 +138,9 @@ func (d *queueDrainer) Drain(ctx context.Context) (tray.DrainSummary, error) {
 	var lastHandshakeAt time.Time
 	if stats.HandshakeOK {
 		lastHandshakeAt = time.Now()
+		if d.deleteDefault != nil {
+			d.deleteDefault.set(stats.DeleteDefault)
+		}
 	}
 	return tray.DrainSummary{
 		HandshakeOK:         stats.HandshakeOK,

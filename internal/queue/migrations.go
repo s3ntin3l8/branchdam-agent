@@ -142,6 +142,18 @@ ALTER TABLE queue_nodes ADD COLUMN upload_resume_url TEXT NOT NULL DEFAULT '';
 ALTER TABLE queue_nodes ADD COLUMN storage_location_id INTEGER NOT NULL DEFAULT 0;
 `,
 	},
+	{
+		// local_copy_state: what became of the local edit copy outside the
+		// ingest pipeline -- '' (nothing recorded: exact for every earlier
+		// row), 'AGENT_REMOVED' (the agent deleted it itself: prune or a
+		// server-requested removal), 'DELETED' (found gone and not yet
+		// reported to the server) or 'REPORTED' (EVENT_NODE_DELETED was
+		// accepted). An older binary ignores the column.
+		fromVersion: 6,
+		sql: `
+ALTER TABLE queue_nodes ADD COLUMN local_copy_state TEXT NOT NULL DEFAULT '';
+`,
+	},
 }
 
 // migrate reads PRAGMA user_version and applies every pending migration to
