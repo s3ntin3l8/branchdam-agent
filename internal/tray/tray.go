@@ -1457,10 +1457,13 @@ func deferredNotice(s IngestSummary, volName string) string {
 // gate: it never touches Paused(), and it does not take gate, so it can
 // never block behind (or deadlock with) the ingest it is stopping.
 func (r *Runner) CancelIngest() bool {
+	// A re-sort plan holds the gate while it hashes; stopping it is the same
+	// "stop what is running" request.
+	planStopped := r.cancelResortPlan()
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.ingestStop == nil {
-		return false
+		return planStopped
 	}
 	r.ingestStop()
 	r.ingestStopRequested = true

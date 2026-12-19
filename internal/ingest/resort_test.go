@@ -478,3 +478,58 @@ func TestWriteResortPlanNeverReplaces(t *testing.T) {
 		t.Errorf("leftover temp files: %v", entries)
 	}
 }
+
+func TestApplyResortSkipsUploadHeldSincePlan(t *testing.T) {
+	editRoot := t.TempDir()
+	a := resortWrite(t, editRoot, "old/a.jpg", "AAAA")
+	chk := &fakeResortChecker{byHash: map[string]branchdam.ContentCheckResult{resortHash(t, "AAAA"): liveAt("new/a.jpg")}}
+	q := &fakeResortQueue{held: map[string]bool{}}
+	plan, err := PlanResort(context.Background(), ResortPlanOptions{LocalEditRoot: editRoot, Checker: chk, Queue: q})
+	if err != nil || plan.Counts[ResortMove] != 1 {
+		t.Fatalf("plan: %v %v", plan, err)
+	}
+	q.held[plan.Items[0].From] = true // a deferred upload appeared after the plan
+	res, _ := ApplyResort(context.Background(), plan, ResortApplyOptions{LocalEditRoot: editRoot, Queue: q})
+	if res.Counts[ResortChanged] != 1 || len(q.relocated) != 0 {
+		t.Errorf("counts = %v, relocated = %v", res.Counts, q.relocated)
+	}
+	if _, err := os.Lstat(a); err != nil {
+		t.Errorf("held file moved: %v", err)
+	}
+}
+
+func TestApplyResortQueueFailureLeavesFileAndNoStrayLink(t *testing.T) {
+	editRoot := t.TempDir()
+	a := resortWrite(t, editRoot, "old/a.jpg", "AAAA")
+	chk := &fakeResortChecker{byHash: map[string]branchdam.ContentCheckResult{resortHash(t, "AAAA"): liveAt("new/a.jpg")}}
+	plan, err := PlanResort(context.Background(), ResortPlanOptions{LocalEditRoot: editRoot, Checker: chk})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, _ := ApplyResort(context.Background(), plan, ResortApplyOptions{LocalEditRoot: editRoot, Queue: failingResortQueue{}})
+	if res.Counts[ResortFailed] != 1 {
+		t.Fatalf("counts = %v", res.Counts)
+	}
+	if _, err := os.Lstat(a); err != nil {
+		t.Errorf("source lost: %v", err)
+	}
+	if _, err := os.Lstat(plan.Items[0].To); err == nil {
+		t.Error("a link was left at the target")
+	}
+}
+
+type failingResortQueue struct{}
+
+func (failingResortQueue) HeldUpload(context.Context, string) (bool, error) { return false, nil }
+func (failingResortQueue) Relocate(context.Context, string, string) error {
+	return errors.New("database is locked")
+}
+
+func TestPlanResortCancelled(t *testing.T) {
+	editRoot, chk := resortFixture(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if plan, err := PlanResort(ctx, ResortPlanOptions{LocalEditRoot: editRoot, Checker: chk}); err == nil || plan != nil {
+		t.Errorf("plan = %v, err = %v; want a cancelled plan to fail", plan, err)
+	}
+}

@@ -134,6 +134,22 @@ func (s *Store) MarkLocalCopyDeleted(ctx context.Context, nodeUUID string) (bool
 	return s.setLocalCopyState(ctx, nodeUUID, LocalCopyDeleted, "")
 }
 
+// MarkLocalCopyDeletedAt is MarkLocalCopyDeleted that applies only while the
+// row's local_path is still localPath, the path the caller found gone. A
+// re-sort that moved the copy (and its row) after the caller looked is then
+// not mistaken for a deletion.
+func (s *Store) MarkLocalCopyDeletedAt(ctx context.Context, nodeUUID, localPath string) (bool, error) {
+	res, err := s.db.ExecContext(ctx, `UPDATE queue_nodes SET local_copy_state = ? WHERE node_uuid = ? AND local_path = ? AND local_copy_state = ''`, LocalCopyDeleted, nodeUUID, localPath)
+	if err != nil {
+		return false, fmt.Errorf("queue: set local copy state %s for %s: %w", LocalCopyDeleted, nodeUUID, err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("queue: set local copy state %s for %s: rows affected: %w", LocalCopyDeleted, nodeUUID, err)
+	}
+	return n > 0, nil
+}
+
 // MarkLocalCopyReported records that the server accepted the deletion, so
 // it is never sent again.
 func (s *Store) MarkLocalCopyReported(ctx context.Context, nodeUUID string) error {

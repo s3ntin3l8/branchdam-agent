@@ -150,3 +150,40 @@ func TestResortNotWiredOrIncomplete(t *testing.T) {
 		t.Error("a re-sort ran with an incomplete config")
 	}
 }
+
+func TestResortPausedDoesNotRun(t *testing.T) {
+	r, f, _, _ := newResortRunner(t, ResortMove)
+	r.SetPaused(true)
+	if _, ran := r.TriggerResort(context.Background()); ran || f.planned != 0 {
+		t.Error("a re-sort ran while paused")
+	}
+}
+
+type blockingResorter struct {
+	fakeResorter
+	started chan struct{}
+}
+
+func (b *blockingResorter) Plan(ctx context.Context, _ string) (ResortPlanInfo, error) {
+	close(b.started)
+	<-ctx.Done()
+	return ResortPlanInfo{}, ctx.Err()
+}
+
+func TestCancelIngestStopsAResortPlan(t *testing.T) {
+	r := NewRunner(&fakeIngester{}, nil, "")
+	b := &blockingResorter{fakeResorter: fakeResorter{r: r, root: "/edit"}, started: make(chan struct{})}
+	r.SetResorter(b, func(context.Context, string, bool) ResortAnswer { return ResortMove }, nil)
+	done := make(chan ResortSummary, 1)
+	go func() { s, _ := r.TriggerResort(context.Background()); done <- s }()
+	<-b.started
+	if !r.CancelIngest() {
+		t.Fatal("CancelIngest found nothing to stop")
+	}
+	if s := <-done; !errors.Is(s.Err, context.Canceled) {
+		t.Errorf("summary = %+v", s)
+	}
+	if r.GateHeld() {
+		t.Error("the gate was left held")
+	}
+}

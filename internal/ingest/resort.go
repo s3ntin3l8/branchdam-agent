@@ -623,6 +623,18 @@ func applyResortItem(ctx context.Context, configuredRoot, editRoot, root string,
 		return ResortChanged, "the file's size or modification time differs from the plan"
 	}
 
+	if q != nil {
+		// An upload deferred after the plan was made is waiting on this file.
+		for _, f := range resortQueueForms(configuredRoot, editRoot, from) {
+			held, err := q.HeldUpload(ctx, f)
+			if err != nil {
+				return ResortFailed, "queue lookup failed: " + err.Error()
+			}
+			if held {
+				return ResortChanged, "an upload of this file is now waiting in the queue"
+			}
+		}
+	}
 	if reason := resortTargetParentsProblem(editRoot, to); reason != "" {
 		return ResortUnsafePath, reason
 	}
@@ -635,17 +647,14 @@ func applyResortItem(ctx context.Context, configuredRoot, editRoot, root string,
 		return ResortUnsafePath, err.Error()
 	}
 
-	if q != nil {
-		if err := relocateResortRows(ctx, q, configuredRoot, editRoot, from, to); err != nil {
-			return ResortFailed, "queue update failed, file not moved: " + err.Error()
-		}
-	}
-	if err := resortMoveNoClobber(from, to); err != nil {
-		if q != nil {
-			if rerr := relocateResortRows(ctx, q, configuredRoot, editRoot, to, from); rerr != nil {
-				slog.Warn("resort: could not restore the queue path after a failed move", "from", from, "err", rerr)
-			}
-		}
+	// A queue row must never point at a path with no file: the deleted-copy
+	// sweep reads that as the operator deleting the copy and reports it to
+	// the server. So the file is linked to its new name first (both names
+	// exist), the rows are then pointed at the new one, and only then is the
+	// old name removed. On a filesystem without hard links the order falls
+	// back to rows first (rolled back on failure), and the sweep's
+	// compare-and-set on local_path covers the remaining window.
+	if err := resortLinkRelocateUnlink(ctx, q, configuredRoot, editRoot, from, to); err != nil {
 		switch {
 		case errors.Is(err, fs.ErrExist):
 			return ResortTargetExists, "something already sits at the target"
@@ -663,10 +672,16 @@ func applyResortItem(ctx context.Context, configuredRoot, editRoot, root string,
 func relocateResortRows(ctx context.Context, q ResortQueue, configuredRoot, editRoot, from, to string) error {
 	fromForms := resortQueueForms(configuredRoot, editRoot, from)
 	toForms := resortQueueForms(configuredRoot, editRoot, to)
+	done := 0
 	for i := 0; i < len(fromForms) && i < len(toForms); i++ {
 		if err := q.Relocate(ctx, fromForms[i], toForms[i]); err != nil {
+			// Undo the spellings already moved, so rows never disagree.
+			for j := 0; j < done; j++ {
+				_ = q.Relocate(context.WithoutCancel(ctx), toForms[j], fromForms[j])
+			}
 			return err
 		}
+		done++
 	}
 	return nil
 }
@@ -704,13 +719,22 @@ func ensureResortDirs(editRoot, dir string) error {
 	return nil
 }
 
-// resortMoveNoClobber moves src to dst without ever replacing dst and without
-// copying. A hard link followed by removing src is exclusive in the kernel
-// (the link fails if dst exists). Where the filesystem has no hard links
-// (exFAT and some network shares) it falls back to a stat-then-rename, which
-// can only lose to another process creating dst in between. A target on
-// another volume is errResortCrossDevice.
-func resortMoveNoClobber(src, dst string) error {
+// resortLinkRelocateUnlink moves src to dst without ever replacing dst and
+// without copying, and keeps q's rows pointing at a name that exists. A hard
+// link is exclusive in the kernel (it fails if dst exists). Where the
+// filesystem has no hard links (exFAT, some network shares) it falls back to
+// rows-first plus a stat-then-rename, which can only lose to another process
+// creating dst in between. A target on another volume is errResortCrossDevice.
+func resortLinkRelocateUnlink(ctx context.Context, q ResortQueue, configuredRoot, editRoot, src, dst string) error {
+	// Rollbacks must complete even when ctx is already cancelled.
+	undoCtx := context.WithoutCancel(ctx)
+	relocate := func(c context.Context, from, to string) error {
+		if q == nil {
+			return nil
+		}
+		return relocateResortRows(c, q, configuredRoot, editRoot, from, to)
+	}
+
 	if _, err := os.Lstat(dst); err == nil {
 		return fmt.Errorf("resort: %s: %w", dst, fs.ErrExist)
 	} else if !errors.Is(err, fs.ErrNotExist) {
@@ -719,7 +743,14 @@ func resortMoveNoClobber(src, dst string) error {
 	err := os.Link(src, dst)
 	switch {
 	case err == nil:
+		if rerr := relocate(ctx, src, dst); rerr != nil {
+			_ = os.Remove(dst)
+			return fmt.Errorf("queue update failed, file not moved: %w", rerr)
+		}
 		if rerr := os.Remove(src); rerr != nil {
+			if uerr := relocate(undoCtx, dst, src); uerr != nil {
+				slog.Warn("resort: could not restore the queue path after a failed move", "path", src, "err", uerr)
+			}
 			_ = os.Remove(dst)
 			return fmt.Errorf("resort: remove %s after linking: %w", src, rerr)
 		}
@@ -729,16 +760,21 @@ func resortMoveNoClobber(src, dst string) error {
 		return errResortCrossDevice
 	default:
 		slog.Debug("resort: hard link unavailable, renaming instead", "src", src, "err", err)
+		if rerr := relocate(ctx, src, dst); rerr != nil {
+			return fmt.Errorf("queue update failed, file not moved: %w", rerr)
+		}
 		if rerr := renameNoClobber(src, dst); rerr != nil {
-			if isCrossDevice(rerr) {
-				return errResortCrossDevice
+			if uerr := relocate(undoCtx, dst, src); uerr != nil {
+				slog.Warn("resort: could not restore the queue path after a failed move", "path", src, "err", uerr)
 			}
-			if errors.Is(rerr, errDestinationExists) {
+			switch {
+			case isCrossDevice(rerr):
+				return errResortCrossDevice
+			case errors.Is(rerr, errDestinationExists):
 				return fmt.Errorf("resort: %s: %w", dst, fs.ErrExist)
 			}
 			return rerr
 		}
-		return nil
 	}
 	for _, dir := range []string{filepath.Dir(dst), filepath.Dir(src)} {
 		if err := syncParentDirFn(dir); err != nil {

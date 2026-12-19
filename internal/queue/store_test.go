@@ -1162,3 +1162,23 @@ func TestRelocateLocalPath(t *testing.T) {
 		t.Errorf("unknown path = %d, %v", n, err)
 	}
 }
+
+func TestMarkLocalCopyDeletedAtIsCompareAndSet(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+	rec := sampleRecord("n-2", "/card/b.jpg")
+	rec.LocalPath = "/edit/old/b.jpg"
+	if err := s.InsertPending(ctx, rec); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.RelocateLocalPath(ctx, "/edit/old/b.jpg", "/edit/new/b.jpg"); err != nil {
+		t.Fatal(err)
+	}
+	// A sweep that found the OLD path gone must not mark the moved row.
+	if ok, err := s.MarkLocalCopyDeletedAt(ctx, "n-2", "/edit/old/b.jpg"); err != nil || ok {
+		t.Fatalf("stale path marked: ok=%v err=%v", ok, err)
+	}
+	if ok, err := s.MarkLocalCopyDeletedAt(ctx, "n-2", "/edit/new/b.jpg"); err != nil || !ok {
+		t.Fatalf("current path not marked: ok=%v err=%v", ok, err)
+	}
+}

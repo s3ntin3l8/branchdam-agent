@@ -79,7 +79,10 @@ type resortState struct {
 	prompt   ResortPrompt
 	reveal   func(path string) error
 	running  bool
-	last     *ResortSummary
+	// cancelPlan stops an in-flight plan (CancelIngest calls it): a plan
+	// holds the gate while it hashes, which can take long on a big tree.
+	cancelPlan context.CancelFunc
+	last       *ResortSummary
 }
 
 // SetResorter wires the re-sort (nil rs disables the menu item). reveal
@@ -168,7 +171,7 @@ func resortApplyText(counts map[string]int) string {
 func (r *Runner) TriggerResort(ctx context.Context) (summary ResortSummary, ran bool) {
 	r.resort.mu.Lock()
 	rs, prompt, reveal := r.resort.resorter, r.resort.prompt, r.resort.reveal
-	if rs == nil || r.resort.running || r.ConfigIncomplete() {
+	if rs == nil || r.resort.running || r.ConfigIncomplete() || r.paused.Load() {
 		r.resort.mu.Unlock()
 		return ResortSummary{}, false
 	}
@@ -189,7 +192,15 @@ func (r *Runner) TriggerResort(ctx context.Context) (summary ResortSummary, ran 
 		return ResortSummary{}, false // the picker was dismissed.
 	}
 
-	info, err := resortUnderGate(r, func() (ResortPlanInfo, error) { return rs.Plan(ctx, root) })
+	planCtx, cancelPlan := context.WithCancel(ctx)
+	r.resort.mu.Lock()
+	r.resort.cancelPlan = cancelPlan
+	r.resort.mu.Unlock()
+	info, err := resortUnderGate(r, func() (ResortPlanInfo, error) { return rs.Plan(planCtx, root) })
+	r.resort.mu.Lock()
+	r.resort.cancelPlan = nil
+	r.resort.mu.Unlock()
+	cancelPlan()
 	if err != nil {
 		return r.resortFailed(ResortSummary{Text: "Re-sort: planning failed: " + err.Error(), Err: err}), true
 	}
@@ -258,4 +269,16 @@ func (r *Runner) resortNotify(msg string) {
 	if notifier != nil {
 		notifier("branchDAM Agent", msg)
 	}
+}
+
+// cancelResortPlan stops a plan in flight and reports whether there was one.
+func (r *Runner) cancelResortPlan() bool {
+	r.resort.mu.Lock()
+	cancel := r.resort.cancelPlan
+	r.resort.mu.Unlock()
+	if cancel == nil {
+		return false
+	}
+	cancel()
+	return true
 }
