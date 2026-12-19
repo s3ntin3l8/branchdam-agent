@@ -16,7 +16,7 @@ require (
 	github.com/modelcontextprotocol/go-sdk v1.9.1
 	github.com/ncruces/zenity v0.10.15
 	github.com/sigstore/sigstore-go v1.3.0
-	github.com/wailsapp/wails/v2 v2.17.2
+	github.com/wailsapp/wails/v2 v2.17.3
 	github.com/zeebo/blake3 v0.3.0
 	golang.org/x/sys v0.51.0
 	gopkg.in/yaml.v3 v3.0.1
