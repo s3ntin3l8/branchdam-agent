@@ -104,6 +104,10 @@ type IngestSummary struct {
 	StorageFull         bool  `json:"storageFull,omitempty"`
 	Err                 error `json:"-"`
 	Offline             bool  `json:"offline"`
+	// InPlace is set when this run uploaded the folder from where it sits
+	// (ingest.WithInPlace): no local copy and no queue rows, so a Deferred
+	// file is only retried by running the import again.
+	InPlace bool `json:"inPlace,omitempty"`
 	// Canceled is true when the operator stopped this ingest
 	// (Runner.CancelIngest) before it walked the whole card. The counts
 	// above cover the files handled before the stop; Err wraps
@@ -425,8 +429,11 @@ type Status struct {
 	// (server.apiKey, server.baseUrl, ingest.archiveRoot, etc.). The
 	// tray starts anyway -- it shows a "not configured" icon and menu
 	// state, and the user configures through the Settings menu.
-	ConfigIncomplete bool     `json:"configIncomplete"`
-	MissingFields    []string `json:"missingFields,omitempty"`
+	ConfigIncomplete bool `json:"configIncomplete"`
+	// UploadMode is ingest.uploadStream: the window offers "Upload in
+	// place" for a folder import only then.
+	UploadMode    bool     `json:"uploadMode"`
+	MissingFields []string `json:"missingFields,omitempty"`
 	// ConfigRevision increments every time the running config is (re)applied
 	// (startup and every reload). The window compares it with the revision
 	// its settings form was loaded at, so a change made elsewhere (a
@@ -703,6 +710,9 @@ type Runner struct {
 	// IngestCard with an unreachable hold (every upload queued), never
 	// IngestCardOffline.
 	uploadMode bool
+	// inPlaceChooser asks the operator how "Import from folder…" should
+	// ingest the picked folder (SetInPlaceChooser); nil never asks.
+	inPlaceChooser InPlaceChooser
 	// offlineFallbackOff withholds NAS mode's IngestCardOffline fallback
 	// even with a queue open: offline.tier0ContainerRoot, which offline
 	// ingest needs, is unset (SetOfflineFallback).
@@ -1006,6 +1016,39 @@ func (r *Runner) SetUploadMode(on bool) {
 	r.uploadMode = on
 }
 
+// UploadMode reports whether ingest.uploadStream is on, the only mode in
+// which an import can be done in place.
+func (r *Runner) UploadMode() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.uploadMode
+}
+
+// InPlaceChooser asks how a folder picked with "Import from folder…" is
+// imported: inPlace uploads the files from where they are (no local copy),
+// otherwise they are copied into the local edit root first, as a card is.
+// proceed is false when the operator closed the question: nothing is
+// imported then.
+type InPlaceChooser func(ctx context.Context, folder string) (inPlace, proceed bool)
+
+// SetInPlaceChooser wires the question "Import from folder…" asks after the
+// folder is picked. It is asked in upload mode only; nil (or NAS mode)
+// never asks and always copies.
+func (r *Runner) SetInPlaceChooser(fn InPlaceChooser) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.inPlaceChooser = fn
+}
+
+func (r *Runner) chooseInPlace() InPlaceChooser {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !r.uploadMode {
+		return nil
+	}
+	return r.inPlaceChooser
+}
+
 // SetOfflineFallback says whether NAS mode may fall back to
 // IngestCardOffline when the archive is unreachable (it also needs the
 // queue, SetQueueDeps). On by default; the tray turns it off when no
@@ -1198,7 +1241,16 @@ func (r *Runner) triggerIngest(ctx context.Context, cardPath string, isDetection
 	notifyErr := r.notifyError
 	r.mu.Unlock()
 
-	summary := IngestSummary{CardPath: cardPath}
+	// In place is upload mode only: in NAS mode the request is dropped,
+	// so the engine never sees it.
+	inPlace := ingest.InPlaceOf(ctx)
+	if inPlace && !uploadMode {
+		slog.Warn("tray: in-place import requested in NAS mode; copying as usual", "path", agentlog.Sanitize(cardPath))
+		ctx = ingest.WithoutInPlace(ctx)
+		inPlace = false
+	}
+
+	summary := IngestSummary{CardPath: cardPath, InPlace: inPlace}
 	reachable := prober == nil || prober(ctx, archiveRoot)
 	if !reachable && !uploadMode && !hasQueue {
 		summary.StartedAt = time.Now()
@@ -1434,6 +1486,9 @@ func queuedClause(s IngestSummary) string {
 // deferredNotice is the notification for files whose upload was held back
 // with no queue row: the card is the only other copy, so it is not ejected.
 func deferredNotice(s IngestSummary, volName string) string {
+	if s.InPlace {
+		return inPlaceDeferredNotice(s, volName)
+	}
 	var parts []string
 	if n := s.DeferredUnreachable; n > 0 {
 		parts = append(parts, fmt.Sprintf("%d file(s) from %s could not be uploaded (server unreachable)", n, volName))
@@ -1445,6 +1500,23 @@ func deferredNotice(s IngestSummary, volName string) string {
 		parts = append(parts, fmt.Sprintf("%d file(s) from %s are waiting for an unmetered connection", n, volName))
 	}
 	return strings.Join(parts, "; ") + " -- card not ejected; re-insert it to finish"
+}
+
+// inPlaceDeferredNotice is the notification for in-place files that were
+// not uploaded. Nothing was queued and nothing was copied, so the only retry
+// is another import of the same folder, which uploads just the files the
+// server does not hold yet.
+func inPlaceDeferredNotice(s IngestSummary, volName string) string {
+	why := "a metered connection"
+	switch {
+	case s.DeferredUnreachable == s.Deferred:
+		why = "the server being unreachable"
+	case s.DeferredStorageFull == s.Deferred:
+		why = "the server being full"
+	case s.DeferredUnreachable+s.DeferredStorageFull > 0:
+		why = "the connection or the server"
+	}
+	return fmt.Sprintf("%d file(s) from %s were not uploaded because of %s -- nothing was queued; run the import again later", s.Deferred, volName, why)
 }
 
 // CancelIngest asks the in-flight ingest, if any, to stop after its current
@@ -2898,6 +2970,7 @@ func (r *Runner) Status(selfUpdate UpdateStatus) Status {
 	busySince := r.busySince
 	watchDirs := append([]string(nil), r.watchDirs...)
 	scratchDir := r.scratchDir
+	uploadMode := r.uploadMode
 	queueReader := r.queueReader
 	pruneEnabled := r.pruner != nil
 	lastDrain := r.lastDrain
@@ -3002,6 +3075,7 @@ func (r *Runner) Status(selfUpdate UpdateStatus) Status {
 		Integrations:     integrations,
 		Hooks:            hooks,
 		ConfigIncomplete: configIncomplete,
+		UploadMode:       uploadMode,
 		MissingFields:    missingFields,
 		ConfigRevision:   configRevision,
 		ServerProbe:      lastProbe,

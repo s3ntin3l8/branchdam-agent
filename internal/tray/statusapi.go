@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/s3ntin3l8/branchdam-agent/internal/branchdam"
+	"github.com/s3ntin3l8/branchdam-agent/internal/ingest"
 )
 
 // ActionRunner is the subset of *Runner the status server's mutating
@@ -58,6 +59,7 @@ type ActionRunner interface {
 	ConfigIncomplete() bool
 	IngestNowVolumes() []string
 	WatchDirs() []string
+	UploadMode() bool
 	FailedQueueRows(ctx context.Context, limit int) ([]FailedQueueRow, error)
 	RetryFailedQueueRows(ctx context.Context, nodeUUID string) (QueueRetryCounts, error)
 }
@@ -1036,6 +1038,9 @@ func (s *StatusServer) handleActionPair(w http.ResponseWriter, r *http.Request) 
 // from folder…": that one folder, picked in the window.
 type ingestStartRequest struct {
 	CardPath string `json:"cardPath"`
+	// InPlace uploads the folder from where it sits, without a local copy
+	// (ingest.WithInPlace). A folder import in upload mode only.
+	InPlace bool `json:"inPlace,omitempty"`
 }
 
 // ingestStartResult reports whether a batch was started. Started=false is
@@ -1061,6 +1066,9 @@ var errGateHeld = errors.New("a prune or update is in progress -- try again when
 // absolute or contains a ".." component. The window's folder picker
 // always returns a clean absolute path.
 var errFolderPath = errors.New("pick the folder with Import from folder... (the path must be absolute, without a \"..\" component)")
+
+// errInPlaceNeedsUploadMode refuses an in-place import in NAS mode.
+var errInPlaceNeedsUploadMode = errors.New("uploading in place needs upload mode (ingest.uploadStream: true)")
 
 var parentPathComponent = regexp.MustCompile(`(^|/)\.\.(/|$)`)
 
@@ -1121,6 +1129,15 @@ func (s *StatusServer) handleActionIngestStart(w http.ResponseWriter, r *http.Re
 		return
 	}
 
+	if req.InPlace && req.CardPath == "" {
+		refuse(errors.New("in place applies to a folder import, not to Ingest now"))
+		return
+	}
+	if req.InPlace && !s.Actions.UploadMode() {
+		refuse(errInPlaceNeedsUploadMode)
+		return
+	}
+
 	var paths []string
 	if req.CardPath == "" {
 		paths = s.Actions.IngestNowVolumes()
@@ -1159,6 +1176,9 @@ func (s *StatusServer) handleActionIngestStart(w http.ResponseWriter, r *http.Re
 	// window must not stop a card mid-copy); the operator's way to stop it
 	// is CancelIngest.
 	ctx := context.WithoutCancel(r.Context())
+	if req.InPlace {
+		ctx = ingest.WithInPlace(ctx)
+	}
 	go func() {
 		defer s.ingestBatch.Store(false)
 		for i, p := range paths {

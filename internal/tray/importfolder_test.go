@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/s3ntin3l8/branchdam-agent/internal/ingest"
@@ -181,5 +182,89 @@ func TestSamePathMissingPathStillComparesLexically(t *testing.T) {
 	}
 	if !samePath(missing, missing) {
 		t.Errorf("samePath(%q, %q) = false, want true (identical paths)", missing, missing)
+	}
+}
+
+func importFolderRunner(uploadMode bool, choose InPlaceChooser) (*Runner, *fakeIngester) {
+	fi := &fakeIngester{result: ingest.CardResult{Files: []ingest.FileResult{{SourcePath: "/media/external/folder/a.jpg"}}}}
+	r := NewRunner(fi, []string{"/media/card"}, "/scratch")
+	r.SetUploadMode(uploadMode)
+	r.SetInPlaceChooser(choose)
+	return r, fi
+}
+
+func pickedFolder(_ context.Context) (string, error) { return "/media/external/folder", nil }
+
+func TestHandleImportFolderUploadInPlaceChosen(t *testing.T) {
+	var asked string
+	r, fi := importFolderRunner(true, func(_ context.Context, folder string) (bool, bool) {
+		asked = folder
+		return true, true
+	})
+	if !handleImportFolder(context.Background(), r, pickedFolder, nil) {
+		t.Fatal("expected the import to run")
+	}
+	if asked != "/media/external/folder" {
+		t.Errorf("chooser asked about %q", asked)
+	}
+	if len(fi.calls) != 1 || len(fi.inPlace) != 1 || !fi.inPlace[0] {
+		t.Errorf("calls=%v inPlace=%v, want one in-place ingest", fi.calls, fi.inPlace)
+	}
+}
+
+func TestHandleImportFolderDefaultChoiceCopies(t *testing.T) {
+	r, fi := importFolderRunner(true, func(context.Context, string) (bool, bool) { return false, true })
+	if !handleImportFolder(context.Background(), r, pickedFolder, nil) {
+		t.Fatal("expected the import to run")
+	}
+	if len(fi.inPlace) != 1 || fi.inPlace[0] {
+		t.Errorf("inPlace=%v, want one ingest that copies", fi.inPlace)
+	}
+}
+
+func TestHandleImportFolderChoiceClosedImportsNothing(t *testing.T) {
+	r, fi := importFolderRunner(true, func(context.Context, string) (bool, bool) { return false, false })
+	if handleImportFolder(context.Background(), r, pickedFolder, nil) || len(fi.calls) != 0 {
+		t.Errorf("a closed question must import nothing, calls=%v", fi.calls)
+	}
+}
+
+func TestHandleImportFolderNASModeNeverAsks(t *testing.T) {
+	r, fi := importFolderRunner(false, func(context.Context, string) (bool, bool) {
+		t.Error("the question must not be asked in NAS mode")
+		return true, true
+	})
+	if !handleImportFolder(context.Background(), r, pickedFolder, nil) {
+		t.Fatal("expected the import to run")
+	}
+	if len(fi.inPlace) != 1 || fi.inPlace[0] {
+		t.Errorf("inPlace=%v, want a copying ingest", fi.inPlace)
+	}
+}
+
+// An in-place request that reaches the Runner in NAS mode is dropped, not
+// handed to the engine (which would refuse the whole import).
+func TestTriggerIngestDropsInPlaceInNASMode(t *testing.T) {
+	r, fi := importFolderRunner(false, nil)
+	r.TriggerIngest(ingest.WithInPlace(context.Background()), "/media/external/folder")
+	if len(fi.inPlace) != 1 || fi.inPlace[0] {
+		t.Errorf("inPlace=%v, want it dropped in NAS mode", fi.inPlace)
+	}
+}
+
+func TestTriggerIngestInPlaceDeferredNotice(t *testing.T) {
+	fi := &fakeIngester{result: ingest.CardResult{Files: []ingest.FileResult{
+		{SourcePath: "a.jpg", Skipped: true, Deferred: true, HoldReason: ingest.HoldUnreachable},
+	}}}
+	r := NewRunner(fi, nil, "/scratch")
+	r.SetUploadMode(true)
+	var got string
+	r.SetNotifier(func(_, msg string) { got = msg })
+	sum := r.TriggerIngest(ingest.WithInPlace(context.Background()), "/media/external/folder")
+	if !sum.InPlace || sum.Deferred != 1 || sum.OK() {
+		t.Fatalf("summary = %+v", sum)
+	}
+	if !strings.Contains(got, "run the import again later") || !strings.Contains(got, "nothing was queued") {
+		t.Errorf("notice = %q", got)
 	}
 }

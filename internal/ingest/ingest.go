@@ -317,6 +317,9 @@ func isLiveLifecycleState(state string) bool {
 // Re-running on the same card is always safe (the AlreadyIngested
 // fast-path here; queue.db's BySourcePath check in the offline twin).
 func (e *Engine) IngestCard(ctx context.Context, cardRoot string) (CardResult, error) {
+	if InPlaceOf(ctx) && !e.Ingest.EffectiveUploadStream() {
+		return CardResult{}, ErrInPlaceNeedsUploadMode
+	}
 	var rt *runTracker
 	// checkSpace: an upload run with no hold in force asks the server for
 	// its free space first and is refused when the card does not fit.
@@ -345,7 +348,7 @@ func (e *Engine) IngestCard(ctx context.Context, cardRoot string) (CardResult, e
 	var result CardResult
 	var upload *uploadPass
 	if e.Ingest.EffectiveUploadStream() {
-		upload = &uploadPass{hold: uploadHoldFrom(ctx), frames: frames}
+		upload = &uploadPass{hold: uploadHoldFrom(ctx), frames: frames, inPlace: InPlaceOf(ctx)}
 	}
 	err := walkCard(ctx, cardRoot, e.Ingest.AllowedExtensions, func(path string, master *cardMaster, byName, duplicate bool) *cardMaster {
 		var fr FileResult

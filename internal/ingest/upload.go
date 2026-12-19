@@ -127,6 +127,9 @@ type uploadPass struct {
 	hold HoldReason
 	// frames keeps each timelapse or panorama set in one local directory.
 	frames frameSets
+	// inPlace uploads each file from where it sits (WithInPlace): no local
+	// copy, no queue row, nothing under LocalEditRoot.
+	inPlace bool
 }
 
 // cardMaster is what a sidecar or paired AAC needs from its master. Copy-to-archive and
@@ -226,6 +229,9 @@ type uploadItem struct {
 	// kept locally next to its master's copy and never uploaded alone,
 	// detached from it.
 	trashedMaster string
+	// preScreened says the in-place path already asked check-content about
+	// this file, so uploadLocalCopy does not ask again before a tus create.
+	preScreened bool
 	// pass is the IngestCard pass the item belongs to (its tus latch); nil
 	// means no latch.
 	pass *uploadPass
@@ -291,7 +297,9 @@ func (e *Engine) ingestFileUpload(ctx context.Context, srcPath string, pass *upl
 	if fr.TrashedOnServer {
 		m.trashedUUID = fr.ExistingNodeUUID
 	}
-	if fr.LocalPath != "" {
+	if pass.inPlace {
+		m.finalName = inPlaceFinalName(fr)
+	} else if fr.LocalPath != "" {
 		m.finalName = filepath.Base(fr.LocalPath)
 		m.localDir = filepath.Dir(fr.LocalPath)
 		if relDir, err := filepath.Rel(e.Ingest.LocalEditRoot, m.localDir); err == nil {
@@ -371,30 +379,23 @@ func (e *Engine) uploadSidecar(ctx context.Context, srcPath string, pass *upload
 // sidecar follows its held master, a pass latched unreachable holds
 // everything, and otherwise the metered gate decides.
 func (e *Engine) uploadFile(ctx context.Context, fr FileResult, it uploadItem) FileResult {
+	inPlace := it.pass != nil && it.pass.inPlace
 	if it.trashedMaster != "" {
+		if inPlace {
+			return keepTrashedSidecarInPlace(fr, it)
+		}
 		return e.keepTrashedSidecar(ctx, fr, it)
 	}
-	var reason HoldReason
-	switch {
-	case it.forceDefer:
-		reason = it.holdReason
-		if reason == "" {
-			reason = HoldMetered
+	reason := e.holdReasonFor(it)
+	if inPlace {
+		if reason != "" {
+			return e.holdInPlace(fr, it, reason)
 		}
-	case it.pass != nil && it.pass.hold != "":
-		reason = it.pass.hold
-	case e.Ingest.PauseUploadOnMetered:
-		isMetered := e.IsMetered
-		if isMetered == nil {
-			isMetered = netgate.IsMetered
+		if e.Uploader == nil {
+			fr.Err = fmt.Errorf("ingest: uploadStream is true but client does not support upload")
+			return fr
 		}
-		metered, mErr := isMetered()
-		if mErr != nil {
-			slog.Debug("metered probe failed, treating as metered (fail-closed)", "err", mErr)
-		}
-		if metered || mErr != nil {
-			reason = HoldMetered
-		}
+		return e.streamUploadInPlace(ctx, fr, it)
 	}
 	if reason != "" {
 		slog.Info("upload held back", "reason", string(reason), "path", it.srcPath)
@@ -405,6 +406,34 @@ func (e *Engine) uploadFile(ctx context.Context, fr FileResult, it uploadItem) F
 		return fr
 	}
 	return e.streamUpload(ctx, fr, it)
+}
+
+// holdReasonFor is why uploadFile holds back an item's upload, or "" to
+// send it: a sidecar follows its held master, a pass latched unreachable
+// holds everything, and otherwise the metered gate decides.
+func (e *Engine) holdReasonFor(it uploadItem) HoldReason {
+	switch {
+	case it.forceDefer:
+		if it.holdReason == "" {
+			return HoldMetered
+		}
+		return it.holdReason
+	case it.pass != nil && it.pass.hold != "":
+		return it.pass.hold
+	case e.Ingest.PauseUploadOnMetered:
+		isMetered := e.IsMetered
+		if isMetered == nil {
+			isMetered = netgate.IsMetered
+		}
+		metered, mErr := isMetered()
+		if mErr != nil {
+			slog.Debug("metered probe failed, treating as metered (fail-closed)", "err", mErr)
+		}
+		if metered || mErr != nil {
+			return HoldMetered
+		}
+	}
+	return ""
 }
 
 // stageLocalCopy reads the card once into tmpPath (removing a leftover of
@@ -919,8 +948,10 @@ func (e *Engine) uploadLocalCopy(ctx context.Context, p string, w WriteResult, i
 		if it.pass != nil {
 			dedup = &it.pass.dedup
 		}
-		if hit := tusPreScreen(ctx, e.contentChecker(), preflightTimeout(e.Ingest.PreflightTimeoutSecs, config.DefaultPreflightTimeoutSecs), dedup, it.srcPath, w.FullHash); hit != nil {
-			return hit, nil
+		if !it.preScreened {
+			if hit := tusPreScreen(ctx, e.contentChecker(), preflightTimeout(e.Ingest.PreflightTimeoutSecs, config.DefaultPreflightTimeoutSecs), dedup, it.srcPath, w.FullHash); hit != nil {
+				return hit, nil
+			}
 		}
 		resp, err = e.tusUploadLocalCopy(ctx, p, w, opts, onBytes, onVerify)
 		done = true

@@ -1479,6 +1479,7 @@ func TestWindowActionBindingsHitTheirRoutes(t *testing.T) {
 	}{
 		{"ingest now", func(a *App) (string, error) { return a.StartIngest("") }, http.MethodPost, "/api/actions/ingest-start", `{"cardPath":""}`},
 		{"import folder", func(a *App) (string, error) { return a.StartIngest("/Users/me/Shoot") }, http.MethodPost, "/api/actions/ingest-start", `{"cardPath":"/Users/me/Shoot"}`},
+		{"import folder in place", func(a *App) (string, error) { return a.StartIngestInPlace("/Users/me/Shoot") }, http.MethodPost, "/api/actions/ingest-start", `{"cardPath":"/Users/me/Shoot","inPlace":true}`},
 		{"cancel ingest", (*App).CancelIngest, http.MethodPost, "/api/actions/cancel-ingest", ""},
 		{"drain", (*App).TriggerDrain, http.MethodPost, "/api/actions/drain", ""},
 		{"prune", (*App).TriggerPrune, http.MethodPost, "/api/actions/prune", ""},
@@ -1816,5 +1817,31 @@ func TestStatusServerAddrRejectsNonLoopback(t *testing.T) {
 	}
 	if got != config.DefaultStatusAddr {
 		t.Fatalf("statusServerAddr = %q, want default %q", got, config.DefaultStatusAddr)
+	}
+}
+
+func TestChooseImportModeResponses(t *testing.T) {
+	orig := messageDialogFunc
+	t.Cleanup(func() { messageDialogFunc = orig })
+
+	var got wailsruntime.MessageDialogOptions
+	for _, tc := range []struct{ ret, want string }{
+		{importCopyLabel, ImportModeCopy},
+		{importInPlaceLabel, ImportModeInPlace},
+		{"Yes", ImportModeCopy},
+		{"No", ImportModeInPlace},
+		{"", ImportModeCopy},
+	} {
+		messageDialogFunc = func(_ context.Context, o wailsruntime.MessageDialogOptions) (string, error) {
+			got = o
+			return tc.ret, nil
+		}
+		mode, err := newTestApp(t).ChooseImportMode("/Users/me/Shoot")
+		if err != nil || mode != tc.want {
+			t.Errorf("dialog %q: ChooseImportMode = %q, %v; want %q", tc.ret, mode, err, tc.want)
+		}
+	}
+	if got.Type != wailsruntime.QuestionDialog || got.DefaultButton != importCopyLabel || len(got.Buttons) != 2 {
+		t.Errorf("dialog options = %+v, want a question defaulting to the copy", got)
 	}
 }

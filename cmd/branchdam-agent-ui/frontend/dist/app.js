@@ -548,13 +548,19 @@ function renderIngest(status, nowMs = Date.now()) {
       const queuedUnreachable = last.queuedUnreachable ?? 0;
       const queuedStorageFull = last.queuedStorageFull ?? 0;
       const queuedMetered = (last.queued ?? 0) - queuedUnreachable - queuedStorageFull;
-      if (deferredMetered > 0) rows.push(["Waiting for unmetered connection", raw(pill(`${deferredMetered} on card -- not ejected`, "warn"))]);
-      if (deferredUnreachable > 0) rows.push(["Server unreachable", raw(pill(`${deferredUnreachable} on card -- not ejected; re-insert it to retry`, "warn"))]);
-      if (deferredStorageFull > 0) rows.push(["Server storage full", raw(pill(`${deferredStorageFull} on card -- not ejected; re-insert it once the server has room`, "warn"))]);
+      if (!last.inPlace && deferredMetered > 0) rows.push(["Waiting for unmetered connection", raw(pill(`${deferredMetered} on card -- not ejected`, "warn"))]);
+      if (!last.inPlace && deferredUnreachable > 0) rows.push(["Server unreachable", raw(pill(`${deferredUnreachable} on card -- not ejected; re-insert it to retry`, "warn"))]);
+      if (!last.inPlace && deferredStorageFull > 0) rows.push(["Server storage full", raw(pill(`${deferredStorageFull} on card -- not ejected; re-insert it once the server has room`, "warn"))]);
       if (queuedMetered > 0) rows.push(["Queued for upload", `${queuedMetered} waiting for an unmetered connection`]);
       if (queuedUnreachable > 0) rows.push(["Queued for upload", `${queuedUnreachable} queued — server unreachable, uploads automatically`]);
       if (queuedStorageFull > 0) rows.push(["Queued for upload", `${queuedStorageFull} queued — server storage full, uploads automatically once there is room`]);
       if (last.offline) rows.push(["Mode", "Offline queue"]);
+      if (last.inPlace) {
+        rows.push(["Mode", "Uploaded in place (no local copy)"]);
+        if ((last.deferred ?? 0) > 0) {
+          rows.push(["Not uploaded", raw(pill("not queued -- run the import again later; only files the server does not hold yet are sent", "warn"))]);
+        }
+      }
       if (last.canceled) {
         rows.push(["Canceled", raw(pill("stopped before the end of the card -- not ejected; ingest it again to finish", "warn"))]);
       } else if (last.err) {
@@ -566,10 +572,12 @@ function renderIngest(status, nowMs = Date.now()) {
   container.innerHTML = html;
 
   const blocked = !!status.busy || !!status.paused || !!status.configIncomplete;
-  const startIngest = async (statusEl, cardPath) => {
+  const startIngest = async (statusEl, cardPath, inPlace = false) => {
     const app = getApp();
     if (!app) return;
-    const result = await runTracked("ingestStart", () => app.StartIngest(cardPath));
+    // In place uploads the folder's files from where they are (no local
+    // copy), a folder import in upload mode only.
+    const result = await runTracked("ingestStart", () => (inPlace ? app.StartIngestInPlace(cardPath) : app.StartIngest(cardPath)));
     if (!result.started) {
       // Nothing changes in the status view for a refused start, so the
       // reason stays standing rather than being erased by poll().
@@ -602,7 +610,14 @@ function renderIngest(status, nowMs = Date.now()) {
             setFieldStatus(statusEl, "");
             return;
           }
-          await startIngest(statusEl, dir);
+          // Upload mode: ask, per import, whether to copy the folder into
+          // the scratch folder first (the default) or upload it in place.
+          // NAS mode never offers it.
+          let inPlace = false;
+          if (status.uploadMode) {
+            inPlace = (await app.ChooseImportMode(dir)) === "in-place";
+          }
+          await startIngest(statusEl, dir, inPlace);
         },
       },
       cancelIngestButton(status),

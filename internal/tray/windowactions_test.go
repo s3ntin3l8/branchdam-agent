@@ -684,3 +684,33 @@ func TestIngestStartTwoVolumesReportsCardPosition(t *testing.T) {
 	}
 	assertBatchCardPositions(t, r, client)
 }
+
+func TestIngestStartInPlace(t *testing.T) {
+	dir := t.TempDir()
+	post := func(a *spyActions, req ingestStartRequest) (int, ingestStartResult) {
+		body, _ := json.Marshal(req)
+		rec := httptest.NewRecorder()
+		newWindowActionServer(a).ServeHTTP(rec, newAuthedRequest(http.MethodPost, "/api/actions/ingest-start", body))
+		var got ingestStartResult
+		_ = json.Unmarshal(rec.Body.Bytes(), &got)
+		return rec.Code, got
+	}
+
+	a := &spyActions{uploadMode: true, ingested: make(chan string, 1)}
+	if code, got := post(a, ingestStartRequest{CardPath: dir, InPlace: true}); code != http.StatusAccepted || !got.Started {
+		t.Fatalf("in place = %d %+v", code, got)
+	}
+	receivePaths(t, a.ingested, 1)
+	if !a.lastInPlace {
+		t.Error("the ingest did not carry in place")
+	}
+
+	a = &spyActions{uploadMode: false}
+	if code, got := post(a, ingestStartRequest{CardPath: dir, InPlace: true}); code != http.StatusOK || got.Started || got.Err == "" {
+		t.Errorf("NAS mode = %d %+v, want a refusal", code, got)
+	}
+	a = &spyActions{uploadMode: true, nowVolumes: []string{"/Volumes/A"}}
+	if code, got := post(a, ingestStartRequest{InPlace: true}); got.Started || got.Err == "" {
+		t.Errorf("ingest now in place = %d %+v, want a refusal", code, got)
+	}
+}

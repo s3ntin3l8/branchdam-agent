@@ -282,6 +282,34 @@ go run ./cmd/branchdam-agent queue-drain -config config.yaml -watch
 go run ./cmd/branchdam-agent queue-drain -config config.yaml -retry-failed
 ```
 
+### Upload a folder in place (no local copy)
+
+A camera card gets wiped, so upload mode copies each file into `ingest.localEditRoot` first. A
+folder that already lives where you want it (photos you organised by hand, or a folder Luminar Neo
+has catalogued, whose edits would lose their links if it moved) needs no such copy. Choose **in
+place** per import and the files are uploaded from where they are:
+
+```sh
+go run ./cmd/branchdam-agent ingest -config config.yaml -card ~/Pictures/Shoot -in-place
+```
+
+In the tray, "Import from folder…" asks after you pick the folder: *Copy into scratch and upload*
+(the default) or *Upload in place (keep files where they are)*; the window's "Import from
+folder…" asks the same. Neither offers it in NAS mode, and detected cards always copy.
+
+- Each file is hashed where it sits and looked up with `check-content`; a file the server already
+  holds is not sent. The rest are uploaded from the source itself (single request or tus, by
+  `ingest.resumableUploadMinBytes`) with `X-Blake3-Hash`. If a file's size or mtime changed by the
+  end of its upload, that file fails and the others carry on.
+- Nothing is created, renamed or removed under `ingest.localEditRoot`, and the source files and
+  their folder are never modified. A folder inside `localEditRoot` is allowed.
+- **Not queued.** The source is not a verified copy the agent owns, so a file held back by an
+  unreachable or full server, or a metered connection with `pauseUploadOnMetered`, is reported
+  *not uploaded* and nothing is written to `queue.db`. Run the same import again later: only the
+  files the server does not hold yet are sent.
+- `prune` never touches in-place files: it only acts on `queue.db` rows, and in place writes none.
+- `-in-place` is upload mode only: `ingest -in-place` exits 2 in NAS mode or with `-offline`.
+
 `-offline` requires `offline.queueDbPath` and `offline.tier0ContainerRoot` set in `config.yaml`
 (see `config.example.yaml`), and branchDAM must have a matching `TIER0_LOCAL_STAGING` storage
 location configured -- see [`docs/offline-queue.md`](docs/offline-queue.md) before relying on this

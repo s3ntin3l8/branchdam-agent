@@ -32,12 +32,17 @@ func runIngestCmd(args []string) int {
 	timeout := fs.Duration("timeout", 10*time.Minute, "overall ingest run timeout")
 	offline := fs.Bool("offline", false, "offline mode (issue #4): write the local copy only, queue the archive copy and EVENT_NODE_CREATED in queue.db for a later `queue-drain` -- see offline.* in config and docs/offline-queue.md")
 	upload := fs.Bool("upload", false, "direct HTTP streaming upload to POST /api/v1/agent/upload instead of local archiveRoot dual-write")
+	inPlace := fs.Bool("in-place", false, "upload the files from where they are, without a local copy: nothing is written under ingest.localEditRoot and nothing is queued, so files that cannot be sent now are reported not uploaded -- run the import again. Upload mode only: refused with -offline or in NAS mode")
 	allowedExts := fs.String("allowed-extensions", "", "comma-separated allowlist of file extensions (issue #159, override of ingest.allowedExtensions in config.yaml). Case-insensitive, leading dot optional on each entry. Empty = no override.")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
 	if *cardPath == "" {
 		fmt.Fprintln(os.Stderr, "branchdam-agent ingest: -card is required")
+		return 2
+	}
+	if *inPlace && *offline {
+		fmt.Fprintln(os.Stderr, "branchdam-agent ingest: -in-place cannot be combined with -offline: in place uploads straight to the server and queues nothing")
 		return 2
 	}
 
@@ -74,6 +79,10 @@ func runIngestCmd(args []string) int {
 			}
 		}
 		cfg.Ingest.AllowedExtensions = exts
+	}
+	if *inPlace && !cfg.Ingest.EffectiveUploadStream() {
+		fmt.Fprintln(os.Stderr, "branchdam-agent ingest: -in-place needs upload mode (ingest.uploadStream: true, or -upload); NAS mode is in effect")
+		return 2
 	}
 	if cfg.Server.APIKey == "" {
 		fmt.Fprintln(os.Stderr, "branchdam-agent ingest: server.apiKey is empty in config")
@@ -125,10 +134,22 @@ func runIngestCmd(args []string) int {
 	}
 
 	start := time.Now()
+	if *inPlace {
+		ctx = ingest.WithInPlace(ctx)
+	}
 	result, err := engine.IngestCard(ctx, *cardPath)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "branchdam-agent ingest: %v\n", err)
 		return 1
+	}
+
+	if *inPlace {
+		// Nothing was copied off the folder, so there is no "safe to eject"
+		// and no auto-eject.
+		if !printInPlaceReport(os.Stdout, *cardPath, result, time.Since(start)) {
+			return 1
+		}
+		return 0
 	}
 
 	ok := printIngestReport(os.Stdout, *cardPath, result, time.Since(start))
@@ -267,6 +288,48 @@ func printOfflineIngestReport(w io.Writer, cardPath string, result ingest.Offlin
 		return 1
 	}
 	return 0
+}
+
+// printInPlaceReport is printIngestReport for `ingest -in-place`: files are
+// uploaded from where they sit, so there is no local copy to name, nothing is
+// queued, and "safe to eject" does not apply. A file not uploaded (held back
+// by a metered link or an unreachable server) makes the run not OK: run it
+// again, and only the files the server does not hold yet are sent.
+func printInPlaceReport(w io.Writer, folder string, result ingest.CardResult, elapsed time.Duration) bool {
+	_, _ = fmt.Fprintln(w, "branchdam-agent ingest -in-place")
+	_, _ = fmt.Fprintln(w, "================================")
+	_, _ = fmt.Fprintf(w, "folder: %s\n\n", folder)
+
+	ok := true
+	uploaded, known, failed, notUploaded := 0, 0, 0, 0
+	for _, f := range result.Files {
+		source := ingestReportSource(f.SourcePath, f.Duplicate)
+		switch {
+		case f.Err != nil:
+			failed++
+			ok = false
+			_, _ = fmt.Fprintf(w, "[FAIL] %s: %v\n", source, f.Err)
+		case f.Deferred:
+			notUploaded++
+			ok = false
+			_, _ = fmt.Fprintf(w, "[NOT UPLOADED] %s: %s\n", source, f.SkipReason)
+		case f.Skipped:
+			known++
+			_, _ = fmt.Fprintf(w, "[SKIP] %s: %s\n", source, f.SkipReason)
+		default:
+			uploaded++
+			_, _ = fmt.Fprintf(w, "[OK]   %s -> %s (nodeUuid=%s)\n", source, f.ArchivePath, f.NodeUUID)
+		}
+	}
+	_, _ = fmt.Fprintln(w)
+	_, _ = fmt.Fprintf(w, "%d uploaded, %d already on the server or skipped, %d not uploaded, %d failed (%s)\n", uploaded, known, notUploaded, failed, elapsed.Round(time.Millisecond))
+	if notUploaded > 0 {
+		_, _ = fmt.Fprintln(w, "files not uploaded were not queued -- run the same import again later; only files the server does not hold yet are sent")
+	}
+	if failed > 0 {
+		_, _ = fmt.Fprintln(w, "one or more files failed -- run the import again once the cause is fixed")
+	}
+	return ok
 }
 
 // printIngestReport writes a per-file summary and returns whether every

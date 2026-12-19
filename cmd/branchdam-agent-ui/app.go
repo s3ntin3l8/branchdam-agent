@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptrace"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -642,6 +643,67 @@ func (a *App) ConfirmAction(title, message, confirmLabel string) (bool, error) {
 	default:
 		return false, nil
 	}
+}
+
+// Import-mode answers of ChooseImportMode, and the button labels that ask
+// for them (the tray's question uses the same two).
+const (
+	ImportModeCopy    = "copy"
+	ImportModeInPlace = "in-place"
+
+	importCopyLabel    = "Copy into scratch and upload"
+	importInPlaceLabel = "Upload in place (keep files where they are)"
+)
+
+// ChooseImportMode asks, after "Import from folder…" picked a folder, how
+// to import it: ImportModeCopy copies it into the local edit root and
+// uploads (today's behaviour, the default), ImportModeInPlace uploads the
+// files from where they are. The frontend asks only in upload mode. A
+// native question dialog, for the reason ConfirmAction is: browser
+// confirm() is unusable in WKWebView. Dismissing the dialog answers the
+// default, a copy. Windows' MessageBox ignores custom labels and returns
+// "Yes"/"No" for the first/second button.
+func (a *App) ChooseImportMode(folder string) (string, error) {
+	ctx := a.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	selected, err := messageDialogFunc(ctx, runtime.MessageDialogOptions{
+		Type:          runtime.QuestionDialog,
+		Title:         "Import from folder",
+		Message:       fmt.Sprintf("How should %s be imported?", filepath.Base(folder)),
+		Buttons:       []string{importCopyLabel, importInPlaceLabel},
+		DefaultButton: importCopyLabel,
+		CancelButton:  importCopyLabel,
+	})
+	if err != nil {
+		return "", err
+	}
+	switch strings.ToLower(strings.TrimSpace(selected)) {
+	case strings.ToLower(importInPlaceLabel), "no":
+		return ImportModeInPlace, nil
+	default:
+		return ImportModeCopy, nil
+	}
+}
+
+// StartIngestInPlace is StartIngest for "Import from folder…" with Upload in
+// place chosen: the agent uploads the folder's files from where they are,
+// writing nothing under the local edit root. Upload mode only; the agent
+// refuses it otherwise.
+func (a *App) StartIngestInPlace(cardPath string) (string, error) {
+	reqBody, err := json.Marshal(struct {
+		CardPath string `json:"cardPath"`
+		InPlace  bool   `json:"inPlace"`
+	}{CardPath: cardPath, InPlace: true})
+	if err != nil {
+		return "", err
+	}
+	body, err := a.agentRequest(http.MethodPost, "/api/actions/ingest-start", reqBody)
+	if err != nil {
+		return "", err
+	}
+	return string(body), nil
 }
 
 // idActionRequest mirrors internal/tray/statusapi.go's own request shape of
