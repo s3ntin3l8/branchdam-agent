@@ -222,6 +222,24 @@ const zeroBytesTile = ingestTile({
 assert.strictEqual(zeroBytesTile.main, "Importing…");
 assert.strictEqual(zeroBytesTile.sub, "/Volumes/CARD_A");
 assert.deepStrictEqual(zeroBytesTile.progress, { value: 512, max: 1024 });
+
+// 5. Hold reasons: storage-full, unreachable and metered parts are counted
+// apart; the remaining metered count is the total minus the other two.
+renderIngest({
+  busy: false,
+  lastIngest: {
+    startedAt: "2026-12-08T10:00:00Z",
+    deferred: 6, deferredUnreachable: 1, deferredStorageFull: 2,
+    queued: 7, queuedUnreachable: 1, queuedStorageFull: 3,
+  },
+});
+const held = ingestEl.innerHTML;
+assert.ok(held.includes("Server storage full"), held);
+assert.ok(held.includes("2 on card -- not ejected; re-insert it once the server has room"), held);
+assert.ok(held.includes("3 on card -- not ejected"), held); // deferred metered: 6 - 1 - 2
+assert.ok(held.includes("3 queued — server storage full"), held);
+assert.ok(held.includes("1 queued — server unreachable"), held);
+assert.ok(held.includes("3 waiting for an unmetered connection"), held); // queued metered: 7 - 1 - 3
 `)
 	cmd := nodeScriptCmd(t, node, b.String())
 	if out, err := cmd.CombinedOutput(); err != nil {

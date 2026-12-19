@@ -266,3 +266,33 @@ func TestDrainFullDefaultDiskStillSendsRowsForAnotherLocation(t *testing.T) {
 		t.Fatalf("stats = %+v, err = %v, want the row for location 7 uploaded", stats, err)
 	}
 }
+
+// TestDrainFullDefaultDiskHoldsRowsNamingThatLocation: a queued row whose
+// location equals the handshake's ingestTarget location is held like a
+// default-target row.
+func TestDrainFullDefaultDiskHoldsRowsNamingThatLocation(t *testing.T) {
+	dir := t.TempDir()
+	card, localRoot := filepath.Join(dir, "card"), filepath.Join(dir, "local")
+	writeUploadCardFile(t, card, "IMG_0001.JPG", "first bytes", time.Time{})
+	srv := &flakyUploadServer{down: true}
+	client := startFlakyServer(t, srv)
+	store, _ := openUploadQueue(t)
+	e := newUploadEngine(client, localRoot)
+	e.Queue = store
+	e.Ingest.UploadTargetLocationID = 3
+	ingestOne(t, e, card)
+	srv.set(func(s *flakyUploadServer) { s.down, s.accept = false, 1<<20 })
+	before := srv.count()
+
+	full := &drainHandshake{Client: client, target: &branchdam.IngestTarget{StorageLocationID: 3, FreeBytes: ServerSpaceMargin, TotalBytes: 1 << 40}}
+	stats, err := Drain(context.Background(), full, store, "agent-1", nil)
+	if err != nil || !stats.StorageFull || stats.UploadsDone != 0 {
+		t.Fatalf("stats = %+v, err = %v, want the row held", stats, err)
+	}
+	if srv.count() != before {
+		t.Errorf("an upload was attempted for a row on the full location")
+	}
+	if rows, err := store.Pending(context.Background()); err != nil || len(rows) != 1 {
+		t.Fatalf("pending = %d, err = %v, want the row still pending", len(rows), err)
+	}
+}
