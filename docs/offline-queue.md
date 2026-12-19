@@ -474,7 +474,7 @@ uploads the rows and moves each copy to the server's `relativePath`.
 
 Upload mode has no `EVENT_NODE_CREATED` to persist -- the server registers the node inside the
 upload request -- so an `UPLOAD` row has a different shape from the three-step rows above. It has
-one step, `upload_status` (`PENDING` → `DONE` \| `FAILED`); `node_created`, `archive_copy` and
+one step, `upload_status` (`PENDING` → `DONE` \| `FAILED` \| `TRASHED_ON_SERVER`; the last is terminal: the server answered `DEDUPLICATED` with `lifecycleState: TRASHED`, so the file is kept locally, never retried or pruned, and a later live upload of the same file moves the row to `DONE`); `node_created`, `archive_copy` and
 `rebase` are `SKIPPED` from insert (the server writes the archive copy during the upload).
 
 - **Key.** `node_uuid` stays `NOT NULL UNIQUE`: an `UPLOAD` row gets a client-minted UUID that is

@@ -545,9 +545,11 @@ type ingestActionResult struct {
 	Submitted int       `json:"submitted"`
 	Resumed   int       `json:"resumed"`
 	Skipped   int       `json:"skipped"`
-	Failed    int       `json:"failed"`
-	Deferred  int       `json:"deferred"`
-	Queued    int       `json:"queued"`
+	// TrashedOnServer: see IngestSummary.
+	TrashedOnServer int `json:"trashedOnServer"`
+	Failed          int `json:"failed"`
+	Deferred        int `json:"deferred"`
+	Queued          int `json:"queued"`
 	// QueuedUnreachable / DeferredUnreachable: see IngestSummary.
 	QueuedUnreachable   int    `json:"queuedUnreachable"`
 	DeferredUnreachable int    `json:"deferredUnreachable"`
@@ -563,6 +565,7 @@ func newIngestActionResult(sum IngestSummary) ingestActionResult {
 		Submitted:           sum.Submitted,
 		Resumed:             sum.Resumed,
 		Skipped:             sum.Skipped,
+		TrashedOnServer:     sum.TrashedOnServer,
 		Failed:              sum.Failed,
 		Deferred:            sum.Deferred,
 		Queued:              sum.Queued,

@@ -135,6 +135,9 @@ func runDrainPass(w io.Writer, client *branchdam.Client, store *queue.Store, age
 	if stats.UploadsDone > 0 || stats.UploadsFailed > 0 {
 		_, _ = fmt.Fprintf(w, "queued uploads done: %d, permanently failed: %d\n", stats.UploadsDone, stats.UploadsFailed)
 	}
+	if stats.UploadsTrashed > 0 {
+		_, _ = fmt.Fprintf(w, "queued uploads trashed on server: %d (the server holds them only in the trash; restore them there to bring them back)\n", stats.UploadsTrashed)
+	}
 	if stats.UploadsFailed > 0 {
 		_, _ = fmt.Fprintln(w, "one or more queued uploads hit a permanent failure (a local copy changed or gone since it was queued, a refused hash, or a fatal server answer) -- see queue.db's upload_last_error column; fix the cause, then run queue-drain -retry-failed")
 	}

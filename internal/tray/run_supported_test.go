@@ -45,6 +45,17 @@ func TestSummarizeShowsQueuedUploads(t *testing.T) {
 	}
 }
 
+func TestSummarizeShowsTrashedOnServer(t *testing.T) {
+	st := Status{LastIngest: &IngestSummary{StartedAt: time.Now(), TrashedOnServer: 2}}
+	if got := summarize(st); !strings.Contains(got, "0 ok, 2 trashed on server, 0 skipped, 0 failed") {
+		t.Errorf("summarize() = %q, want the trashed segment on an all-trashed run", got)
+	}
+	st.LastIngest.TrashedOnServer = 0
+	if got := summarize(st); strings.Contains(got, "trashed") {
+		t.Errorf("summarize() = %q, want no trashed part when none are trashed", got)
+	}
+}
+
 func TestSummarizeBusyShowsRunProgressFiles(t *testing.T) {
 	st := Status{
 		Busy:     true,

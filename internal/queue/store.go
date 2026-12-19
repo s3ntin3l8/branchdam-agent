@@ -71,6 +71,15 @@ const (
 	// resetting one requires a manual UPDATE of queue.db after the
 	// operator has fixed the cause.
 	StatusFailed = "FAILED"
+	// StatusTrashedOnServer applies to upload_status only: the server
+	// answered the upload DEDUPLICATED with lifecycleState TRASHED, i.e. its
+	// only match is a trashed node. It is terminal like DONE -- Drain never
+	// retries it, a card re-insert never re-offers it, and it is neither a
+	// failure nor an upload. The row keeps the trashed node's UUID in
+	// server_node_uuid. No schema change: upload_status is free-form TEXT,
+	// and an older binary reading the value sees a status it does not treat
+	// as PENDING, so it leaves the row alone.
+	StatusTrashedOnServer = "TRASHED_ON_SERVER"
 )
 
 // Kind distinguishes a full media pipeline row (node_created + archive_copy
@@ -581,6 +590,10 @@ type Counts struct {
 	// Done counts rows that genuinely completed: archive copy done and
 	// rebase done or skipped -- explicitly NOT failed.
 	Done int
+	// TrashedOnServer counts UPLOAD rows the server answered with a trashed
+	// node (upload_status = TRASHED_ON_SERVER). They are terminal and not
+	// failures, and are counted apart from Done (uploaded or deduplicated).
+	TrashedOnServer int
 	// PendingBytes sums SizeBytes over AwaitingUpload rows -- the backlog
 	// still waiting to be copied to the archive, in bytes.
 	PendingBytes int64
@@ -602,12 +615,13 @@ SELECT
 	COALESCE(SUM(CASE WHEN archive_copy_status = 'PENDING' OR upload_status = 'PENDING' THEN 1 ELSE 0 END), 0),
 	COALESCE(SUM(CASE WHEN archive_copy_status = 'DONE' AND NOT (`+terminalSQL+`) THEN 1 ELSE 0 END), 0),
 	COALESCE(SUM(CASE WHEN `+failedSQL+` THEN 1 ELSE 0 END), 0),
-	COALESCE(SUM(CASE WHEN (`+terminalSQL+`) AND NOT `+failedSQL+` THEN 1 ELSE 0 END), 0),
+	COALESCE(SUM(CASE WHEN (`+terminalSQL+`) AND NOT `+failedSQL+` AND upload_status <> 'TRASHED_ON_SERVER' THEN 1 ELSE 0 END), 0),
+	COALESCE(SUM(CASE WHEN upload_status = 'TRASHED_ON_SERVER' THEN 1 ELSE 0 END), 0),
 	COALESCE(SUM(CASE WHEN archive_copy_status = 'PENDING' OR upload_status = 'PENDING' THEN size_bytes ELSE 0 END), 0)
 FROM queue_nodes`)
 
 	var c Counts
-	if err := row.Scan(&c.AwaitingUpload, &c.AwaitingRebase, &c.Failed, &c.Done, &c.PendingBytes); err != nil {
+	if err := row.Scan(&c.AwaitingUpload, &c.AwaitingRebase, &c.Failed, &c.Done, &c.TrashedOnServer, &c.PendingBytes); err != nil {
 		return Counts{}, fmt.Errorf("queue: counts: %w", err)
 	}
 	return c, nil
@@ -747,14 +761,34 @@ func (s *Store) MarkUploadDone(ctx context.Context, nodeUUID, serverNodeUUID, se
 	res, err := s.db.ExecContext(ctx,
 		`UPDATE queue_nodes SET upload_status = ?, server_node_uuid = ?, server_relative_path = ?, local_path = ?, upload_last_error = '',
 	upload_resume_url = ''
-WHERE node_uuid = ? AND upload_status IN (?, ?)`,
-		StatusDone, serverNodeUUID, serverRelativePath, localPath, nodeUUID, StatusPending, StatusFailed)
+WHERE node_uuid = ? AND upload_status IN (?, ?, ?)`,
+		StatusDone, serverNodeUUID, serverRelativePath, localPath, nodeUUID, StatusPending, StatusFailed, StatusTrashedOnServer)
 	if err != nil {
 		return false, fmt.Errorf("queue: mark upload done for %s: %w", nodeUUID, err)
 	}
 	n, err := res.RowsAffected()
 	if err != nil {
 		return false, fmt.Errorf("queue: mark upload done for %s: rows affected: %w", nodeUUID, err)
+	}
+	return n > 0, nil
+}
+
+// MarkUploadTrashedOnServer records that the server holds this upload's
+// content only in a trashed node (nodeUUID of that node in serverNodeUUID):
+// the row ends in the terminal StatusTrashedOnServer, with the local copy
+// left where it is. Like MarkUploadDone it is a compare-and-set on an
+// unfinished upload (PENDING, or FAILED) and reports whether it applied.
+func (s *Store) MarkUploadTrashedOnServer(ctx context.Context, nodeUUID, serverNodeUUID string) (bool, error) {
+	res, err := s.db.ExecContext(ctx,
+		`UPDATE queue_nodes SET upload_status = ?, server_node_uuid = ?, upload_last_error = '', upload_resume_url = ''
+WHERE node_uuid = ? AND upload_status IN (?, ?)`,
+		StatusTrashedOnServer, serverNodeUUID, nodeUUID, StatusPending, StatusFailed)
+	if err != nil {
+		return false, fmt.Errorf("queue: mark upload trashed on server for %s: %w", nodeUUID, err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("queue: mark upload trashed on server for %s: rows affected: %w", nodeUUID, err)
 	}
 	return n > 0, nil
 }
@@ -820,20 +854,29 @@ func (s *Store) PendingUploadByLocalPath(ctx context.Context, localPath string) 
 	return s.uploadRowBy(ctx, "local_path "+localPath, "local_path = ?", []any{localPath}, StatusPending)
 }
 
-// UnfinishedUploadByLocalPath is PendingUploadByLocalPath that also matches a
-// FAILED row: a card re-insert that uploads the file itself closes either.
-func (s *Store) UnfinishedUploadByLocalPath(ctx context.Context, localPath string) (Record, bool, error) {
-	return s.uploadRowBy(ctx, "local_path "+localPath, "local_path = ?", []any{localPath}, StatusPending, StatusFailed)
+// TrashedUploadByLocalPath returns the OriginUpload row the server answered
+// as trashed (TRASHED_ON_SERVER) whose local copy is at localPath, or
+// ok=false. Ingest uses it so a re-insert never queues the same copy again.
+func (s *Store) TrashedUploadByLocalPath(ctx context.Context, localPath string) (Record, bool, error) {
+	return s.uploadRowBy(ctx, "local_path "+localPath, "local_path = ?", []any{localPath}, StatusTrashedOnServer)
 }
 
-// UnfinishedUploadBySource returns the OriginUpload row, PENDING or FAILED,
-// that was queued for the card file at sourcePath with content fullHash
+// UnfinishedUploadByLocalPath is PendingUploadByLocalPath that also matches a
+// FAILED or TRASHED_ON_SERVER row: a card re-insert that uploads the file
+// itself closes any of them. A caller that treats the match as FAILED must
+// check the row's UploadStatus.
+func (s *Store) UnfinishedUploadByLocalPath(ctx context.Context, localPath string) (Record, bool, error) {
+	return s.uploadRowBy(ctx, "local_path "+localPath, "local_path = ?", []any{localPath}, StatusPending, StatusFailed, StatusTrashedOnServer)
+}
+
+// UnfinishedUploadBySource returns the OriginUpload row, PENDING, FAILED or
+// TRASHED_ON_SERVER, that was queued for the card file at sourcePath with content fullHash
 // (BLAKE3, case-insensitive), or ok=false. A card re-insert that uploads the
 // file itself uses it to find the row it just made redundant, whether or not
 // it moved the deferred copy -- and a FAILED row too, which otherwise would
 // stay in the failed list forever, its copy uploaded but nothing to dismiss.
 func (s *Store) UnfinishedUploadBySource(ctx context.Context, sourcePath, fullHash string) (Record, bool, error) {
-	return s.uploadRowBy(ctx, "source_path "+sourcePath, "source_path = ? AND full_hash = ? COLLATE NOCASE", []any{sourcePath, fullHash}, StatusPending, StatusFailed)
+	return s.uploadRowBy(ctx, "source_path "+sourcePath, "source_path = ? AND full_hash = ? COLLATE NOCASE", []any{sourcePath, fullHash}, StatusPending, StatusFailed, StatusTrashedOnServer)
 }
 
 // SetUploadLocalPath corrects the local_path of an UPLOAD row after a move

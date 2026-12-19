@@ -120,6 +120,6 @@ func readOnlyTool(name, description string) *sdkmcp.Tool {
 }
 
 func countSummary(c queue.Counts) string {
-	return fmt.Sprintf("%d awaiting upload, %d awaiting rebase, %d failed, %d done",
-		c.AwaitingUpload, c.AwaitingRebase, c.Failed, c.Done)
+	return fmt.Sprintf("%d awaiting upload, %d awaiting rebase, %d failed, %d done, %d trashed on server",
+		c.AwaitingUpload, c.AwaitingRebase, c.Failed, c.Done, c.TrashedOnServer)
 }

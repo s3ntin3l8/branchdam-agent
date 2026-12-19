@@ -315,6 +315,9 @@ func (c *Client) TusPatch(ctx context.Context, uploadURL string, body io.Reader,
 		Status:       resp.Header.Get("X-Upload-Status"),
 		Blake3Hash:   resp.Header.Get("X-Blake3-Hash"),
 		BytesWritten: remaining,
+		// X-Lifecycle-State: TRASHED marks a DEDUPLICATED answer whose
+		// only match is a trashed node.
+		LifecycleState: resp.Header.Get("X-Lifecycle-State"),
 	}
 	if out.NodeUUID == "" {
 		return nil, ErrTusResultUnknown

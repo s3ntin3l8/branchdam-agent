@@ -17,7 +17,11 @@ type QueueCounts struct {
 	AwaitingRebase int
 	Failed         int
 	Done           int
-	PendingBytes   int64
+	// TrashedOnServer mirrors queue.Counts.TrashedOnServer: uploads the
+	// server refused because its only match is a trashed node. Counted
+	// apart from Done.
+	TrashedOnServer int
+	PendingBytes    int64
 }
 
 // Pending is the total row count still needing some action -- mirrors
@@ -68,8 +72,11 @@ type DrainSummary struct {
 	// permanent failure this pass.
 	UploadsDone   int
 	UploadsFailed int
-	Remaining     int
-	Err           error
+	// UploadsTrashed counts queued uploads the server answered with a
+	// trashed node this pass (terminal, not a failure).
+	UploadsTrashed int
+	Remaining      int
+	Err            error
 }
 
 // MarshalJSON renders Err as a string -- see

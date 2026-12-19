@@ -88,7 +88,11 @@ type DrainStats struct {
 	// server answer).
 	UploadsDone   int
 	UploadsFailed int
-	Remaining     int // rows still not Done() after this pass
+	// UploadsTrashed counts queued uploads the server answered DEDUPLICATED
+	// with lifecycleState TRASHED this pass: terminal (trashed_on_server),
+	// never retried, not a failure.
+	UploadsTrashed int
+	Remaining      int // rows still not Done() after this pass
 	// RowsCollected counts finished rows deleted by this pass's queue GC
 	// sweep (queue.Store.CollectGarbageIfDue) -- 0 on most passes.
 	RowsCollected int

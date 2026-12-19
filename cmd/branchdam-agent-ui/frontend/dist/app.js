@@ -536,6 +536,7 @@ function renderIngest(status, nowMs = Date.now()) {
         ["Started", fmtTime(last.startedAt) ?? "—"],
         ["Submitted / Skipped / Failed", `${last.submitted ?? 0} / ${last.skipped ?? 0} / ${last.failed ?? 0}`],
       ];
+      if (last.trashedOnServer) rows.push(["Trashed on server (not offered)", `${last.trashedOnServer}`]);
       if (last.resumed) rows.push(["Resumed from earlier run", `${last.resumed ?? 0}`]);
       if (last.duplicates) rows.push(["Duplicate filenames", last.duplicates]);
       // One row per hold reason (ingest.HoldReason): a metered connection
@@ -722,6 +723,7 @@ function renderQueue(status, settings) {
     ["Confirming archive", c.AwaitingRebase ?? 0],
     ["Failed", c.Failed ?? 0],
     ["Done", c.Done ?? 0],
+    ["Trashed on server", c.TrashedOnServer ?? 0],
     ["Still to upload", fmtBytes(c.PendingBytes)],
   ];
   if (q.Err) rows.push(["Error", raw(pill(q.Err, "bad"))]);
@@ -1370,7 +1372,7 @@ function ingestTile(status, nowMs = Date.now()) {
     return {
       title: "Ingest",
       main: `${li.submitted ?? 0} imported`,
-      sub: [li.resumed ? `${li.resumed} resumed` : null, li.skipped ? `${li.skipped} skipped` : null, li.failed ? `${li.failed} failed` : null, li.queued ? `${li.queued} queued for upload` : null, li.deferred ? `${li.deferred} deferred` : null, fmtTime(li.startedAt)]
+      sub: [li.resumed ? `${li.resumed} resumed` : null, li.skipped ? `${li.skipped} skipped` : null, li.trashedOnServer ? `${li.trashedOnServer} trashed on server` : null, li.failed ? `${li.failed} failed` : null, li.queued ? `${li.queued} queued for upload` : null, li.deferred ? `${li.deferred} deferred` : null, fmtTime(li.startedAt)]
         .filter(Boolean)
         .join(" · "),
     };

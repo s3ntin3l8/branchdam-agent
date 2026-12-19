@@ -807,6 +807,9 @@ func summarize(st Status) string {
 	if li.Queued > 0 {
 		queued = fmt.Sprintf(", %d queued", li.Queued)
 	}
+	if li.TrashedOnServer > 0 {
+		queued += fmt.Sprintf(", %d trashed on server", li.TrashedOnServer)
+	}
 	return fmt.Sprintf("last ingest %s ago: %d ok%s, %d skipped, %d failed",
 		time.Since(li.StartedAt).Round(time.Second), li.Submitted, queued, li.Skipped, li.Failed)
 }

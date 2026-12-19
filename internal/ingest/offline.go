@@ -391,7 +391,10 @@ func (e *Engine) ingestFileOffline(ctx context.Context, srcPath string, master *
 	// before the queue row: the deferred cleanup removes the temp copy,
 	// the only file this path wrote, and nothing is queued.
 	if !fr.IsSidecar {
-		if skip, existingUUID, skipReason := e.checkContentDedup(ctx, srcPath, writeRes, "", config.DefaultOfflinePreflightTimeoutSecs, dedup); skip {
+		// A trashed answer is ignored here (isTrashed): an offline ingest
+		// queues its archive copy and registration for the drain, so it
+		// proceeds as before.
+		if skip, existingUUID, skipReason, isTrashed := e.checkContentDedup(ctx, srcPath, writeRes, "", config.DefaultOfflinePreflightTimeoutSecs, dedup); skip && !isTrashed {
 			fr.Skipped = true
 			fr.SkipReason = skipReason
 			fr.ExistingNodeUUID = existingUUID

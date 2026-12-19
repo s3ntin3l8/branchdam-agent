@@ -75,6 +75,23 @@ func (e *Engine) queueDeferredUpload(ctx context.Context, fr FileResult, it uplo
 		return fr
 	}
 
+	// A row the server answered as trashed already owns this copy, and its
+	// answer stands: queueing the copy again would offer it again. It counts
+	// only while the copy still matches the size and mtime recorded for it,
+	// so the recorded BLAKE3 still describes these bytes.
+	if trashed, found, err := e.Queue.TrashedUploadByLocalPath(durable, fr.LocalPath); err != nil {
+		slog.Warn("upload: could not look up a trashed-on-server upload for this copy; leaving the file deferred", "path", fr.LocalPath, "err", err)
+		return fr
+	} else if found && info.Size() == trashed.SizeBytes && info.ModTime().Unix() == trashed.MtimeUnix {
+		slog.Info("upload: the server holds this file only in the trash; not queueing it again", "path", fr.LocalPath, "node", trashed.NodeUUID)
+		fr.Deferred = false
+		fr.Skipped = true
+		fr.SkipReason = trashedOnServerReason
+		fr.ExistingNodeUUID = trashed.ServerNodeUUID
+		fr.TrashedOnServer = true
+		return fr
+	}
+
 	// A row Drain gave up on (FAILED) already owns this copy: queueing a
 	// second row on the same path would leave the stale one in the failed
 	// list for good, and once the new row's upload moves the copy the old
@@ -83,6 +100,12 @@ func (e *Engine) queueDeferredUpload(ctx context.Context, fr FileResult, it uplo
 	// BLAKE3 still describes these bytes; otherwise the file stays Deferred.
 	if failed, found, err := e.Queue.UnfinishedUploadByLocalPath(durable, fr.LocalPath); err != nil {
 		slog.Warn("upload: could not look up a failed upload for this copy; leaving the file deferred", "path", fr.LocalPath, "err", err)
+		return fr
+	} else if found && failed.UploadStatus == queue.StatusTrashedOnServer {
+		// Only reachable when the copy no longer matches the size/mtime
+		// recorded for the trashed answer: that answer no longer describes
+		// these bytes, and Drain never visits the row, so leave it deferred.
+		slog.Warn("upload: a trashed-on-server row owns this copy but its size or mtime no longer matches; leaving the file deferred", "path", fr.LocalPath, "node", failed.NodeUUID)
 		return fr
 	} else if found { // PENDING returned above, so this one is FAILED
 		if info.Size() != failed.SizeBytes || info.ModTime().Unix() != failed.MtimeUnix {
@@ -238,6 +261,31 @@ func (e *Engine) reconcileQueuedUpload(ctx context.Context, it uploadItem, w Wri
 	}
 }
 
+// reconcileTrashedUpload closes the queue row of an earlier deferral whose
+// file a card re-insert just offered and the server answered as trashed:
+// without it Drain would offer the same bytes again. Best-effort, like
+// reconcileQueuedUpload.
+func (e *Engine) reconcileTrashedUpload(ctx context.Context, it uploadItem, w WriteResult, resp *branchdam.UploadResponse) {
+	if e.Queue == nil {
+		return
+	}
+	durable := context.WithoutCancel(ctx)
+	rec, found, err := e.Queue.UnfinishedUploadBySource(durable, it.srcPath, w.FullHash)
+	if err != nil {
+		slog.Warn("upload: could not look up the queued upload the server answered as trashed", "path", it.srcPath, "err", err)
+		return
+	}
+	if !found {
+		return
+	}
+	if rec.UploadResumeURL != "" && e.Uploader != nil {
+		tusAbandon(durable, e.Uploader, rec.UploadResumeURL)
+	}
+	if _, err := e.Queue.MarkUploadTrashedOnServer(durable, rec.NodeUUID, resp.NodeUUID); err != nil {
+		slog.Warn("upload: could not mark the queued upload trashed on the server", "path", it.srcPath, "node", rec.NodeUUID, "err", err)
+	}
+}
+
 // uploadDrainer is what Drain's upload phase needs from the client: the
 // same Upload and tus calls the engine's upload mode makes. Drain discovers it with a
 // type assertion (like NewEngine) so a client without it -- a test fake --
@@ -366,6 +414,11 @@ func drainUploadOne(uctx context.Context, up uploadDrainer, store *queue.Store, 
 		case master.UploadStatus == queue.StatusFailed:
 			fail("master upload failed: " + master.UploadLastError)
 			return
+		case master.UploadStatus == queue.StatusTrashedOnServer:
+			// The master is only in the server's trash: a sidecar uploaded
+			// alone would create a live node detached from it. Hold it too.
+			finishTrashedUpload(durable, store, r, &branchdam.UploadResponse{NodeUUID: master.ServerNodeUUID}, stats)
+			return
 		case master.UploadStatus == queue.StatusDone:
 			name = sidecarNameFromMaster(master.ServerRelativePath, r.SidecarTail, r.SidecarByName, name)
 		}
@@ -415,6 +468,10 @@ func drainUploadOne(uctx context.Context, up uploadDrainer, store *queue.Store, 
 		// resumes instead -- the server already has part of it.
 		if r.UploadResumeURL == "" {
 			if hit := tusPreScreen(uctx, ts.checker, ts.preflight, &ts.dedup, r.LocalPath, r.FullHash); hit != nil {
+				if hit.TrashedOnServer() {
+					finishTrashedUpload(durable, store, r, hit, stats)
+					return
+				}
 				// A hit sends no bytes, so the server's check of the
 				// BLAKE3 never runs, and the size/mtime tripwire above
 				// misses a same-size rewrite. Re-hash the copy before
@@ -441,6 +498,10 @@ func drainUploadOne(uctx context.Context, up uploadDrainer, store *queue.Store, 
 		resp, err := drainTusUpload(uctx, up, store, r, opts, ts, onBytes, onVerify)
 		switch {
 		case err == nil:
+			if resp.TrashedOnServer() {
+				finishTrashedUpload(durable, store, r, resp, stats)
+				return false
+			}
 			if strings.EqualFold(resp.Status, "DEDUPLICATED") && !verifyDeduplicatedQueuedCopy(uctx, durable, store, r, onVerify, fail, attempt) {
 				return false
 			}
@@ -503,11 +564,35 @@ func drainUploadOne(uctx context.Context, up uploadDrainer, store *queue.Store, 
 		}
 		return handleDrainUploadErr(err, fail, attempt)
 	}
+	if resp.TrashedOnServer() {
+		finishTrashedUpload(durable, store, r, resp, stats)
+		return false
+	}
 	if strings.EqualFold(resp.Status, "DEDUPLICATED") && !verifyDeduplicatedQueuedCopy(uctx, durable, store, r, onVerify, fail, attempt) {
 		return false
 	}
 	finishDrainedUpload(durable, store, r, resp, stats, fail)
 	return false
+}
+
+// finishTrashedUpload ends a queued upload the server answered DEDUPLICATED
+// with lifecycleState TRASHED: the row becomes the terminal
+// trashed_on_server, keeping the trashed node's UUID. It is not retried, not
+// a failure, and the local copy is neither verified against the answer (no
+// node of ours was created) nor moved to a server path -- it stays where it
+// is, and prune never touches an upload row's copy. A row a card re-insert
+// closed meanwhile is left alone (the compare-and-set).
+func finishTrashedUpload(durable context.Context, store *queue.Store, r queue.Record, resp *branchdam.UploadResponse, stats *DrainStats) {
+	applied, err := store.MarkUploadTrashedOnServer(durable, r.NodeUUID, resp.NodeUUID)
+	switch {
+	case err != nil:
+		slog.Warn("drain: the server holds this file only in the trash, but the row could not be marked; the next pass asks again", "node", r.NodeUUID, "err", err)
+	case !applied:
+		slog.Info("drain: a queued upload was closed by someone else while it was answered as trashed; leaving it", "node", r.NodeUUID)
+	default:
+		stats.UploadsTrashed++
+		slog.Info("drain: the server holds this file only in the trash; not uploading it", "node", r.NodeUUID, "path", r.LocalPath, "serverNode", resp.NodeUUID)
+	}
 }
 
 // verifyDeduplicatedQueuedCopy re-hashes r's local copy when the server
