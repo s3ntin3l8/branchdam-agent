@@ -316,7 +316,8 @@ func TestInPlaceUploadsSymlinkedSource(t *testing.T) {
 		}
 	}
 	mt := time.Date(2025, 5, 4, 12, 0, 0, 0, time.UTC)
-	writeUploadCardFile(t, elsewhere, "REAL_0001.JPG", "bytes much longer than the link target path is", mt)
+	target := []byte("bytes much longer than the link target path is")
+	writeUploadCardFile(t, elsewhere, "REAL_0001.JPG", string(target), mt)
 	writeUploadCardFile(t, card, "placeholder.JPG", "x", mt)
 	link := filepath.Join(card, "IMG_0001.JPG")
 	if err := os.Symlink(filepath.Join(elsewhere, "REAL_0001.JPG"), link); err != nil {
@@ -327,9 +328,32 @@ func TestInPlaceUploadsSymlinkedSource(t *testing.T) {
 	if err != nil {
 		t.Fatalf("IngestCard: %v", err)
 	}
+	if len(res.Files) != 2 {
+		t.Fatalf("files = %d, want 2", len(res.Files))
+	}
+	seen := map[string]bool{}
 	for _, f := range res.Files {
+		seen[filepath.Base(f.SourcePath)] = true
 		if f.Err != nil {
 			t.Errorf("%s: %v", f.SourcePath, f.Err)
 		}
+	}
+	for _, n := range []string{"IMG_0001.JPG", "placeholder.JPG"} {
+		if !seen[n] {
+			t.Errorf("no result for %s: %v", n, seen)
+		}
+	}
+	found := false
+	for i, c := range u.calls {
+		if c.Filename != "IMG_0001.JPG" {
+			continue
+		}
+		found = true
+		if want := blake3Bytes(target); c.Blake3Hash != want || string(u.bodies[i]) != string(target) {
+			t.Errorf("symlinked upload hash %s body %q, want target bytes with hash %s", c.Blake3Hash, u.bodies[i], want)
+		}
+	}
+	if !found {
+		t.Errorf("IMG_0001.JPG was not uploaded: %+v", u.calls)
 	}
 }
