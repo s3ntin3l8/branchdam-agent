@@ -67,7 +67,11 @@ type IngestSummary struct {
 	// read as fresh imports. Always 0 for an online ingest.
 	Resumed int `json:"resumed"`
 	Skipped int `json:"skipped"`
-	Failed  int `json:"failed"`
+	// TrashedOnServer counts files the server holds only in its trash
+	// (ingest.FileResult.TrashedOnServer): not offered, local copy kept.
+	// Counted apart from Skipped, Submitted and Queued.
+	TrashedOnServer int `json:"trashedOnServer"`
+	Failed          int `json:"failed"`
 	// Duplicates counts Finder copy names across all outcomes.
 	Duplicates int `json:"duplicates"`
 	// Deferred counts files whose local copy landed but whose upload was
@@ -1277,6 +1281,8 @@ func (r *Runner) triggerIngest(ctx context.Context, cardPath string, isDetection
 				if f.HoldReason == ingest.HoldUnreachable {
 					summary.DeferredUnreachable++
 				}
+			case f.TrashedOnServer:
+				summary.TrashedOnServer++
 			case f.Skipped:
 				summary.Skipped++
 			default:

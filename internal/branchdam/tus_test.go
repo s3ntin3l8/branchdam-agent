@@ -789,3 +789,34 @@ func TestTusMetadataStorageLocation(t *testing.T) {
 		t.Errorf("metadata %q names a target when none is set", without)
 	}
 }
+
+func TestTusCompletionDecodesLifecycleState(t *testing.T) {
+	for _, tc := range []struct {
+		state       string
+		wantTrashed bool
+	}{{"TRASHED", true}, {"ACTIVE", false}, {"", false}} {
+		t.Run("X-Lifecycle-State="+tc.state, func(t *testing.T) {
+			ts, srv := newTusServer(t)
+			ts.completion = func(_ *tusUpload, h http.Header) {
+				h.Set("X-Upload-Status", "DEDUPLICATED")
+				if tc.state != "" {
+					h.Set("X-Lifecycle-State", tc.state)
+				}
+			}
+			c := New(srv.URL, "k")
+			data := randomBytes(1 << 10)
+			opts := UploadOptions{Filename: "a.jpg", Blake3Hash: tusTestBlake3, SizeBytes: int64(len(data))}
+			url, err := c.TusCreate(context.Background(), int64(len(data)), opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			res, err := c.TusPatch(context.Background(), url, bytes.NewReader(data), 0, int64(len(data)), opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res.LifecycleState != tc.state || res.TrashedOnServer() != tc.wantTrashed {
+				t.Errorf("res = %+v, trashed = %v, want state %q trashed %v", res, res.TrashedOnServer(), tc.state, tc.wantTrashed)
+			}
+		})
+	}
+}

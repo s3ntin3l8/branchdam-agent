@@ -70,7 +70,11 @@ func tusThreshold(minBytes, size int64) bool {
 // again in full. The full BLAKE3 is already known (computed in flight,
 // invariant 1), so the lookup sends it alone, with no fast-hash pre-screen.
 //
-// A hit is a definitive Found with a node, in a live lifecycle state, whose
+// A trashed answer (trashed=true, found=false, with the trashed node's UUID)
+// is a hit too, returned as DEDUPLICATED with lifecycleState TRASHED: the
+// caller records it as trashed on the server instead of sending the file.
+//
+// Otherwise a hit is a definitive Found with a node, in a live lifecycle state, whose
 // relativePath is safe to place the local copy under; it comes back as the
 // DEDUPLICATED response a single-request upload would have had, for the
 // same placement and queue bookkeeping as a tus completion. PossibleMatch
@@ -99,6 +103,18 @@ func tusPreScreen(ctx context.Context, checker contentChecker, timeout time.Dura
 		slog.Warn("upload: check-content pre-screen failed; uploading over tus (fail-open)", "path", path, "err", err)
 		dedup.noteError(err)
 		return nil
+	}
+	if res.Trashed && !res.Found && res.NodeUUID != "" {
+		// Only a trashed node holds these bytes: answer as the server's own
+		// DEDUPLICATED/TRASHED upload answer would, so nothing is sent and
+		// nothing is placed under the server's path.
+		slog.Info("upload: the server holds this file only in the trash; not sending it", "path", path, "node", res.NodeUUID)
+		return &branchdam.UploadResponse{
+			NodeUUID:       res.NodeUUID,
+			Status:         "DEDUPLICATED",
+			Blake3Hash:     fullHash,
+			LifecycleState: "TRASHED",
+		}
 	}
 	if !res.Found || res.NodeUUID == "" {
 		return nil

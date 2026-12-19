@@ -27,11 +27,12 @@ func (q *queueCountsReader) Counts(ctx context.Context) (tray.QueueCounts, error
 		return tray.QueueCounts{}, err
 	}
 	return tray.QueueCounts{
-		AwaitingUpload: c.AwaitingUpload,
-		AwaitingRebase: c.AwaitingRebase,
-		Failed:         c.Failed,
-		Done:           c.Done,
-		PendingBytes:   c.PendingBytes,
+		AwaitingUpload:  c.AwaitingUpload,
+		AwaitingRebase:  c.AwaitingRebase,
+		Failed:          c.Failed,
+		Done:            c.Done,
+		TrashedOnServer: c.TrashedOnServer,
+		PendingBytes:    c.PendingBytes,
 	}, nil
 }
 
@@ -145,6 +146,7 @@ func (d *queueDrainer) Drain(ctx context.Context) (tray.DrainSummary, error) {
 		RebasesFailed:       stats.RebasesFailed,
 		UploadsDone:         stats.UploadsDone,
 		UploadsFailed:       stats.UploadsFailed,
+		UploadsTrashed:      stats.UploadsTrashed,
 		Remaining:           stats.Remaining,
 	}, err
 }

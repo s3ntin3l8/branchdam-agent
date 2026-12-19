@@ -672,6 +672,20 @@ func TestClientCheckContent(t *testing.T) {
 		}
 	})
 
+	t.Run("trashed match decodes trashed and the node", func(t *testing.T) {
+		_, c := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"found": false, "possibleMatch": false, "trashed": true, "nodeUuid": "018f-trashed"}`))
+		})
+		res, err := c.CheckContent(context.Background(), ContentCheckQuery{FullHash: strings.Repeat("a", 64)})
+		if err != nil {
+			t.Fatalf("CheckContent: %v", err)
+		}
+		if res.Found || res.PossibleMatch || !res.Trashed || res.NodeUUID != "018f-trashed" {
+			t.Errorf("res = %+v, want trashed=true with the node, found=false", res)
+		}
+	})
+
 	t.Run("not found", func(t *testing.T) {
 		_, c := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")

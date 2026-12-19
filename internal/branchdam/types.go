@@ -12,7 +12,10 @@
 // compiler to catch either.
 package branchdam
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"strings"
+)
 
 // ContractVersion pins the specific branchdam commit this client's DTOs were
 // built against, per issue #62's AC ("pin the specific contract version").
@@ -309,6 +312,20 @@ type UploadResponse struct {
 	BytesWritten int64  `json:"bytesWritten"`
 	Blake3Hash   string `json:"blake3Hash"`
 	RelativePath string `json:"relativePath,omitempty"`
+	// LifecycleState is the lifecycle state of the node a DEDUPLICATED
+	// answer names: ACTIVE or HIDDEN for a live match, TRASHED when the
+	// server's only match is a trashed (not yet purged) node -- then
+	// nothing was stored and nothing was restored. Empty from a server
+	// before that answer existed, and on every non-DEDUPLICATED status.
+	// On tus it is the X-Lifecycle-State header.
+	LifecycleState string `json:"lifecycleState,omitempty"`
+}
+
+// TrashedOnServer reports whether the server refused the upload because its
+// only match is a trashed node: a DEDUPLICATED answer with lifecycleState
+// TRASHED. A server without the field never answers true.
+func (r *UploadResponse) TrashedOnServer() bool {
+	return r != nil && strings.EqualFold(r.Status, "DEDUPLICATED") && strings.EqualFold(r.LifecycleState, "TRASHED")
 }
 
 // RebaseRequest is the request body for POST /api/v1/agent/rebase
@@ -400,6 +417,12 @@ type ContentCheckResult struct {
 	FilePath       string `json:"filePath,omitempty"`
 	LifecycleState string `json:"lifecycleState,omitempty"`
 	IndexingStatus string `json:"indexingStatus,omitempty"`
+	// Trashed is true when the full-hash lookup matched only a trashed
+	// (not yet purged) node: Found and PossibleMatch are then false (Found
+	// means a live node only) and NodeUUID names the trashed node. The
+	// content counts as new again once the server purges it. Servers
+	// before it never send it.
+	Trashed bool `json:"trashed,omitempty"`
 	// RelativePath is the found node's path relative to its storage
 	// location root (branchdam#832), set only when Found. Servers before
 	// it never send it.

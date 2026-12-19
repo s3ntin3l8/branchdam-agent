@@ -28,6 +28,9 @@ type drainUploadClient struct {
 	// status, when set, is the answer's status. "DEDUPLICATED" echoes the
 	// sent X-Blake3-Hash, as branchDAM does without hashing the body.
 	status string
+	// lifecycleState, when set, is the answer's lifecycleState (TRASHED on
+	// a DEDUPLICATED answer whose only match is a trashed node).
+	lifecycleState string
 	// blake3Hash, when non-nil, overrides Blake3Hash in the response.
 	blake3Hash *string
 	// slow, when set, makes Upload wait that long before answering and fail
@@ -77,6 +80,7 @@ func (u *drainUploadClient) Upload(ctx context.Context, r io.Reader, opts branch
 	if u.status == "DEDUPLICATED" {
 		resp.BytesWritten, resp.Blake3Hash = 0, opts.Blake3Hash
 	}
+	resp.LifecycleState = u.lifecycleState
 	if u.blake3Hash != nil {
 		resp.Blake3Hash = *u.blake3Hash
 	}

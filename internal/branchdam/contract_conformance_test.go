@@ -58,13 +58,15 @@ func contractCases() map[string]contractCase {
 					"the alias target is informational for this client",
 			},
 		},
-		"check_content_response":    {newDTO: func() any { return &ContentCheckResult{} }},
-		"resolve_snapshot_request":  {newDTO: func() any { return &ResolveSnapshot{} }},
-		"resolve_snapshot_response": {newDTO: func() any { return &ResolveSnapshotResponse{} }},
-		"imports_request":           {newDTO: func() any { return &ImportSnapshot{} }},
-		"telemetry_request":         {newDTO: func() any { return &AgentTelemetryInput{} }},
-		"telemetry_response":        {newDTO: func() any { return &AgentTelemetryOutput{} }},
-		"upload_response":           {newDTO: func() any { return &UploadResponse{} }},
+		"check_content_response":         {newDTO: func() any { return &ContentCheckResult{} }},
+		"check_content_response_trashed": {newDTO: func() any { return &ContentCheckResult{} }},
+		"resolve_snapshot_request":       {newDTO: func() any { return &ResolveSnapshot{} }},
+		"resolve_snapshot_response":      {newDTO: func() any { return &ResolveSnapshotResponse{} }},
+		"imports_request":                {newDTO: func() any { return &ImportSnapshot{} }},
+		"telemetry_request":              {newDTO: func() any { return &AgentTelemetryInput{} }},
+		"telemetry_response":             {newDTO: func() any { return &AgentTelemetryOutput{} }},
+		"upload_response":                {newDTO: func() any { return &UploadResponse{} }},
+		"upload_response_deduplicated":   {newDTO: func() any { return &UploadResponse{} }},
 	}
 }
 

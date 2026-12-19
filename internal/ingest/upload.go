@@ -148,6 +148,9 @@ type cardMaster struct {
 	localDir string
 	deferred bool
 	failed   bool
+	// trashedUUID is the trashed node's UUID when the server answered the
+	// master's upload as trashed (FileResult.TrashedOnServer).
+	trashedUUID string
 	// holdReason is why the master's upload was held back, if it was: its
 	// sidecars are held for the same reason.
 	holdReason HoldReason
@@ -218,6 +221,11 @@ type uploadItem struct {
 	// noQueue keeps a deferral out of queue.db: a sidecar whose master was
 	// deferred without a row must not be uploaded alone, detached from it.
 	noQueue bool
+	// trashedMaster is the trashed server node's UUID when the master this
+	// sidecar follows was answered as trashed on the server: the sidecar is
+	// kept locally next to its master's copy and never uploaded alone,
+	// detached from it.
+	trashedMaster string
 	// pass is the IngestCard pass the item belongs to (its tus latch); nil
 	// means no latch.
 	pass *uploadPass
@@ -280,6 +288,9 @@ func (e *Engine) ingestFileUpload(ctx context.Context, srcPath string, pass *upl
 		queueID:          fr.UploadQueueID,
 		holdReason:       fr.HoldReason,
 	}
+	if fr.TrashedOnServer {
+		m.trashedUUID = fr.ExistingNodeUUID
+	}
 	if fr.LocalPath != "" {
 		m.finalName = filepath.Base(fr.LocalPath)
 		m.localDir = filepath.Dir(fr.LocalPath)
@@ -331,7 +342,12 @@ func (e *Engine) uploadSidecar(ctx context.Context, srcPath string, pass *upload
 		}
 		it.cameraModel = master.cameraModel
 		it.captureTimestamp = master.captureTimestamp
-		if master.deferred || master.queueID != "" {
+		if master.trashedUUID != "" {
+			it.trashedMaster = master.trashedUUID
+			if master.localDir != "" {
+				it.deferredLocalPath = filepath.Join(master.localDir, it.uploadName)
+			}
+		} else if master.deferred || master.queueID != "" {
 			it.forceDefer = true
 			it.holdReason = master.holdReason
 			if master.localDir != "" {
@@ -355,6 +371,9 @@ func (e *Engine) uploadSidecar(ctx context.Context, srcPath string, pass *upload
 // sidecar follows its held master, a pass latched unreachable holds
 // everything, and otherwise the metered gate decides.
 func (e *Engine) uploadFile(ctx context.Context, fr FileResult, it uploadItem) FileResult {
+	if it.trashedMaster != "" {
+		return e.keepTrashedSidecar(ctx, fr, it)
+	}
 	var reason HoldReason
 	switch {
 	case it.forceDefer:
@@ -584,6 +603,9 @@ func (e *Engine) streamUpload(ctx context.Context, fr FileResult, it uploadItem)
 		fr.Err = fmt.Errorf("upload %s: %w", it.srcPath, err)
 		return fr
 	}
+	if upResp.TrashedOnServer() {
+		return e.keepTrashedCopy(ctx, fr, it, tmpPath, upResp)
+	}
 	fr.NodeUUID = upResp.NodeUUID
 	fr.ArchivePath = upResp.RelativePath
 
@@ -635,6 +657,47 @@ func (e *Engine) streamUpload(ctx context.Context, fr FileResult, it uploadItem)
 	if placed {
 		preserveMtimeAt(it.srcPath, localPath, it.info.ModTime())
 	}
+	e.localPHash(ctx, &fr, localPath)
+	return fr
+}
+
+// keepTrashedSidecar keeps a sidecar whose master the server answered as
+// trashed: the card is read once into the local edit tree beside the
+// master's copy, and nothing is sent -- uploaded alone it would create a
+// node detached from its master.
+func (e *Engine) keepTrashedSidecar(ctx context.Context, fr FileResult, it uploadItem) FileResult {
+	plannedLocal := filepath.Join(e.Ingest.LocalEditRoot, RenderPath(e.Ingest.PathTemplate, it.vars))
+	tmpPath := agentTempName(plannedLocal)
+	if err := e.stageLocalCopy(ctx, &fr, it, tmpPath); err != nil {
+		fr.Err = err
+		return fr
+	}
+	return e.keepTrashedCopy(ctx, fr, it, tmpPath, &branchdam.UploadResponse{NodeUUID: it.trashedMaster, Status: "DEDUPLICATED", LifecycleState: "TRASHED"})
+}
+
+// keepTrashedCopy handles an upload the server answered DEDUPLICATED with
+// lifecycleState TRASHED: nothing was stored or restored, so the verified
+// temp copy is kept at the agent's own planned path (never under a server
+// path -- the server created no node), the file is reported skipped as
+// "trashed on server" with the trashed node's UUID, and a queued deferral
+// of the same file is closed as trashed_on_server.
+func (e *Engine) keepTrashedCopy(ctx context.Context, fr FileResult, it uploadItem, tmpPath string, resp *branchdam.UploadResponse) FileResult {
+	localPath, _ := e.resolveDeferredUploadPath(it, tmpPath)
+	placed, err := placeLocalCopy(ctx, tmpPath, localPath, fr.Write.FullHash)
+	removeEmptyUploadDirs(e.Ingest.LocalEditRoot, tmpPath, localPath)
+	e.reconcileTrashedUpload(ctx, it, fr.Write, resp)
+	if err != nil {
+		fr.Err = fmt.Errorf("place local copy of %s (trashed on server as node %s): %w", it.srcPath, resp.NodeUUID, err)
+		return fr
+	}
+	if placed {
+		preserveMtimeAt(it.srcPath, localPath, it.info.ModTime())
+	}
+	fr.LocalPath = localPath
+	fr.Skipped = true
+	fr.SkipReason = trashedOnServerReason
+	fr.ExistingNodeUUID = resp.NodeUUID
+	fr.TrashedOnServer = true
 	e.localPHash(ctx, &fr, localPath)
 	return fr
 }

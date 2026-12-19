@@ -32,6 +32,7 @@ type recordingUploader struct {
 	beforeRead func(opts branchdam.UploadOptions)
 	relPath    func(opts branchdam.UploadOptions) string
 	status     string  // default "UPLOADED"
+	lifecycle  string  // the answer's lifecycleState; "" like an older server
 	blake3Hash *string // when non-nil, overrides Blake3Hash in the response
 	err        error
 }
@@ -62,11 +63,12 @@ func (u *recordingUploader) Upload(_ context.Context, r io.Reader, opts branchda
 		respHash = *u.blake3Hash
 	}
 	return &branchdam.UploadResponse{
-		NodeUUID:     fmt.Sprintf("node-%d", len(u.calls)),
-		Status:       status,
-		BytesWritten: int64(len(body)),
-		Blake3Hash:   respHash,
-		RelativePath: rel,
+		NodeUUID:       fmt.Sprintf("node-%d", len(u.calls)),
+		Status:         status,
+		BytesWritten:   int64(len(body)),
+		Blake3Hash:     respHash,
+		RelativePath:   rel,
+		LifecycleState: u.lifecycle,
 	}, nil
 }
 

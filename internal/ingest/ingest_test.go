@@ -1763,7 +1763,7 @@ func TestCheckContentDedupWarnsOnTheLatchingFailure(t *testing.T) {
 	dedup := &dedupState{}
 	wr := WriteResult{FastHash: "0123456789abcdef", FullHash: strings.Repeat("a", 64), SizeBytes: 10}
 
-	if skip, _, _ := e.checkContentDedup(context.Background(), "/card/A.JPG", wr, "", 5, dedup); skip {
+	if skip, _, _, _ := e.checkContentDedup(context.Background(), "/card/A.JPG", wr, "", 5, dedup); skip {
 		t.Fatal("a failed check must fail open")
 	}
 	if !dedup.unavailable {
@@ -1772,7 +1772,7 @@ func TestCheckContentDedupWarnsOnTheLatchingFailure(t *testing.T) {
 	if !strings.Contains(buf.String(), `"level":"WARN"`) || !strings.Contains(buf.String(), "content check pre-flight failed") {
 		t.Errorf("the latching failure was not logged at WARN:\n%s", buf.String())
 	}
-	if skip, _, _ := e.checkContentDedup(context.Background(), "/card/B.JPG", wr, "", 5, dedup); skip || len(client.checkCalls) != 1 {
+	if skip, _, _, _ := e.checkContentDedup(context.Background(), "/card/B.JPG", wr, "", 5, dedup); skip || len(client.checkCalls) != 1 {
 		t.Errorf("after the latch: skip=%v, calls=%d, want no further request", skip, len(client.checkCalls))
 	}
 }

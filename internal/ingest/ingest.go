@@ -240,8 +240,20 @@ type FileResult struct {
 	// Deferred or with UploadQueueID): a metered connection or an
 	// unreachable server. Empty for every other result.
 	HoldReason HoldReason
-	Err        error
+	// TrashedOnServer is set (alongside Skipped, with SkipReason
+	// trashedOnServerReason and ExistingNodeUUID naming the trashed node)
+	// when the server holds this file's content only in a trashed node: its
+	// upload or registration was not offered. The verified local copy is
+	// kept; the file is not a failure and not a duplicate of a live node.
+	TrashedOnServer bool
+	Err             error
 }
+
+// trashedOnServerReason is the SkipReason of a file the server reports as
+// trashed: nothing was sent and nothing was restored (restoring is done in
+// the server's web UI; once the server purges the node the content counts
+// as new again).
+const trashedOnServerReason = "trashed on server"
 
 // CardResult is one IngestCard call's full outcome.
 type CardResult struct {
@@ -459,6 +471,7 @@ func (e *Engine) ingestFile(ctx context.Context, srcPath string, master *cardMas
 		containerPath = cp
 	}
 
+	var trashedUUID string
 	writeRes, err := DualWrite(srcPath, archivePath, localPath, e.progressOptsPass(ctx, localPath, ProgressPhaseCopying, srcInfo.Size(), rt, 0)...)
 	if err != nil {
 		fr.Err = fmt.Errorf("dual write: %w", err)
@@ -475,7 +488,11 @@ func (e *Engine) ingestFile(ctx context.Context, srcPath string, master *cardMas
 	// containerPath (mapped above, before the copy) is this file's own
 	// archive container path: a match there is the copy just written.
 	if !fr.IsSidecar {
-		if skip, existingUUID, skipReason := e.checkContentDedup(ctx, srcPath, writeRes, containerPath, config.DefaultPreflightTimeoutSecs, dedup); skip {
+		if skip, existingUUID, skipReason, isTrashed := e.checkContentDedup(ctx, srcPath, writeRes, containerPath, config.DefaultPreflightTimeoutSecs, dedup); skip && isTrashed {
+			// Keep both copies (verified below); only the registration
+			// with the server is skipped.
+			trashedUUID = existingUUID
+		} else if skip {
 			// A copy that cannot be removed is a redundant, unregistered
 			// copy nothing will ever clean up (a later run skips it on the
 			// existing node), so say so in the result instead of reporting
@@ -544,6 +561,14 @@ func (e *Engine) ingestFile(ctx context.Context, srcPath string, master *cardMas
 	if fr.IsSidecar {
 		fr.Skipped = true
 		fr.SkipReason = "sidecar file (.xmp/.srt): copied to both destinations, no EVENT_NODE_CREATED submitted"
+		return fr, self
+	}
+
+	if trashedUUID != "" {
+		fr.Skipped = true
+		fr.SkipReason = trashedOnServerReason
+		fr.ExistingNodeUUID = trashedUUID
+		fr.TrashedOnServer = true
 		return fr, self
 	}
 
@@ -968,7 +993,11 @@ func (e *Engine) contentCheckCall(ctx context.Context, defaultTimeoutSecs int) (
 //     agent.
 //  2. On possibleMatch, confirm with fullHash. A found node in a live
 //     state (ACTIVE or HIDDEN) is a duplicate: skip=true with the existing
-//     node's UUID and a human-readable reason.
+//     node's UUID and a human-readable reason. A full-hash answer of
+//     trashed=true (found=false: the only match is a trashed, unpurged
+//     node) is skip=true with trashed=true and the reason
+//     trashedOnServerReason: the caller keeps its copies and skips only
+//     the server-bound step.
 //
 // A server predating the pre-screen answers step 1 with 400; that is not
 // "dedup unavailable": the check goes straight to step 2, and dedup.fullOnly
@@ -979,16 +1008,16 @@ func (e *Engine) contentCheckCall(ctx context.Context, defaultTimeoutSecs int) (
 // will be registered under (empty when there is none yet): a match on that
 // exact path is the copy just written, not an earlier one, and is never
 // treated as a duplicate.
-func (e *Engine) checkContentDedup(ctx context.Context, srcPath string, wr WriteResult, ownContainerPath string, defaultTimeoutSecs int, dedup *dedupState) (skip bool, existingNodeUUID, skipReason string) {
+func (e *Engine) checkContentDedup(ctx context.Context, srcPath string, wr WriteResult, ownContainerPath string, defaultTimeoutSecs int, dedup *dedupState) (skip bool, existingNodeUUID, skipReason string, trashed bool) {
 	if dedup == nil {
 		dedup = &dedupState{}
 	}
 	if dedup.unavailable || wr.FullHash == "" {
-		return false, "", ""
+		return false, "", "", false
 	}
 	call, ok := e.contentCheckCall(ctx, defaultTimeoutSecs)
 	if !ok {
-		return false, "", ""
+		return false, "", "", false
 	}
 	// Failures below are logged at Warn unconditionally. dedup.unavailable
 	// is never set by the time one is logged: the guard at the top of this
@@ -1006,9 +1035,9 @@ func (e *Engine) checkContentDedup(ctx context.Context, srcPath string, wr Write
 		case err != nil:
 			slog.Warn("ingest: content check pre-flight failed (fail-open)", "source", srcPath, "err", err)
 			dedup.noteError(err)
-			return false, "", ""
+			return false, "", "", false
 		case !res.PossibleMatch && !res.Found:
-			return false, "", ""
+			return false, "", "", false
 		}
 	}
 
@@ -1016,15 +1045,21 @@ func (e *Engine) checkContentDedup(ctx context.Context, srcPath string, wr Write
 	if err != nil {
 		slog.Warn("ingest: content check pre-flight confirmation failed (fail-open)", "source", srcPath, "err", err)
 		dedup.noteError(err)
-		return false, "", ""
+		return false, "", "", false
+	}
+	if res.Trashed && !res.Found && res.NodeUUID != "" {
+		// The server holds this content only in a trashed node: skip the
+		// registration/upload, never the local copies, and never restore.
+		slog.Info("ingest: the server holds this file only in the trash; not offering it", "source", srcPath, "node", res.NodeUUID)
+		return true, res.NodeUUID, trashedOnServerReason, true
 	}
 	if !res.Found || !isLiveLifecycleState(res.LifecycleState) {
-		return false, "", ""
+		return false, "", "", false
 	}
 	if ownContainerPath != "" && res.FilePath == ownContainerPath {
 		// The server already indexed the copy this run just wrote (e.g. a
 		// watcher on the archive): that is this file, not a duplicate.
-		return false, "", ""
+		return false, "", "", false
 	}
 	// Known window: check-content names one node per hash. If a server
 	// watcher indexed this run's archive copy in the moments between
@@ -1033,5 +1068,5 @@ func (e *Engine) checkContentDedup(ctx context.Context, srcPath string, wr Write
 	// it just created MISSING (rows are never deleted server-side). No
 	// content is lost -- the older node holds it -- and no endpoint lists
 	// every node with a hash, so a re-query could not close the window.
-	return true, res.NodeUUID, fmt.Sprintf("duplicate: already in library as node %s at %s", res.NodeUUID, res.FilePath)
+	return true, res.NodeUUID, fmt.Sprintf("duplicate: already in library as node %s at %s", res.NodeUUID, res.FilePath), false
 }

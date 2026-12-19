@@ -626,12 +626,9 @@ func TestPassNeverPrunesOnlineIngestRows(t *testing.T) {
 // still not an offline ingest's to delete -- even when the server vouches for
 // a node with the same UUID.
 func TestPassNeverPrunesQueuedUploadRows(t *testing.T) {
-	for _, finished := range []bool{false, true} {
-		name := "pending upload"
-		if finished {
-			name = "finished upload"
-		}
-		t.Run(name, func(t *testing.T) {
+	for _, mode := range []string{"pending upload", "finished upload", "trashed on server"} {
+		finished, trashed := mode == "finished upload", mode == "trashed on server"
+		t.Run(mode, func(t *testing.T) {
 			cfg, store, root := pruneTestFixture(t)
 			cfg.Prune = config.PruneConfig{Enabled: true, MinAgeHours: 24}
 			uuid := "0190f1a2-0000-7000-8000-0000000000bb"
@@ -659,6 +656,14 @@ func TestPassNeverPrunesQueuedUploadRows(t *testing.T) {
 			if finished {
 				if _, err := store.MarkUploadDone(ctx, uuid, uuid, "2026/upload.jpg", path); err != nil {
 					t.Fatal(err)
+				}
+			}
+			if trashed {
+				// The server's node-status never reports a trashed node as
+				// verified, and an upload row is never pruned anyway: the
+				// copy of a trashed_on_server row must stay.
+				if ok, err := store.MarkUploadTrashedOnServer(ctx, uuid, "0190f1a2-0000-7000-8000-0000000000cc"); err != nil || !ok {
+					t.Fatalf("MarkUploadTrashedOnServer: ok=%v err=%v", ok, err)
 				}
 			}
 
