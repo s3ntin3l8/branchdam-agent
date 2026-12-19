@@ -347,10 +347,13 @@ type Status struct {
 	// DeletedCopies lists local edit copies deleted on this workstation that
 	// the server has not been told about yet (waiting on the operator's
 	// answer to "Also trash on server?", or a send to retry).
-	DeletedCopies []DeletedCopy  `json:"deletedCopies,omitempty"`
-	QueueStatus   QueueStatus    `json:"queueStatus"`
-	LastIngest    *IngestSummary `json:"lastIngest,omitempty"`
-	SelfUpdate    UpdateStatus   `json:"selfUpdate"`
+	DeletedCopies []DeletedCopy `json:"deletedCopies,omitempty"`
+	// LastRemoval is the last pass that removed (or kept) local edit copies
+	// of assets the server trashed everywhere.
+	LastRemoval *RemovalSummary `json:"lastRemoval,omitempty"`
+	QueueStatus QueueStatus     `json:"queueStatus"`
+	LastIngest  *IngestSummary  `json:"lastIngest,omitempty"`
+	SelfUpdate  UpdateStatus    `json:"selfUpdate"`
 	// Paused reflects Runner.Paused() (issue #83) -- manual ingest pause.
 	Paused bool `json:"paused"`
 	// Busy and BusyCard reflect Runner.Busy() -- shown on the status page
@@ -2979,6 +2982,7 @@ func (r *Runner) Status(selfUpdate UpdateStatus) Status {
 	return Status{
 		WatchDirs:        watchDirs,
 		DeletedCopies:    r.DeletedCopies(),
+		LastRemoval:      r.LastRemoval(),
 		ScratchUsage:     scratchUsage,
 		ServerStorage:    serverStorageOf(lastDrain),
 		QueueStatus:      qs,

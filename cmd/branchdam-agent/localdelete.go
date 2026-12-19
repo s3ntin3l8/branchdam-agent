@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"sync"
+	"time"
 
 	"github.com/s3ntin3l8/branchdam-agent/internal/branchdam"
 	"github.com/s3ntin3l8/branchdam-agent/internal/localdelete"
@@ -16,6 +17,20 @@ type deleteDefaultHolder struct {
 	mu    sync.Mutex
 	value string
 	known bool
+	// pendingRemovals is the last handshake's pendingRemovalsCount.
+	pendingRemovals int
+}
+
+func (h *deleteDefaultHolder) setPendingRemovals(n int) {
+	h.mu.Lock()
+	h.pendingRemovals = n
+	h.mu.Unlock()
+}
+
+func (h *deleteDefaultHolder) getPendingRemovals() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.pendingRemovals
 }
 
 func (h *deleteDefaultHolder) set(v string) {
@@ -64,4 +79,21 @@ func (l *localDeleteReporter) Sweep(ctx context.Context) (tray.LocalDeleteSweep,
 
 func (l *localDeleteReporter) Answer(ctx context.Context, trash bool) (int, error) {
 	return localdelete.Answer(ctx, l.client, l.store, l.agentID, trash)
+}
+
+// RemoveTrashed implements tray.RemovalPasser: when the last handshake
+// reported pending removals, it handles them over internal/localdelete.
+func (l *localDeleteReporter) RemoveTrashed(ctx context.Context) (tray.RemovalSummary, bool, error) {
+	if l.defaults.getPendingRemovals() <= 0 {
+		return tray.RemovalSummary{}, false, nil
+	}
+	res, err := localdelete.RemoveTrashed(ctx, l.client, l.store, l.editRoot(), nil)
+	if err == nil {
+		// Everything listed was handled; the next handshake restates the count.
+		l.defaults.setPendingRemovals(0)
+	}
+	if res.Total() == 0 {
+		return tray.RemovalSummary{}, false, err
+	}
+	return tray.NewRemovalSummary(time.Now(), res.Removed, res.KeptModified, res.NotFound, res.Declined), true, err
 }

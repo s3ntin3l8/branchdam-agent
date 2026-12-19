@@ -75,7 +75,10 @@ type DrainStats struct {
 	ServerVersion string
 	// DeleteDefault is the handshake's per-device delete default ("" from
 	// an older server).
-	DeleteDefault     string
+	DeleteDefault string
+	// PendingRemovals is the handshake's pendingRemovalsCount: removals the
+	// server queued for this device.
+	PendingRemovals   int
 	HandshakeErr      error
 	NodeCreatedSent   int
 	ArchiveCopiesDone int
@@ -154,6 +157,7 @@ func Drain(ctx context.Context, client drainClient, store *queue.Store, agentID 
 			drainOpts.holdFullLocationID = t.StorageLocationID
 		}
 		stats.DeleteDefault = hs.DeleteDefault
+		stats.PendingRemovals = hs.PendingRemovalsCount
 	}
 
 	rows, err := store.Pending(ctx)

@@ -270,6 +270,10 @@ type HandshakeResponse struct {
 	// Companion pairing page: DeleteDefaultIgnore, DeleteDefaultTrash or
 	// DeleteDefaultAsk. Absent from a server older than branchdam#1260.
 	DeleteDefault string `json:"deleteDefault,omitempty"`
+	// PendingRemovalsCount is how many removals the server has queued for
+	// this device (an "everywhere" trash): fetch them with ListRemovals.
+	// Absent (0) from a server older than branchdam#1261.
+	PendingRemovalsCount int `json:"pendingRemovalsCount,omitempty"`
 }
 
 // IngestTarget is the handshake's ingestTarget: the server disk new uploads

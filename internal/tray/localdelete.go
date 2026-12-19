@@ -2,7 +2,9 @@ package tray
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 )
@@ -57,14 +59,71 @@ type LocalDeletePrompt func(ctx context.Context, n int) LocalDeleteAnswer
 // further copy has been deleted since.
 const localDeleteReprompt = time.Hour
 
+// RemovalSummary is the outcome of the last server-requested removal pass
+// (local edit copies of assets the server trashed everywhere).
+type RemovalSummary struct {
+	At           time.Time `json:"at"`
+	Removed      int       `json:"removed"`
+	KeptModified int       `json:"keptModified"`
+	NotFound     int       `json:"notFound"`
+	Declined     int       `json:"declined"`
+	// Text is the status page line, e.g. "Removed 3 local copies the server
+	// trashed; kept 1 edited copy".
+	Text string `json:"text"`
+}
+
+func copyNoun(n int, one, many string) string {
+	if n == 1 {
+		return one
+	}
+	return many
+}
+
+// removalText renders the status line for a pass.
+func removalText(removed, kept, notFound, declined int) string {
+	var parts []string
+	if removed > 0 {
+		parts = append(parts, fmt.Sprintf("Removed %d local %s the server trashed", removed, copyNoun(removed, "copy", "copies")))
+	}
+	if kept > 0 {
+		parts = append(parts, fmt.Sprintf("kept %d edited %s", kept, copyNoun(kept, "copy", "copies")))
+	}
+	if declined > 0 {
+		parts = append(parts, fmt.Sprintf("left %d %s outside the edit folder", declined, copyNoun(declined, "copy", "copies")))
+	}
+	if notFound > 0 {
+		parts = append(parts, fmt.Sprintf("%d had no local copy", notFound))
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	out := strings.Join(parts, "; ")
+	return strings.ToUpper(out[:1]) + out[1:]
+}
+
+// NewRemovalSummary builds a RemovalSummary (with its status line) for a pass.
+func NewRemovalSummary(at time.Time, removed, kept, notFound, declined int) RemovalSummary {
+	return RemovalSummary{At: at, Removed: removed, KeptModified: kept, NotFound: notFound, Declined: declined,
+		Text: removalText(removed, kept, notFound, declined)}
+}
+
+// RemovalPasser is implemented by a LocalDeleteReporter that can also carry
+// out the removals the server queued after an "everywhere" trash. It is
+// optional: the Runner type-asserts for it. ok is false when there was
+// nothing to do (no pending removals, or none handled).
+type RemovalPasser interface {
+	RemoveTrashed(ctx context.Context) (sum RemovalSummary, ok bool, err error)
+}
+
 type localDeleteState struct {
-	mu        sync.Mutex
-	reporter  LocalDeleteReporter
-	prompt    LocalDeletePrompt
-	pending   []DeletedCopy
-	promptAt  time.Time
-	promptedN int
-	running   bool
+	lastRemoval *RemovalSummary
+	mu          sync.Mutex
+	reporter    LocalDeleteReporter
+	prompt      LocalDeletePrompt
+	pending     []DeletedCopy
+	promptAt    time.Time
+	promptedN   int
+	running     bool
 }
 
 // SetLocalDeleteReporter wires the deleted-copy reporter and the prompt
@@ -81,6 +140,18 @@ func (r *Runner) DeletedCopies() []DeletedCopy {
 	r.localDelete.mu.Lock()
 	defer r.localDelete.mu.Unlock()
 	return append([]DeletedCopy(nil), r.localDelete.pending...)
+}
+
+// LastRemoval returns the last server-requested removal pass that handled
+// anything, or nil.
+func (r *Runner) LastRemoval() *RemovalSummary {
+	r.localDelete.mu.Lock()
+	defer r.localDelete.mu.Unlock()
+	if r.localDelete.lastRemoval == nil {
+		return nil
+	}
+	c := *r.localDelete.lastRemoval
+	return &c
 }
 
 // TriggerLocalDeleteSweep detects deleted local edit copies and applies the
@@ -105,6 +176,20 @@ func (r *Runner) TriggerLocalDeleteSweep(ctx context.Context) {
 		st.running = false
 		st.mu.Unlock()
 	}()
+
+	// Server-requested removals first: a copy removed here is marked so the
+	// deletion sweep below never reports it back as the user's.
+	if rp, ok := rep.(RemovalPasser); ok {
+		sum, did, err := rp.RemoveTrashed(ctx)
+		if err != nil {
+			logLocalDelete("removals", err)
+		}
+		if did && sum.Text != "" {
+			st.mu.Lock()
+			st.lastRemoval = &sum
+			st.mu.Unlock()
+		}
+	}
 
 	res, err := rep.Sweep(ctx)
 	if err != nil {
