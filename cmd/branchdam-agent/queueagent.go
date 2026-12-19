@@ -215,3 +215,10 @@ func startPeriodic(ctx context.Context, interval, timeout time.Duration, fn func
 // queue-drain's/prune's own default -timeout flag, so a tray-driven pass
 // can't hang indefinitely on a wedged network call or NAS mount.
 const periodicPassTimeout = 2 * time.Minute
+
+// The tray's deleted-copy sweep cadence, and the bound on one sweep
+// including an open "also trash on server?" dialog.
+const (
+	localDeleteSweepInterval = time.Minute
+	localDeleteSweepTimeout  = 10 * time.Minute
+)

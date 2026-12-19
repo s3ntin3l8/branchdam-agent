@@ -19,19 +19,37 @@ const (
 )
 
 // reportableSQL selects rows whose local edit copy is the Tier-1 scratch
-// copy of a node the server knows: a MEDIA row whose archive copy is done
-// and whose node was registered (offline/online: EVENT_NODE_CREATED
-// submitted; upload: the upload finished and the server minted its uuid).
-// A row still on its way to the server has nothing to trash there.
+// copy of a node the server knows: a MEDIA row whose node was registered
+// (offline/online: EVENT_NODE_CREATED submitted; upload: the upload finished
+// and the server minted its uuid). The archive copy's state does not matter:
+// a registered node whose archive copy is still PENDING or FAILED is
+// reportable too. A row still on its way to the server has nothing to trash
+// there.
 const reportableSQL = `kind = 'MEDIA' AND ` +
-	`archive_copy_status IN ('DONE', 'SKIPPED') AND ` +
 	`((origin <> 'UPLOAD' AND node_created_status = 'SUBMITTED') OR ` +
 	`(origin = 'UPLOAD' AND upload_status = 'DONE' AND server_node_uuid <> ''))`
 
 // LocalCopyCandidates returns the reportable rows with no recorded local
 // copy state: the ones whose local_path DetectLocalDeletions must check.
+//
+// Only the columns detection needs are filled in (NodeUUID,
+// ServerNodeUUID, LocalPath, FileName): the sweep runs every minute over
+// every still-present copy, so it must stay cheap.
 func (s *Store) LocalCopyCandidates(ctx context.Context) ([]Record, error) {
-	return s.listRecords(ctx, `WHERE `+reportableSQL+` AND local_copy_state = '' ORDER BY id ASC`, "local copy candidates")
+	rows, err := s.db.QueryContext(ctx, `SELECT node_uuid, server_node_uuid, local_path, file_name FROM queue_nodes WHERE `+reportableSQL+` AND local_copy_state = '' ORDER BY id ASC`)
+	if err != nil {
+		return nil, fmt.Errorf("queue: list local copy candidates: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []Record
+	for rows.Next() {
+		var r Record
+		if err := rows.Scan(&r.NodeUUID, &r.ServerNodeUUID, &r.LocalPath, &r.FileName); err != nil {
+			return nil, fmt.Errorf("queue: scan local copy candidates: %w", err)
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
 }
 
 // DeletedLocalCopies returns the rows found deleted and not yet reported

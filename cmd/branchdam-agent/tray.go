@@ -742,10 +742,12 @@ func runTrayCmd(args []string) int {
 				pruner = &queuePruner{client: client, store: queueStore, cfg: cfg}
 			}
 			runner.SetQueueDeps(&queueCountsReader{store: queueStore}, drainer, pruner)
+			deletePrompt := trayLocalDeletePrompt(dialog)
 			runner.SetLocalDeleteReporter(&localDeleteReporter{
 				client: client, store: queueStore, agentID: cfg.AgentID, defaults: deleteDefaults,
 				editRoot: func() string { return settings.currentConfig().Ingest.LocalEditRoot },
-			}, trayLocalDeletePrompt(dialog))
+			}, deletePrompt)
+			settings.SetLocalDeleteWiring(deleteDefaults, deletePrompt)
 
 			// Two independent background loops, mirroring how
 			// selfUpdateAgent.Run is already started below (go
@@ -764,13 +766,18 @@ func runTrayCmd(args []string) int {
 			drainInterval := time.Duration(cfg.Offline.DrainIntervalSecsOrDefault()) * time.Second
 			go startPeriodic(ctx, drainInterval, periodicPassTimeout, func(pctx context.Context) {
 				runner.TriggerDrain(pctx)
+			})
+			// Deleted-copy detection stats every still-present local edit
+			// copy and may hold the "also trash on server?" dialog open, so
+			// it runs on its own slower loop: neither the 5s drain tick nor
+			// the prune pass waits on it, and its timeout bounds the dialog.
+			go startPeriodic(ctx, localDeleteSweepInterval, localDeleteSweepTimeout, func(pctx context.Context) {
 				runner.TriggerLocalDeleteSweep(pctx)
 			})
 			if pruner != nil {
 				pruneInterval := time.Duration(cfg.Prune.IntervalMinutesOrDefault()) * time.Minute
 				go startPeriodic(ctx, pruneInterval, periodicPassTimeout, func(pctx context.Context) {
 					runner.TriggerPrune(pctx)
-					runner.TriggerLocalDeleteSweep(pctx)
 				})
 			}
 		}

@@ -77,3 +77,59 @@ func TestUnregisteredRowIsNotACandidate(t *testing.T) {
 		t.Fatalf("a row the server has not seen is a candidate: %+v", c)
 	}
 }
+
+func TestArchivePendingRegisteredRowIsACandidate(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "q.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	ctx := context.Background()
+	if err := s.InsertPending(ctx, NewRecord{NodeUUID: "p", Kind: KindMedia, SourcePath: "/c/p", LocalPath: "/l/p", FileName: "p.jpg"}); err != nil {
+		t.Fatal(err)
+	}
+	// Node registered, archive copy still PENDING (NAS unreachable).
+	if err := s.MarkNodeCreatedSubmitted(ctx, "p", "e", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	c, err := s.LocalCopyCandidates(ctx)
+	if err != nil || len(c) != 1 {
+		t.Fatalf("candidates = %+v, %v; want the archive-pending row", c, err)
+	}
+	if c[0].NodeUUID != "p" || c[0].LocalPath != "/l/p" || c[0].FileName != "p.jpg" {
+		t.Fatalf("candidate columns not filled: %+v", c[0])
+	}
+}
+
+func TestCollectGarbageKeepsAnUnreportedDeletion(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "q.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	ctx := context.Background()
+	gcFixture(t, s, "undetected", "done", 100*24*time.Hour, false)
+	gcFixture(t, s, "reported", "done", 100*24*time.Hour, false) // settled by the fixture
+	if _, err := s.db.ExecContext(ctx, `UPDATE queue_nodes SET local_copy_state = '' WHERE node_uuid = 'undetected'`); err != nil {
+		t.Fatal(err)
+	}
+	n, err := s.CollectGarbage(ctx, time.Now(), GCRetention)
+	if err != nil || n != 1 {
+		t.Fatalf("collected %d, %v; want only the reported row", n, err)
+	}
+	if _, found, err := s.ByNodeUUID(ctx, "undetected"); err != nil || !found {
+		t.Fatalf("undetected deletion was collected: found=%v err=%v", found, err)
+	}
+}
+
+// settleCopyState sets local_copy_state for rows whose copy absence a GC
+// test treats as already dealt with (reported), since GC keeps an
+// unreported deletion.
+func settleCopyState(t *testing.T, s *Store, ids ...string) {
+	t.Helper()
+	for _, id := range ids {
+		if _, err := s.db.ExecContext(context.Background(), `UPDATE queue_nodes SET local_copy_state = ? WHERE node_uuid = ?`, LocalCopyReported, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

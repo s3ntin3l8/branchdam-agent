@@ -92,6 +92,12 @@ type configSettings struct {
 	// Drainer/Pruner built from it captured at startup very much can go
 	// stale).
 	queueStore *queue.Store
+	// deleteDefaults and deletePrompt are set once via SetLocalDeleteWiring.
+	// reload() hands the same holder to the rebuilt queueDrainer (so later
+	// handshakes keep updating it) and re-wires the deleted-copy reporter
+	// onto the fresh client and agent id.
+	deleteDefaults *deleteDefaultHolder
+	deletePrompt   tray.LocalDeletePrompt
 	// serverLocations is the storage-location list of the last successful
 	// handshake (issue #407): Snapshot's ServerLocations, and the allowlist
 	// SetArchiveMapping/SetTier0Location resolve a location id against --
@@ -178,6 +184,16 @@ func (s *configSettings) SetQueueStore(store *queue.Store) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.queueStore = store
+}
+
+// SetLocalDeleteWiring wires the delete-default holder and the "ask"
+// prompt reload() needs to rebuild the deleted-copy reporter. Called once
+// from runTrayCmd when the queue is on.
+func (s *configSettings) SetLocalDeleteWiring(defaults *deleteDefaultHolder, prompt tray.LocalDeletePrompt) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.deleteDefaults = defaults
+	s.deletePrompt = prompt
 }
 
 // SetServerLocations seeds the storage-location list from runTrayCmd's
@@ -1270,6 +1286,7 @@ func (s *configSettings) reload() error {
 	s.restartKeys = restartRequiredKeys(s.applied, newCfg)
 	s.restartRequired = len(s.restartKeys) > 0
 	queueStore := s.queueStore
+	deleteDefaults, deletePrompt := s.deleteDefaults, s.deletePrompt
 	resolveInstaller := s.resolveInstaller
 	s.mu.Unlock()
 
@@ -1367,12 +1384,20 @@ func (s *configSettings) reload() error {
 	}
 
 	if queueStore != nil {
-		var drainer tray.Drainer = &queueDrainer{client: client, store: queueStore, agentID: newCfg.AgentID, uploadCtx: s.lifetime, uploadGate: s.runner.UploadGate, resumableMinBytes: newCfg.Ingest.ResumableUploadMinBytes, preflightTimeoutSecs: newCfg.Ingest.PreflightTimeoutSecs}
+		var drainer tray.Drainer = &queueDrainer{deleteDefault: deleteDefaults, client: client, store: queueStore, agentID: newCfg.AgentID, uploadCtx: s.lifetime, uploadGate: s.runner.UploadGate, resumableMinBytes: newCfg.Ingest.ResumableUploadMinBytes, preflightTimeoutSecs: newCfg.Ingest.PreflightTimeoutSecs}
 		var pruner tray.Pruner
 		if newCfg.Prune.Enabled {
 			pruner = &queuePruner{client: client, store: queueStore, cfg: newCfg}
 		}
 		s.runner.SetQueueDeps(&queueCountsReader{store: queueStore}, drainer, pruner)
+		if deleteDefaults != nil {
+			// Same client/agent id as the drainer; the holder (and so the
+			// last handshake's delete default) carries over.
+			s.runner.SetLocalDeleteReporter(&localDeleteReporter{
+				client: client, store: queueStore, agentID: newCfg.AgentID, defaults: deleteDefaults,
+				editRoot: func() string { return s.currentConfig().Ingest.LocalEditRoot },
+			}, deletePrompt)
+		}
 	}
 	return nil
 }

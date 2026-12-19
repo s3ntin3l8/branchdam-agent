@@ -283,6 +283,7 @@ func TestCollectGarbageNeverCollectsAPendingUploadRow(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	settleCopyState(t, s, "up-fin")
 	n, err := s.CollectGarbage(ctx, time.Now(), GCRetention)
 	if err != nil || n != 1 {
 		t.Fatalf("CollectGarbage = %d, err = %v, want only the finished row", n, err)
@@ -332,6 +333,7 @@ func TestCollectGarbageKeepsAMasterWhileASidecarStillWaitsOnIt(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	settleCopyState(t, s, "master")
 	if n, err := s.CollectGarbage(ctx, time.Now(), GCRetention); err != nil || n != 0 {
 		t.Fatalf("CollectGarbage = %d, err = %v, want the master kept for its pending sidecar", n, err)
 	}

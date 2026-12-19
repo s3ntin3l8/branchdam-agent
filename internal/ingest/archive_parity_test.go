@@ -333,7 +333,12 @@ func TestDrainCollectsOldFinishedRows(t *testing.T) {
 	_ = store.MarkNodeCreatedSubmitted(ctx, "uuid-old", "evt", time.Now())
 	_ = store.MarkArchiveCopyDone(ctx, "uuid-old")
 	_ = store.MarkRebaseDone(ctx, "uuid-old")
-	if err := os.Remove(filepath.Join(dir, "local", "uuid-old.bin")); err != nil { // pruned long ago
+	// Pruned long ago: prune marks the row before it removes the copy, and
+	// GC keeps a row whose deletion is still unreported.
+	if err := store.MarkLocalCopyAgentRemoved(ctx, "uuid-old"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(dir, "local", "uuid-old.bin")); err != nil {
 		t.Fatal(err)
 	}
 
