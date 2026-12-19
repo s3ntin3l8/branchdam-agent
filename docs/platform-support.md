@@ -261,7 +261,12 @@ case-insensitively (`LocalHost:38080` binds loopback and keeps the check).
 
 **Wire shape.** `/status.json` gains `uploadPausedMetered` (boolean, always present): true when
 `ingest.pauseUploadOnMetered` is on and the last metered probe said metered or failed. It is
-additive and display-only (the tooltip reads it); the drain gate never does.
+additive and display-only (the tooltip reads it); the drain gate never does. `/api/status` and
+`/status.json` also carry `serverStorage` (object, always present: `known`, `freeBytes`,
+`totalBytes`, `lowSpace`, `full`), the server's ingest-disk free space from the last handshake. It is
+additive and display-only too: the gates that act on a full server disk read the handshake and the
+server's `507 STORAGE_FULL` answers directly. The handshake's `trashOnDeviceDeletion` flag is
+decoded for contract fidelity only; the agent does not act on it.
 
 **A separate, authenticated `/api/*` surface exists alongside the plain JSON routes above**
 (`internal/tray/statusapi.go`), built for the native app UI (Track 3 of the distribution/UX plan):

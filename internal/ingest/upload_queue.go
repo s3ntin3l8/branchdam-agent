@@ -339,6 +339,9 @@ func drainUploads(ctx context.Context, up uploadDrainer, store *queue.Store, row
 		if uctx.Err() != nil {
 			return
 		}
+		if o.holdFull && (r.StorageLocationID == 0 || r.StorageLocationID == o.holdFullLocationID) {
+			continue
+		}
 		if o.uploadGate != nil {
 			// Fail closed, per row: the link can turn metered mid-pass.
 			if metered, err := o.uploadGate(); metered || err != nil {

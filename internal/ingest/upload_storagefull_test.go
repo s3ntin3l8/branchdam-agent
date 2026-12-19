@@ -178,6 +178,20 @@ func TestIngestCardRefusedWhenItDoesNotFitTheServer(t *testing.T) {
 			t.Fatalf("err = %v, files = %d, uploads = %d, want both uploaded", err, len(res.Files), srv.count())
 		}
 	})
+	t.Run("another target location fails open", func(t *testing.T) {
+		// ingestTarget describes the default disk only; a configured
+		// target elsewhere has unknown free space.
+		dir := t.TempDir()
+		card, localRoot := filepath.Join(dir, "card"), filepath.Join(dir, "local")
+		writeUploadCardFile(t, card, "IMG_0001.JPG", content, time.Time{})
+		srv := &flakyUploadServer{accept: 1 << 20}
+		e := newUploadEngine(startFlakyServer(t, srv), localRoot)
+		e.Client = &spaceClient{target: &branchdam.IngestTarget{StorageLocationID: 3, FreeBytes: ServerSpaceMargin, TotalBytes: 1 << 40}}
+		e.Ingest.UploadTargetLocationID = 7
+		if _, err := e.IngestCard(context.Background(), card); err != nil || srv.count() != 1 {
+			t.Fatalf("err = %v, uploads = %d, want the run to go ahead", err, srv.count())
+		}
+	})
 	t.Run("unknown free space fails open", func(t *testing.T) {
 		for _, sc := range []*spaceClient{{}, {err: errors.New("handshake: connection refused")}} {
 			_, srv, _, err := run(t, sc)
@@ -228,4 +242,27 @@ type drainHandshake struct {
 
 func (d *drainHandshake) Handshake(context.Context, branchdam.HandshakeRequest) (*branchdam.HandshakeResponse, error) {
 	return &branchdam.HandshakeResponse{OK: true, IngestTarget: d.target}, nil
+}
+
+// TestDrainFullDefaultDiskStillSendsRowsForAnotherLocation: the handshake's
+// ingestTarget is the default disk; a queued row naming another location is
+// not held by it.
+func TestDrainFullDefaultDiskStillSendsRowsForAnotherLocation(t *testing.T) {
+	dir := t.TempDir()
+	card, localRoot := filepath.Join(dir, "card"), filepath.Join(dir, "local")
+	writeUploadCardFile(t, card, "IMG_0001.JPG", "first bytes", time.Time{})
+	srv := &flakyUploadServer{down: true}
+	client := startFlakyServer(t, srv)
+	store, _ := openUploadQueue(t)
+	e := newUploadEngine(client, localRoot)
+	e.Queue = store
+	e.Ingest.UploadTargetLocationID = 7
+	ingestOne(t, e, card)
+	srv.set(func(s *flakyUploadServer) { s.down, s.accept = false, 1<<20 })
+
+	full := &drainHandshake{Client: client, target: &branchdam.IngestTarget{StorageLocationID: 3, FreeBytes: ServerSpaceMargin, TotalBytes: 1 << 40}}
+	stats, err := Drain(context.Background(), full, store, "agent-1", nil)
+	if err != nil || stats.UploadsDone != 1 {
+		t.Fatalf("stats = %+v, err = %v, want the row for location 7 uploaded", stats, err)
+	}
 }

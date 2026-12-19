@@ -245,7 +245,8 @@ type HandshakeResponse struct {
 	// no target lands in. Nil from a server older than branchdam#1243.
 	IngestTarget *IngestTarget `json:"ingestTarget,omitempty"`
 	// TrashOnDeviceDeletion mirrors the server's handshake flag; this client
-	// does not act on it.
+	// does not act on it
+	// (contract-only; see docs/platform-support.md).
 	TrashOnDeviceDeletion bool `json:"trashOnDeviceDeletion,omitempty"`
 }
 

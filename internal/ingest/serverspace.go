@@ -82,6 +82,13 @@ func (e *Engine) checkServerSpace(ctx context.Context, totalBytes int64) error {
 		}
 		return nil
 	}
+	// ingestTarget describes only the disk an upload naming no target lands
+	// on. A configured target location other than that one has free space
+	// the handshake does not report: unknown, so fail open and let a 507
+	// hold the run.
+	if loc := e.Ingest.UploadTargetLocationID; loc != 0 && loc != hs.IngestTarget.StorageLocationID {
+		return nil
+	}
 	if ServerSpaceFits(*hs.IngestTarget, totalBytes) {
 		return nil
 	}

@@ -104,8 +104,8 @@ type DrainStats struct {
 	ServerTotalBytes int64
 	ServerLowSpace   bool
 	// StorageFull is set when the server's ingest disk has no room: the
-	// handshake showed free space within ServerSpaceMargin (the upload
-	// phase was skipped), or an upload was answered 507 STORAGE_FULL (the
+	// handshake showed free space within ServerSpaceMargin (queued rows
+	// aimed at that default disk were skipped), or an upload was answered 507 STORAGE_FULL (the
 	// phase stopped). Neither counts a retry against any row; the next pass
 	// whose handshake shows room sends them.
 	StorageFull bool
@@ -145,6 +145,10 @@ func Drain(ctx context.Context, client drainClient, store *queue.Store, agentID 
 			stats.ServerTotalBytes = t.TotalBytes
 			stats.ServerLowSpace = t.LowSpace
 			stats.StorageFull = ServerSpaceFull(*t)
+			// The target describes only the default (untargeted) disk;
+			// rows naming another location are not held by it.
+			drainOpts.holdFull = stats.StorageFull
+			drainOpts.holdFullLocationID = t.StorageLocationID
 		}
 	}
 
@@ -298,9 +302,10 @@ func Drain(ctx context.Context, client drainClient, store *queue.Store, agentID 
 	// (the real *branchdam.Client does); rows are re-read so a row phases
 	// 1-3 just touched is current.
 	bookkeeping := ctx
-	if stats.StorageFull {
-		slog.Info("drain: the server's ingest disk is full; holding queued uploads until a handshake shows room", "freeBytes", stats.ServerFreeBytes)
-	} else if up, ok := client.(uploadDrainer); ok {
+	if up, ok := client.(uploadDrainer); ok {
+		if drainOpts.holdFull {
+			slog.Info("drain: the server's default ingest disk is full; holding queued uploads that target it until a handshake shows room", "freeBytes", stats.ServerFreeBytes)
+		}
 		// With a separate upload context the pass deadline may already be
 		// spent by a slow phase 1-3; listing the rows must not be what stops
 		// the uploads it exists to allow.
