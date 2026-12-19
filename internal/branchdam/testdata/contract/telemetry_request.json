@@ -19,5 +19,16 @@
     "prunedItemCounts": {
       "mirrors": 3
     }
+  },
+  "mobile": {
+    "pendingQueueCount": 12,
+    "failedQueueCount": 2,
+    "backedUpBytes": 8000000000,
+    "backedUpCount": 640,
+    "safeToFreeBytes": 6000000000,
+    "safeToFreeCount": 500,
+    "batteryLevel": 35,
+    "isCharging": true,
+    "networkType": "wifi"
   }
 }

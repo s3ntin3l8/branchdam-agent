@@ -62,8 +62,8 @@ func (s *Store) DeletedLocalCopies(ctx context.Context) ([]Record, error) {
 	return s.listRecords(ctx, `WHERE `+reportableSQL+` AND local_copy_state = '`+LocalCopyDeleted+`' ORDER BY id ASC`, "deleted local copies")
 }
 
-func (s *Store) listRecords(ctx context.Context, where, what string) ([]Record, error) {
-	rows, err := s.db.QueryContext(ctx, selectCols+" "+where)
+func (s *Store) listRecords(ctx context.Context, where, what string, args ...any) ([]Record, error) {
+	rows, err := s.db.QueryContext(ctx, selectCols+" "+where, args...)
 	if err != nil {
 		return nil, fmt.Errorf("queue: list %s: %w", what, err)
 	}
@@ -146,4 +146,18 @@ func (s *Store) MarkLocalCopyReported(ctx context.Context, nodeUUID string) erro
 func (s *Store) MarkLocalCopySkipped(ctx context.Context, nodeUUID string) error {
 	_, err := s.setLocalCopyState(ctx, nodeUUID, LocalCopySkipped, LocalCopyDeleted)
 	return err
+}
+
+// ByServerKnownUUID returns the MEDIA row the server knows by uuid: one
+// whose node_uuid or server_node_uuid (the upload response's) matches. The
+// newest row wins. ok is false when none exists.
+func (s *Store) ByServerKnownUUID(ctx context.Context, uuid string) (Record, bool, error) {
+	if uuid == "" {
+		return Record{}, false, nil
+	}
+	recs, err := s.listRecords(ctx, `WHERE kind = 'MEDIA' AND (node_uuid = ? OR server_node_uuid = ?) ORDER BY id DESC LIMIT 1`, "rows by server uuid", uuid, uuid)
+	if err != nil || len(recs) == 0 {
+		return Record{}, false, err
+	}
+	return recs[0], true, nil
 }

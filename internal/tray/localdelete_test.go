@@ -3,6 +3,7 @@ package tray
 import (
 	"context"
 	"testing"
+	"time"
 )
 
 type fakeLocalDeleteReporter struct {
@@ -58,5 +59,32 @@ func TestLocalDeleteAskWaitsForAnswer(t *testing.T) {
 	}
 	if got := r.Status(UpdateStatus{}).DeletedCopies; len(got) != 0 {
 		t.Fatalf("still listed after answering: %+v", got)
+	}
+}
+
+type removalReporter struct {
+	fakeLocalDeleteReporter
+	sum RemovalSummary
+}
+
+func (f *removalReporter) RemoveTrashed(context.Context) (RemovalSummary, bool, error) {
+	return f.sum, true, nil
+}
+
+func TestRemovalSummaryOnStatus(t *testing.T) {
+	r := NewRunner(&fakeIngester{}, nil, "")
+	rep := &removalReporter{sum: NewRemovalSummary(time.Now(), 3, 1, 0, 0)}
+	r.SetLocalDeleteReporter(rep, nil)
+	if r.Status(UpdateStatus{}).LastRemoval != nil {
+		t.Fatal("LastRemoval set before any pass")
+	}
+	r.TriggerLocalDeleteSweep(context.Background())
+	got := r.Status(UpdateStatus{}).LastRemoval
+	want := "Removed 3 local copies the server trashed; kept 1 edited copy"
+	if got == nil || got.Text != want {
+		t.Fatalf("LastRemoval = %+v, want text %q", got, want)
+	}
+	if one := NewRemovalSummary(time.Now(), 1, 0, 0, 0).Text; one != "Removed 1 local copy the server trashed" {
+		t.Fatalf("singular text = %q", one)
 	}
 }

@@ -1549,6 +1549,12 @@ function renderOverview(status, settings) {
     tiles.push({ title: "Server storage", main: dot("Full — imports paused", "bad") });
   }
 
+  // The last pass that removed local copies of assets the server trashed
+  // everywhere (the line is built by the agent).
+  if (status.lastRemoval?.text) {
+    tiles.push({ title: "Server-trashed copies", main: status.lastRemoval.text });
+  }
+
   tiles.push(ingestTile(status));
 
   const q = status.queueStatus;

@@ -24,7 +24,7 @@ import (
 // the fixtures call for; TestContractSourceMatchesContractVersion fails if
 // the two disagree, and conformance_test.go asserts it matches the committed
 // golden fixture.
-const ContractVersion = "branchdam@9463929813ac7408b92b27a4fc7fdbfbc5fc26ad"
+const ContractVersion = "branchdam@e33a2eabf8d96f3eaadd245a41999b1a216a6560"
 
 // Event type constants, matching the event_queue.event_type CHECK
 // constraint (internal/agent/types.go in branchdam).
@@ -270,6 +270,10 @@ type HandshakeResponse struct {
 	// Companion pairing page: DeleteDefaultIgnore, DeleteDefaultTrash or
 	// DeleteDefaultAsk. Absent from a server older than branchdam#1260.
 	DeleteDefault string `json:"deleteDefault,omitempty"`
+	// PendingRemovalsCount is how many removals the server has queued for
+	// this device (an "everywhere" trash): fetch them with ListRemovals.
+	// Absent (0) from a server older than branchdam#1261.
+	PendingRemovalsCount int `json:"pendingRemovalsCount,omitempty"`
 }
 
 // IngestTarget is the handshake's ingestTarget: the server disk new uploads
