@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/s3ntin3l8/branchdam-agent/internal/config"
@@ -376,5 +377,36 @@ func TestTrayNotifyOSForwardsTitleAndMessage(t *testing.T) {
 	}
 	if got := seen["-message"]; got != "Already ingesting this path" {
 		t.Errorf("got -message %q, want %q", got, "Already ingesting this path")
+	}
+}
+
+func TestTrayInPlacePrompt(t *testing.T) {
+	ask := func(exit int, err error) (bool, bool, []string) {
+		var args []string
+		run := func(_ context.Context, a ...string) (string, int, error) {
+			args = a
+			return "", exit, err
+		}
+		inPlace, proceed := trayInPlacePrompt(run)(context.Background(), "/Users/me/Shoot")
+		return inPlace, proceed, args
+	}
+	inPlace, proceed, args := ask(dialogExitOK, nil)
+	if inPlace || !proceed {
+		t.Errorf("OK = in place %v, proceed %v; want the default copy", inPlace, proceed)
+	}
+	joined := strings.Join(args, "|")
+	for _, want := range []string{"Copy into scratch and upload", "Upload in place (keep files where they are)", "Shoot"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("dialog args missing %q: %v", want, args)
+		}
+	}
+	if inPlace, proceed, _ := ask(dialogExitExtraButton, nil); !inPlace || !proceed {
+		t.Errorf("extra button = %v, %v; want in place", inPlace, proceed)
+	}
+	if _, proceed, _ := ask(dialogExitCanceled, nil); proceed {
+		t.Error("closing the question must import nothing")
+	}
+	if _, proceed, _ := ask(0, errors.New("no display")); proceed {
+		t.Error("a render failure must import nothing")
 	}
 }

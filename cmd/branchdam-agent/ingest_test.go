@@ -650,3 +650,97 @@ func TestRunIngestQueuesRegistrationTheServerRejects(t *testing.T) {
 		t.Fatalf("queue rows = %+v, want one ONLINE row awaiting registration of /storage/archive/IMG_0001.jpg", rows)
 	}
 }
+
+func inPlaceTestConfig(t *testing.T, baseURL string, extra string) (cfgPath, cardRoot, localRoot string) {
+	t.Helper()
+	dir := t.TempDir()
+	cardRoot = filepath.Join(dir, "shoot")
+	localRoot = filepath.Join(dir, "local")
+	if err := os.MkdirAll(cardRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cardRoot, "PXL_0001.jpg"), []byte("sample-photo"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfgPath = filepath.Join(dir, "config.yaml")
+	content := "server:\n" +
+		"  baseUrl: \"" + baseURL + "\"\n" +
+		"  apiKey: \"0123456789abcdef0123456789abcdef\"\n" +
+		"agentId: \"test-agent\"\n" +
+		"ingest:\n" +
+		"  localEditRoot: " + yamlQuote(localRoot) + "\n" + extra
+	if err := os.WriteFile(cfgPath, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return cfgPath, cardRoot, localRoot
+}
+
+// In place is upload mode only: NAS mode (uploadStream: false) and -offline
+// are both refused with exit 2, before anything is read.
+func TestRunIngestInPlaceRefusedInNASMode(t *testing.T) {
+	cfgPath, cardRoot, _ := inPlaceTestConfig(t, "http://127.0.0.1:1", "  uploadStream: false\n  archiveRoot: /srv/archive\n")
+	if got := run([]string{"ingest", "-config", cfgPath, "-card", cardRoot, "-in-place"}); got != 2 {
+		t.Fatalf("run([ingest -in-place]) in NAS mode = %d, want 2", got)
+	}
+}
+
+func TestRunIngestInPlaceRefusedWithOffline(t *testing.T) {
+	cfgPath, cardRoot, _ := inPlaceTestConfig(t, "http://127.0.0.1:1", "")
+	if got := run([]string{"ingest", "-config", cfgPath, "-card", cardRoot, "-in-place", "-offline"}); got != 2 {
+		t.Fatalf("run([ingest -in-place -offline]) = %d, want 2", got)
+	}
+}
+
+func TestRunIngestInPlaceUploadsWithoutLocalCopy(t *testing.T) {
+	var mu sync.Mutex
+	uploads := 0
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1/agent/handshake", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok": true, "serverVersion": "0.12.0", "serverTimeUnix": 1756470000, "namingTemplate": "{yyyy}/{original_name}"}`))
+	})
+	mux.HandleFunc("/api/v1/agent/upload", func(w http.ResponseWriter, _ *http.Request) {
+		mu.Lock()
+		uploads++
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte(`{"nodeUuid": "n1", "status": "UPLOADED", "bytesWritten": 12, "relativePath": "2026/PXL_0001.jpg"}`))
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	cfgPath, cardRoot, localRoot := inPlaceTestConfig(t, srv.URL, "")
+
+	if got := run([]string{"ingest", "-config", cfgPath, "-card", cardRoot, "-upload", "-in-place", "-timeout", "30s"}); got != 0 {
+		t.Fatalf("run([ingest -in-place]) = %d, want 0", got)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if uploads != 1 {
+		t.Errorf("uploads = %d, want 1", uploads)
+	}
+	if entries, _ := os.ReadDir(localRoot); len(entries) != 0 {
+		t.Errorf("localEditRoot has %d entries, want none", len(entries))
+	}
+}
+
+func TestPrintInPlaceReport(t *testing.T) {
+	res := ingest.CardResult{Files: []ingest.FileResult{
+		{SourcePath: "/f/a.jpg", NodeUUID: "n1", ArchivePath: "2026/a.jpg"},
+		{SourcePath: "/f/b.jpg", Skipped: true, SkipReason: "deduplicated: the server already holds this file"},
+		{SourcePath: "/f/c.jpg", Skipped: true, Deferred: true, SkipReason: "not uploaded: server unreachable -- run the import again later"},
+	}}
+	var buf bytes.Buffer
+	if printInPlaceReport(&buf, "/f", res, time.Second) {
+		t.Error("a file that was not uploaded must make the run not OK")
+	}
+	out := buf.String()
+	for _, want := range []string{"1 uploaded", "1 not uploaded", "[NOT UPLOADED] /f/c.jpg", "were not queued"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("report missing %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "safe to eject") {
+		t.Errorf("an in-place report never says safe to eject:\n%s", out)
+	}
+}

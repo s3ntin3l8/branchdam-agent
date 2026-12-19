@@ -5,13 +5,17 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	"github.com/s3ntin3l8/branchdam-agent/internal/ingest"
 )
 
 // handleImportFolder executes the "Import from folder…" manual source selection
 // flow (issue #80): prompts the operator for a directory via pickDir, checks
 // whether the chosen directory is already in r.WatchDirs(), shows an OS
 // notification via notify if so and aborts, or triggers an ingest of the path
-// directly as a one-shot source via r.TriggerIngest.
+// directly as a one-shot source via r.TriggerIngest. In upload mode, once the
+// folder is picked, the Runner's InPlaceChooser asks whether to copy it into
+// the local edit root (the default) or upload it in place.
 //
 // Returns true iff r.TriggerIngest was actually called (either success or
 // engine error -- both dispatch IngestSummary through Runner.SetLastIngest
@@ -33,6 +37,18 @@ func handleImportFolder(ctx context.Context, r *Runner, pickDir func(ctx context
 				notify(ctx, "Already ingesting this path")
 			}
 			return false
+		}
+	}
+
+	// In upload mode the operator chooses, per import, between copying the
+	// folder into the local edit root and uploading it where it is.
+	if choose := r.chooseInPlace(); choose != nil {
+		inPlace, proceed := choose(ctx, path)
+		if !proceed {
+			return false
+		}
+		if inPlace {
+			ctx = ingest.WithInPlace(ctx)
 		}
 	}
 

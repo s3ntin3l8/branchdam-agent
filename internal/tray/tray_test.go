@@ -29,6 +29,7 @@ type fakeIngester struct {
 	offlineErr    error
 	calls         []string
 	offlineCalls  []string
+	inPlace       []bool // per IngestCard call: whether ctx asked for in place
 }
 
 func captureLogs(t *testing.T) *bytes.Buffer {
@@ -40,8 +41,9 @@ func captureLogs(t *testing.T) *bytes.Buffer {
 	return &buf
 }
 
-func (f *fakeIngester) IngestCard(_ context.Context, cardRoot string) (ingest.CardResult, error) {
+func (f *fakeIngester) IngestCard(ctx context.Context, cardRoot string) (ingest.CardResult, error) {
 	f.calls = append(f.calls, cardRoot)
+	f.inPlace = append(f.inPlace, ingest.InPlaceOf(ctx))
 	return f.result, f.err
 }
 

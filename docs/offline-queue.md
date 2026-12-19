@@ -649,6 +649,30 @@ every file and never burns a retry on it:
 The tray's Overview shows the server's free space (`Status.ServerStorage`, from the last drain
 pass) next to the working-copy figure.
 
+### Upload in place (`ingest -in-place`, no local copy, never queued)
+
+"Import from folder…" in the tray and window, and `ingest -in-place`, can upload a folder from where
+it sits (`ingest.WithInPlace`). Per file the engine hashes the source once (BLAKE3 and FastHash,
+no write), asks `check-content` and skips a file the server holds (reported as deduplicated), and
+otherwise uploads the source itself -- one request or tus, chosen by `resumableUploadMinBytes` as
+usual -- with `X-Blake3-Hash`. It then re-`stat`s the source: a changed size or mtime fails that
+file, not the pass. Sidecars keep their pairing and follow their master's server name.
+
+Nothing is created under `localEditRoot` (no temp file, no rename, and no tus resume state: the
+upload URL is never recorded), and the source is only ever opened for reading.
+
+**It is not queued.** The source is not a verified copy the agent owns, so none of the holds above
+(metered link, unreachable server, full server) writes a row. Each such file is reported
+`Deferred` -- "not uploaded ... run the import again later" -- and the tray notification says to
+run the import again. A transport error or a 507 latches the pass like an unreachable server, so
+the remaining files are reported without a request each. Running the import again uploads only the
+files the server does not hold yet, through the same `check-content` lookup.
+
+`prune` only acts on `queue.db` rows, so it never touches in-place files, and the catalog
+integrations (Luminar, Apple Photos) already find files by content hash through `check-content`,
+so no source path is recorded in `queue.db` or the node index. In place is upload mode only, and
+only for a folder: a detected card always copies.
+
 ## Soft-Delete Trash Buffer Lifecycle
 
 When an agent emits `EVENT_NODE_DELETED` (or when files are deleted from the DAM):

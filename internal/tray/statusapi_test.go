@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/s3ntin3l8/branchdam-agent/internal/branchdam"
+	"github.com/s3ntin3l8/branchdam-agent/internal/ingest"
 )
 
 func TestIsLoopbackHost(t *testing.T) {
@@ -328,6 +329,8 @@ type spyActions struct {
 	configIncomplete bool
 	nowVolumes       []string
 	watchDirs        []string
+	uploadMode       bool
+	lastInPlace      bool // whether the last TriggerIngest ctx asked for in place
 	cancelResult     bool
 	cancelCalls      int
 	ingested         chan string // receives every TriggerIngest cardPath when non-nil
@@ -344,8 +347,9 @@ type spyActions struct {
 	lastRevealID HookID
 }
 
-func (a *spyActions) TriggerIngest(_ context.Context, cardPath string) IngestSummary {
+func (a *spyActions) TriggerIngest(ctx context.Context, cardPath string) IngestSummary {
 	a.lastCardPath = cardPath
+	a.lastInPlace = ingest.InPlaceOf(ctx)
 	if a.ingested != nil {
 		a.ingested <- cardPath
 	}
@@ -370,6 +374,7 @@ func (a *spyActions) GateHeld() bool {
 }
 func (a *spyActions) ConfigIncomplete() bool     { return a.configIncomplete }
 func (a *spyActions) IngestNowVolumes() []string { return a.nowVolumes }
+func (a *spyActions) UploadMode() bool           { return a.uploadMode }
 func (a *spyActions) WatchDirs() []string        { return a.watchDirs }
 func (a *spyActions) FailedQueueRows(_ context.Context, limit int) ([]FailedQueueRow, error) {
 	a.failedLimit = limit

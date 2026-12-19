@@ -106,6 +106,32 @@ func trayConfirm(run dialogRunner) func(ctx context.Context, title, body string)
 	}
 }
 
+// trayInPlacePrompt asks, after "Import from folder…" has picked a folder
+// (upload mode only), whether to copy it into the local edit root as a card
+// is or to upload it where it sits. Closing the question imports nothing,
+// and so does a render failure: it is no answer.
+func trayInPlacePrompt(run dialogRunner) tray.InPlaceChooser {
+	return func(ctx context.Context, folder string) (inPlace, proceed bool) {
+		_, exitCode, err := run(ctx, "-kind", "question", "-icon", "info",
+			"-title", "branchDAM Agent",
+			"-message", fmt.Sprintf("How should %s be imported?", filepath.Base(folder)),
+			"-ok-label", "Copy into scratch and upload",
+			"-extra-button", "Upload in place (keep files where they are)",
+			"-cancel-label", "Cancel")
+		if err != nil {
+			slog.Warn("import from folder: the in-place question failed to render; importing nothing", "err", err)
+			return false, false
+		}
+		switch exitCode {
+		case dialogExitOK:
+			return false, true
+		case dialogExitExtraButton:
+			return true, true
+		}
+		return false, false
+	}
+}
+
 // trayLocalDeletePrompt asks "N local copies deleted. Also trash on
 // server?" with Trash on server / Keep on server buttons. Closing the
 // dialog (or a render failure) is no answer: the copies stay listed on the
@@ -619,6 +645,7 @@ func runTrayCmd(args []string) int {
 		return probeArchive(pctx, root, client, cfg.Ingest.EffectiveUploadStream())
 	})
 	runner.SetUploadMode(cfg.Ingest.EffectiveUploadStream())
+	runner.SetInPlaceChooser(trayInPlacePrompt(dialog))
 	runner.SetOfflineFallback(offlineFallback(cfg))
 
 	// Server reachability check ("Test connection" / the status page's
