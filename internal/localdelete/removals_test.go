@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
@@ -15,22 +16,38 @@ import (
 
 type fakeRemovalServer struct {
 	pending []branchdam.Removal
-	acks    map[string]string
+	acks    map[int64]string
+	// pageSize caps one page below the requested limit (0: the limit).
+	pageSize int
 }
 
-func (f *fakeRemovalServer) ListRemovals(_ context.Context, limit int) ([]branchdam.Removal, error) {
-	var out []branchdam.Removal
+// ListRemovals pages like the server: the cursor is the id of the last item
+// returned, acked removals leave the list.
+func (f *fakeRemovalServer) ListRemovals(_ context.Context, cursor string, limit int) (branchdam.RemovalsResponse, error) {
+	after := int64(0)
+	if cursor != "" {
+		after, _ = strconv.ParseInt(cursor, 10, 64)
+	}
+	if f.pageSize > 0 && f.pageSize < limit {
+		limit = f.pageSize
+	}
+	var out branchdam.RemovalsResponse
 	for _, r := range f.pending {
-		if _, done := f.acks[r.ID]; !done && len(out) < limit {
-			out = append(out, r)
+		if _, done := f.acks[r.ID]; done || r.ID <= after {
+			continue
 		}
+		if len(out.Items) == limit {
+			out.NextCursor = strconv.FormatInt(out.Items[len(out.Items)-1].ID, 10)
+			break
+		}
+		out.Items = append(out.Items, r)
 	}
 	return out, nil
 }
 
 func (f *fakeRemovalServer) AckRemovals(_ context.Context, rs []branchdam.RemovalResult) error {
 	if f.acks == nil {
-		f.acks = map[string]string{}
+		f.acks = map[int64]string{}
 	}
 	for _, r := range rs {
 		f.acks[r.ID] = r.Result
@@ -72,9 +89,9 @@ func TestRemoveTrashedUnchangedEditedUnknown(t *testing.T) {
 		t.Fatal(err)
 	}
 	srv := &fakeRemovalServer{pending: []branchdam.Removal{
-		{ID: "1", NodeUUID: "row-same.jpg"},
-		{ID: "2", NodeUUID: "row-edited.jpg"},
-		{ID: "3", NodeUUID: "no-such-uuid"},
+		{ID: 1, NodeUUID: "row-same.jpg"},
+		{ID: 2, NodeUUID: "row-edited.jpg"},
+		{ID: 3, NodeUUID: "no-such-uuid"},
 	}}
 	var trashed []string
 	res, err := RemoveTrashed(context.Background(), srv, f.store, f.root, func(p string) error {
@@ -84,10 +101,10 @@ func TestRemoveTrashedUnchangedEditedUnknown(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]string{"1": "removed", "2": "kept_modified", "3": "not_found"}
+	want := map[int64]string{1: "removed", 2: "kept_modified", 3: "not_found"}
 	for id, w := range want {
 		if srv.acks[id] != w {
-			t.Errorf("ack[%s] = %q, want %q", id, srv.acks[id], w)
+			t.Errorf("ack[%d] = %q, want %q", id, srv.acks[id], w)
 		}
 	}
 	if res.Removed != 1 || res.KeptModified != 1 || res.NotFound != 1 {
@@ -126,12 +143,12 @@ func TestRemoveTrashedMatchesServerNodeUUID(t *testing.T) {
 	if ok, err := f.store.MarkUploadDone(ctx, "row-up", "server-uuid", "rel/up.jpg", p); err != nil || !ok {
 		t.Fatalf("MarkUploadDone = %v, %v", ok, err)
 	}
-	srv := &fakeRemovalServer{pending: []branchdam.Removal{{ID: "1", NodeUUID: "server-uuid"}}}
+	srv := &fakeRemovalServer{pending: []branchdam.Removal{{ID: 1, NodeUUID: "server-uuid"}}}
 	if _, err := RemoveTrashed(ctx, srv, f.store, f.root, os.Remove); err != nil {
 		t.Fatal(err)
 	}
-	if srv.acks["1"] != "removed" {
-		t.Fatalf("ack = %q", srv.acks["1"])
+	if srv.acks[1] != "removed" {
+		t.Fatalf("ack = %q", srv.acks[1])
 	}
 	if _, err := os.Lstat(p); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("copy not removed")
@@ -168,7 +185,7 @@ func TestRemoveTrashedNeverTouchesOutsideRoot(t *testing.T) {
 		}
 	}
 	srv := &fakeRemovalServer{pending: []branchdam.Removal{
-		{ID: "1", NodeUUID: "u-dirlink"}, {ID: "2", NodeUUID: "u-filelink"}, {ID: "3", NodeUUID: "u-abs"},
+		{ID: 1, NodeUUID: "u-dirlink"}, {ID: 2, NodeUUID: "u-filelink"}, {ID: 3, NodeUUID: "u-abs"},
 	}}
 	trash := func(p string) error {
 		t.Errorf("trash called for %s", p)
@@ -192,7 +209,7 @@ func TestRemoveTrashedNeverTouchesOutsideRoot(t *testing.T) {
 func TestRemoveTrashedUnavailableRootAcksNothing(t *testing.T) {
 	f := newFixture(t)
 	addCopy(t, f, "a.jpg")
-	srv := &fakeRemovalServer{pending: []branchdam.Removal{{ID: "1", NodeUUID: "row-a.jpg"}}}
+	srv := &fakeRemovalServer{pending: []branchdam.Removal{{ID: 1, NodeUUID: "row-a.jpg"}}}
 	_, err := RemoveTrashed(context.Background(), srv, f.store, filepath.Join(t.TempDir(), "gone"), os.Remove)
 	if err == nil || len(srv.acks) != 0 {
 		t.Fatalf("err = %v, acks = %v; want an error and no acks", err, srv.acks)
@@ -202,12 +219,26 @@ func TestRemoveTrashedUnavailableRootAcksNothing(t *testing.T) {
 func TestRemoveTrashedFallsBackToDelete(t *testing.T) {
 	f := newFixture(t)
 	p := addCopy(t, f, "a.jpg")
-	srv := &fakeRemovalServer{pending: []branchdam.Removal{{ID: "1", NodeUUID: "row-a.jpg"}}}
+	srv := &fakeRemovalServer{pending: []branchdam.Removal{{ID: 1, NodeUUID: "row-a.jpg"}}}
 	_, err := RemoveTrashed(context.Background(), srv, f.store, f.root, func(string) error { return ostrash.ErrUnavailable })
-	if err != nil || srv.acks["1"] != "removed" {
+	if err != nil || srv.acks[1] != "removed" {
 		t.Fatalf("err = %v, acks = %v", err, srv.acks)
 	}
 	if _, err := os.Lstat(p); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("copy not deleted")
+	}
+}
+
+func TestRemoveTrashedFollowsCursorAcrossPages(t *testing.T) {
+	f := newFixture(t)
+	var pending []branchdam.Removal
+	for i, n := range []string{"a.jpg", "b.jpg", "c.jpg"} {
+		addCopy(t, f, n)
+		pending = append(pending, branchdam.Removal{ID: int64(i + 1), NodeUUID: "row-" + n})
+	}
+	srv := &fakeRemovalServer{pending: pending, pageSize: 2}
+	res, err := RemoveTrashed(context.Background(), srv, f.store, f.root, os.Remove)
+	if err != nil || res.Removed != 3 || len(srv.acks) != 3 {
+		t.Fatalf("res = %+v, err = %v, acks = %v", res, err, srv.acks)
 	}
 }

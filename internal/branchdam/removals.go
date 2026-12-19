@@ -21,20 +21,22 @@ const (
 // Removal is one pending removal the server queued for this device after an
 // "everywhere" trash (branchdam#1261).
 type Removal struct {
-	ID        string `json:"id"`
+	ID        int64  `json:"id"`
 	NodeUUID  string `json:"nodeUuid"`
 	FileName  string `json:"fileName"`
-	TrashedAt string `json:"trashedAt"`
+	TrashedAt int64  `json:"trashedAt"` // unix seconds
 }
 
 // RemovalsResponse is the body of GET /api/v1/agent/removals.
 type RemovalsResponse struct {
-	Removals []Removal `json:"removals"`
+	Items []Removal `json:"items"`
+	// NextCursor is the opaque cursor of the next page; empty on the last.
+	NextCursor string `json:"nextCursor,omitempty"`
 }
 
 // RemovalResult is one entry of an ack.
 type RemovalResult struct {
-	ID     string `json:"id"`
+	ID     int64  `json:"id"`
 	Result string `json:"result"`
 }
 
@@ -44,20 +46,26 @@ type RemovalAck struct {
 }
 
 // ListRemovals calls GET /api/v1/agent/removals for one page of up to limit
-// pending removals (limit <= 0 leaves the server's default). Acked removals
-// leave the list, so the next call returns the following page.
-func (c *Client) ListRemovals(ctx context.Context, limit int) ([]Removal, error) {
+// pending removals, starting after cursor ("" for the first page; limit <= 0
+// leaves the server's default). Follow RemovalsResponse.NextCursor for the
+// next page.
+func (c *Client) ListRemovals(ctx context.Context, cursor string, limit int) (RemovalsResponse, error) {
 	path := "/api/v1/agent/removals"
+	q := url.Values{}
+	if cursor != "" {
+		q.Set("cursor", cursor)
+	}
 	if limit > 0 {
-		q := url.Values{}
 		q.Set("limit", strconv.Itoa(limit))
+	}
+	if len(q) > 0 {
 		path += "?" + q.Encode()
 	}
 	var out RemovalsResponse
 	if err := c.get(ctx, path, &out); err != nil {
-		return nil, err
+		return RemovalsResponse{}, err
 	}
-	return out.Removals, nil
+	return out, nil
 }
 
 // AckRemovals calls POST /api/v1/agent/removals/ack with one result per

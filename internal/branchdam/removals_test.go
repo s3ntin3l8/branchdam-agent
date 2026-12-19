@@ -15,7 +15,7 @@ func TestClientListAndAckRemovals(t *testing.T) {
 		switch r.URL.Path {
 		case "/api/v1/agent/removals":
 			listQuery = r.Method + " " + r.URL.RawQuery
-			_, _ = w.Write([]byte(`{"removals":[{"id":"r1","nodeUuid":"n1","fileName":"a.jpg","trashedAt":"2026-12-18T10:00:00Z"}]}`))
+			_, _ = w.Write([]byte(`{"items":[{"id":42,"nodeUuid":"n1","fileName":"a.jpg","trashedAt":1760000000}],"nextCursor":"NDI"}`))
 		case "/api/v1/agent/removals/ack":
 			ackMethod = r.Method
 			_ = json.NewDecoder(r.Body).Decode(&gotAck)
@@ -24,17 +24,17 @@ func TestClientListAndAckRemovals(t *testing.T) {
 			http.NotFound(w, r)
 		}
 	})
-	got, err := c.ListRemovals(context.Background(), 50)
-	if err != nil || len(got) != 1 || got[0].ID != "r1" || got[0].NodeUUID != "n1" || got[0].FileName != "a.jpg" {
+	got, err := c.ListRemovals(context.Background(), "NDE", 50)
+	if err != nil || len(got.Items) != 1 || got.Items[0].ID != 42 || got.Items[0].NodeUUID != "n1" || got.Items[0].TrashedAt != 1760000000 || got.NextCursor != "NDI" {
 		t.Fatalf("ListRemovals = %+v, %v", got, err)
 	}
-	if listQuery != "GET limit=50" {
+	if listQuery != "GET cursor=NDE&limit=50" {
 		t.Errorf("list request = %q", listQuery)
 	}
-	if err := c.AckRemovals(context.Background(), []RemovalResult{{ID: "r1", Result: RemovalRemoved}}); err != nil {
+	if err := c.AckRemovals(context.Background(), []RemovalResult{{ID: 42, Result: RemovalRemoved}}); err != nil {
 		t.Fatal(err)
 	}
-	if ackMethod != http.MethodPost || len(gotAck.Results) != 1 || gotAck.Results[0] != (RemovalResult{ID: "r1", Result: "removed"}) {
+	if ackMethod != http.MethodPost || len(gotAck.Results) != 1 || gotAck.Results[0] != (RemovalResult{ID: 42, Result: "removed"}) {
 		t.Errorf("ack = %s %+v", ackMethod, gotAck)
 	}
 }

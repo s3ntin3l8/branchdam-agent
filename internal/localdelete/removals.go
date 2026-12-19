@@ -18,13 +18,13 @@ import (
 // removalPageSize is how many pending removals one fetch asks for.
 const removalPageSize = 100
 
-// maxRemovalPages bounds one pass so a server that keeps returning
-// un-acked removals cannot hold it in a loop.
+// maxRemovalPages bounds one pass so a server that keeps returning pages
+// cannot hold it in a loop.
 const maxRemovalPages = 50
 
 // RemovalClient is the slice of *branchdam.Client RemoveTrashed uses.
 type RemovalClient interface {
-	ListRemovals(ctx context.Context, limit int) ([]branchdam.Removal, error)
+	ListRemovals(ctx context.Context, cursor string, limit int) (branchdam.RemovalsResponse, error)
 	AckRemovals(ctx context.Context, results []branchdam.RemovalResult) error
 }
 
@@ -72,11 +72,13 @@ func RemoveTrashed(ctx context.Context, client RemovalClient, store *queue.Store
 		}
 		resolvedRoot = r
 	}
+	cursor := ""
 	for pg := 0; pg < maxRemovalPages; pg++ {
-		items, err := client.ListRemovals(ctx, removalPageSize)
+		page, err := client.ListRemovals(ctx, cursor, removalPageSize)
 		if err != nil {
 			return res, fmt.Errorf("localdelete: list removals: %w", err)
 		}
+		items := page.Items
 		if len(items) == 0 {
 			return res, nil
 		}
@@ -102,24 +104,23 @@ func RemoveTrashed(ctx context.Context, client RemovalClient, store *queue.Store
 				got.NotFound++
 			}
 		}
-		if len(acks) == 0 {
+		if len(acks) > 0 {
+			if err := client.AckRemovals(ctx, acks); err != nil {
+				// The files are gone already; the server re-lists these and the
+				// next pass acks them not_found. Do not count them as acked.
+				return res, fmt.Errorf("localdelete: ack removals: %w", err)
+			}
+			res.Removed += got.Removed
+			res.KeptModified += got.KeptModified
+			res.NotFound += got.NotFound
+			res.Declined += got.Declined
+		}
+		// Undecided removals stay queued server-side; the cursor moves past
+		// them so this pass does not refetch them.
+		if page.NextCursor == "" || page.NextCursor == cursor {
 			return res, nil
 		}
-		if err := client.AckRemovals(ctx, acks); err != nil {
-			// The files are gone already; the server re-lists these and the
-			// next pass acks them not_found. Do not count them as acked.
-			return res, fmt.Errorf("localdelete: ack removals: %w", err)
-		}
-		res.Removed += got.Removed
-		res.KeptModified += got.KeptModified
-		res.NotFound += got.NotFound
-		res.Declined += got.Declined
-		if len(acks) < len(items) {
-			return res, nil // some stay queued; do not refetch them in a loop
-		}
-		if len(items) < removalPageSize {
-			return res, nil
-		}
+		cursor = page.NextCursor
 	}
 	return res, nil
 }

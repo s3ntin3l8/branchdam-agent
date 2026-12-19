@@ -65,10 +65,17 @@ func contractCases() map[string]contractCase {
 		"resolve_snapshot_request":       {newDTO: func() any { return &ResolveSnapshot{} }},
 		"resolve_snapshot_response":      {newDTO: func() any { return &ResolveSnapshotResponse{} }},
 		"imports_request":                {newDTO: func() any { return &ImportSnapshot{} }},
-		"telemetry_request":              {newDTO: func() any { return &AgentTelemetryInput{} }},
-		"telemetry_response":             {newDTO: func() any { return &AgentTelemetryOutput{} }},
-		"upload_response":                {newDTO: func() any { return &UploadResponse{} }},
-		"upload_response_deduplicated":   {newDTO: func() any { return &UploadResponse{} }},
+		"telemetry_request": {
+			newDTO: func() any { return &AgentTelemetryInput{} },
+			notModelled: map[string]string{
+				"mobile": "the phone's telemetry block; the desktop agent never sends it",
+			},
+		},
+		"removals_response":            {newDTO: func() any { return &RemovalsResponse{} }},
+		"removals_ack_request":         {newDTO: func() any { return &RemovalAck{} }},
+		"telemetry_response":           {newDTO: func() any { return &AgentTelemetryOutput{} }},
+		"upload_response":              {newDTO: func() any { return &UploadResponse{} }},
+		"upload_response_deduplicated": {newDTO: func() any { return &UploadResponse{} }},
 	}
 }
 
@@ -80,6 +87,8 @@ var contractNotUsed = map[string]string{
 	"source_status_query":    "the agent never calls GET /api/v1/agent/source-status",
 	"source_status_response": "the agent never calls GET /api/v1/agent/source-status",
 	"check_content_query":    "checked by TestContractCheckContentQuery",
+	"removals_query":         "checked by TestContractRemovalsQuery",
+	"removals_ack_response":  "the agent ignores the ack's body (recorded/ignored counts)",
 	"upload_request_headers": "checked by TestContractUploadHeaders",
 	"assets_query":           "the agent never calls GET /api/v1/agent/assets",
 	"assets_response":        "the agent never calls GET /api/v1/agent/assets",
@@ -317,5 +326,31 @@ func TestContractUploadHeaders(t *testing.T) {
 		if v := got.Get(name); v != want {
 			t.Errorf("header %s = %q, want %q", name, v, want)
 		}
+	}
+}
+
+// TestContractRemovalsQuery: the query parameters ListRemovals sends are
+// exactly the server fixture's names.
+func TestContractRemovalsQuery(t *testing.T) {
+	var fx map[string]any
+	if err := json.Unmarshal(readContractFixture(t, "removals_query"), &fx); err != nil {
+		t.Fatal(err)
+	}
+	cursor, _ := fx["cursor"].(string)
+	limit, _ := fx["limit"].(float64)
+	if cursor == "" || limit <= 0 {
+		t.Fatalf("removals_query fixture lacks cursor or limit: %v", fx)
+	}
+	var got map[string][]string
+	_, c := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		got = r.URL.Query()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"items":[]}`))
+	})
+	if _, err := c.ListRemovals(context.Background(), cursor, int(limit)); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got["cursor"][0] != cursor || got["limit"][0] != strconv.Itoa(int(limit)) {
+		t.Errorf("ListRemovals query = %v, fixture = %v", got, fx)
 	}
 }
