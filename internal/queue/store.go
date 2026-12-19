@@ -862,13 +862,15 @@ func (s *Store) TrashedUploadByLocalPath(ctx context.Context, localPath string) 
 }
 
 // UnfinishedUploadByLocalPath is PendingUploadByLocalPath that also matches a
-// FAILED row: a card re-insert that uploads the file itself closes either.
+// FAILED or TRASHED_ON_SERVER row: a card re-insert that uploads the file
+// itself closes any of them. A caller that treats the match as FAILED must
+// check the row's UploadStatus.
 func (s *Store) UnfinishedUploadByLocalPath(ctx context.Context, localPath string) (Record, bool, error) {
 	return s.uploadRowBy(ctx, "local_path "+localPath, "local_path = ?", []any{localPath}, StatusPending, StatusFailed, StatusTrashedOnServer)
 }
 
-// UnfinishedUploadBySource returns the OriginUpload row, PENDING or FAILED,
-// that was queued for the card file at sourcePath with content fullHash
+// UnfinishedUploadBySource returns the OriginUpload row, PENDING, FAILED or
+// TRASHED_ON_SERVER, that was queued for the card file at sourcePath with content fullHash
 // (BLAKE3, case-insensitive), or ok=false. A card re-insert that uploads the
 // file itself uses it to find the row it just made redundant, whether or not
 // it moved the deferred copy -- and a FAILED row too, which otherwise would

@@ -101,6 +101,12 @@ func (e *Engine) queueDeferredUpload(ctx context.Context, fr FileResult, it uplo
 	if failed, found, err := e.Queue.UnfinishedUploadByLocalPath(durable, fr.LocalPath); err != nil {
 		slog.Warn("upload: could not look up a failed upload for this copy; leaving the file deferred", "path", fr.LocalPath, "err", err)
 		return fr
+	} else if found && failed.UploadStatus == queue.StatusTrashedOnServer {
+		// Only reachable when the copy no longer matches the size/mtime
+		// recorded for the trashed answer: that answer no longer describes
+		// these bytes, and Drain never visits the row, so leave it deferred.
+		slog.Warn("upload: a trashed-on-server row owns this copy but its size or mtime no longer matches; leaving the file deferred", "path", fr.LocalPath, "node", failed.NodeUUID)
+		return fr
 	} else if found { // PENDING returned above, so this one is FAILED
 		if info.Size() != failed.SizeBytes || info.ModTime().Unix() != failed.MtimeUnix {
 			slog.Warn("upload: a failed upload row owns this copy but its size or mtime no longer matches; leaving the file deferred", "path", fr.LocalPath, "node", failed.NodeUUID)

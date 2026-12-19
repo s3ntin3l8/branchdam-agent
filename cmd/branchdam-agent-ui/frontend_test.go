@@ -543,3 +543,23 @@ func TestNumberFieldStyledInGridAndFocus(t *testing.T) {
 		t.Error(`style.css is missing .field-row > input[type="number"]:focus in an outline rule`)
 	}
 }
+
+// TestTrashedOnServerSurfacesPinned keeps the three app.js places that show
+// files the server reports as trashed from silently regressing.
+func TestTrashedOnServerSurfacesPinned(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("frontend", "dist", "app.js"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(raw)
+	for _, want := range []string{
+		`last.trashedOnServer`,
+		`Trashed on server (not offered)`,
+		`c.TrashedOnServer ?? 0`,
+		`li.trashedOnServer ? ` + "`${li.trashedOnServer} trashed on server`",
+	} {
+		if !strings.Contains(src, want) {
+			t.Errorf("app.js lost %q", want)
+		}
+	}
+}
