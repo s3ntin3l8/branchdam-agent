@@ -73,8 +73,10 @@ const inPlaceDedupReason = "deduplicated: the server already holds this file"
 
 // sourceStamp is what must not change between hashing a source file and
 // the end of its upload.
+// It follows a symlink, like the rest of the engine, so the size matches
+// the bytes the open-and-read of the target returns.
 func sourceStamp(path string) (os.FileInfo, error) {
-	return os.Lstat(path)
+	return os.Stat(path)
 }
 
 func sameStamp(a, b os.FileInfo) bool {

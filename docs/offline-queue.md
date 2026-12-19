@@ -655,7 +655,7 @@ pass) next to the working-copy figure.
 it sits (`ingest.WithInPlace`). Per file the engine hashes the source once (BLAKE3 and FastHash,
 no write), asks `check-content` and skips a file the server holds (reported as deduplicated), and
 otherwise uploads the source itself -- one request or tus, chosen by `resumableUploadMinBytes` as
-usual -- with `X-Blake3-Hash`. It then re-`Lstat`s the source: a changed size or mtime fails that
+usual -- with `X-Blake3-Hash`. It then re-`stat`s the source: a changed size or mtime fails that
 file, not the pass. Sidecars keep their pairing and follow their master's server name.
 
 Nothing is created under `localEditRoot` (no temp file, no rename, and no tus resume state: the

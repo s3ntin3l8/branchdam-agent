@@ -306,3 +306,30 @@ func TestInPlaceTusUploadsFromSource(t *testing.T) {
 		t.Errorf("localEditRoot has %v", got)
 	}
 }
+
+func TestInPlaceUploadsSymlinkedSource(t *testing.T) {
+	dir := t.TempDir()
+	card, localRoot, elsewhere := filepath.Join(dir, "shoot"), filepath.Join(dir, "local"), filepath.Join(dir, "elsewhere")
+	for _, d := range []string{localRoot} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mt := time.Date(2025, 5, 4, 12, 0, 0, 0, time.UTC)
+	writeUploadCardFile(t, elsewhere, "REAL_0001.JPG", "bytes much longer than the link target path is", mt)
+	writeUploadCardFile(t, card, "placeholder.JPG", "x", mt)
+	link := filepath.Join(card, "IMG_0001.JPG")
+	if err := os.Symlink(filepath.Join(elsewhere, "REAL_0001.JPG"), link); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	u := &recordingUploader{}
+	res, err := newUploadEngine(u, localRoot).IngestCard(WithInPlace(context.Background()), card)
+	if err != nil {
+		t.Fatalf("IngestCard: %v", err)
+	}
+	for _, f := range res.Files {
+		if f.Err != nil {
+			t.Errorf("%s: %v", f.SourcePath, f.Err)
+		}
+	}
+}

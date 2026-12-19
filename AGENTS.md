@@ -79,7 +79,7 @@ One line each; the full statement (with edge cases, issue history and file point
 [`docs/invariants.md`](docs/invariants.md) under the same number. Read the full entry before changing the code it
 names.
 
-1. **Streaming Dual-Write**: the card is read once (`DualWrite` to local SSD + NAS, or one verified temp copy in upload mode), hashing xxHash64 + BLAKE3 in flight. Never re-read the card to hash.
+1. **Streaming Dual-Write**: the card is read once (`DualWrite` to local SSD + NAS, or one verified temp copy in upload mode), hashing xxHash64 + BLAKE3 in flight. Never re-read the card to hash. (An in-place folder import, upload mode only and never a card, reads each source twice: hash, then upload.)
 2. **Cache-Defeating Verify**: fsync, close, re-open unbuffered; fall back to buffered only at open time and only on the "unbuffered unsupported" errors. macOS `F_NOCACHE` is advisory.
 3. **Offline Queue Safety**: ingest intent is in `queue.db` before any network call (offline always, online whenever the queue is on -- the default, `config.Config.QueueDBPath()` -- and upload-mode files held back on a metered link or an unreachable server as `UPLOAD` rows; a transport error never deletes the verified local copy); a POST that isn't accepted stays `Queued` for `Drain`. Queue schema changes are forward-only and additive, because an older binary (e.g. after a self-update rollback) opens a newer `queue.db` as is (CONTRIBUTING.md).
 4. **Path Translation**: payload paths are container-absolute via `pathMappings` (longest prefix) before dispatch.

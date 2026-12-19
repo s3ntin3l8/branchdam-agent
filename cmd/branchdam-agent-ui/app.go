@@ -671,7 +671,7 @@ func (a *App) ChooseImportMode(folder string) (string, error) {
 	selected, err := messageDialogFunc(ctx, runtime.MessageDialogOptions{
 		Type:          runtime.QuestionDialog,
 		Title:         "Import from folder",
-		Message:       fmt.Sprintf("How should %s be imported?", filepath.Base(folder)),
+		Message:       fmt.Sprintf("How should %s be imported? Yes: %s. No: %s.", filepath.Base(folder), importCopyLabel, importInPlaceLabel),
 		Buttons:       []string{importCopyLabel, importInPlaceLabel},
 		DefaultButton: importCopyLabel,
 		CancelButton:  importCopyLabel,

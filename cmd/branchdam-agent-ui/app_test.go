@@ -1844,4 +1844,10 @@ func TestChooseImportModeResponses(t *testing.T) {
 	if got.Type != wailsruntime.QuestionDialog || got.DefaultButton != importCopyLabel || len(got.Buttons) != 2 {
 		t.Errorf("dialog options = %+v, want a question defaulting to the copy", got)
 	}
+	// Windows shows only Yes/No, so the message itself must say what each does.
+	for _, want := range []string{"Shoot", "Yes: " + importCopyLabel, "No: " + importInPlaceLabel} {
+		if !strings.Contains(got.Message, want) {
+			t.Errorf("dialog message %q lacks %q", got.Message, want)
+		}
+	}
 }
