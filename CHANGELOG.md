@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.28.0](https://github.com/s3ntin3l8/branchdam-agent/compare/v1.27.0...v1.28.0) (2026-12-19)
+
+
+### Features
+
+* **ingest:** pause imports when the server is full and show its free space ([44b6e51](https://github.com/s3ntin3l8/branchdam-agent/commit/44b6e5140394b3aabc95e04777c3458b760791a4))
+* **ingest:** remove the local edit copy of an asset the server trashed everywhere ([162aa18](https://github.com/s3ntin3l8/branchdam-agent/commit/162aa18ab9e8ab8532df639769c8b221379ca799))
+* **ingest:** report deleted local edit copies per the device's delete default ([c8f40ae](https://github.com/s3ntin3l8/branchdam-agent/commit/c8f40ae2aba3f72616e3d27d3498aa4d76603938))
+* **ingest:** stop offering files the server reports as trashed ([3d986b1](https://github.com/s3ntin3l8/branchdam-agent/commit/3d986b1e90043866c59e5c9be1cb5d7fdd075fa5))
+
 ## [1.27.0](https://github.com/s3ntin3l8/branchdam-agent/compare/v1.26.0...v1.27.0) (2026-12-16)
 
 
