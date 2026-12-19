@@ -761,8 +761,8 @@ func (s *Store) MarkUploadDone(ctx context.Context, nodeUUID, serverNodeUUID, se
 	res, err := s.db.ExecContext(ctx,
 		`UPDATE queue_nodes SET upload_status = ?, server_node_uuid = ?, server_relative_path = ?, local_path = ?, upload_last_error = '',
 	upload_resume_url = ''
-WHERE node_uuid = ? AND upload_status IN (?, ?)`,
-		StatusDone, serverNodeUUID, serverRelativePath, localPath, nodeUUID, StatusPending, StatusFailed)
+WHERE node_uuid = ? AND upload_status IN (?, ?, ?)`,
+		StatusDone, serverNodeUUID, serverRelativePath, localPath, nodeUUID, StatusPending, StatusFailed, StatusTrashedOnServer)
 	if err != nil {
 		return false, fmt.Errorf("queue: mark upload done for %s: %w", nodeUUID, err)
 	}
@@ -864,7 +864,7 @@ func (s *Store) TrashedUploadByLocalPath(ctx context.Context, localPath string) 
 // UnfinishedUploadByLocalPath is PendingUploadByLocalPath that also matches a
 // FAILED row: a card re-insert that uploads the file itself closes either.
 func (s *Store) UnfinishedUploadByLocalPath(ctx context.Context, localPath string) (Record, bool, error) {
-	return s.uploadRowBy(ctx, "local_path "+localPath, "local_path = ?", []any{localPath}, StatusPending, StatusFailed)
+	return s.uploadRowBy(ctx, "local_path "+localPath, "local_path = ?", []any{localPath}, StatusPending, StatusFailed, StatusTrashedOnServer)
 }
 
 // UnfinishedUploadBySource returns the OriginUpload row, PENDING or FAILED,
@@ -874,7 +874,7 @@ func (s *Store) UnfinishedUploadByLocalPath(ctx context.Context, localPath strin
 // it moved the deferred copy -- and a FAILED row too, which otherwise would
 // stay in the failed list forever, its copy uploaded but nothing to dismiss.
 func (s *Store) UnfinishedUploadBySource(ctx context.Context, sourcePath, fullHash string) (Record, bool, error) {
-	return s.uploadRowBy(ctx, "source_path "+sourcePath, "source_path = ? AND full_hash = ? COLLATE NOCASE", []any{sourcePath, fullHash}, StatusPending, StatusFailed)
+	return s.uploadRowBy(ctx, "source_path "+sourcePath, "source_path = ? AND full_hash = ? COLLATE NOCASE", []any{sourcePath, fullHash}, StatusPending, StatusFailed, StatusTrashedOnServer)
 }
 
 // SetUploadLocalPath corrects the local_path of an UPLOAD row after a move

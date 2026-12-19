@@ -783,6 +783,12 @@ func (e *Engine) confirmRegistered(ctx context.Context, fr FileResult, srcInfo o
 
 	if res, found := e.serverHasLiveContent(ctx, fr.SourcePath, fastHash, size, fullHash, dedup); found {
 		fr.Skipped = true
+		if res.Trashed && !res.Found {
+			fr.ExistingNodeUUID = res.NodeUUID
+			fr.SkipReason = trashedOnServerReason
+			fr.TrashedOnServer = true
+			return fr
+		}
 		if containerErr == nil && res.FilePath == containerPath {
 			fr.NodeUUID = res.NodeUUID
 			fr.SkipReason = fmt.Sprintf("%s; registered as node %s", alreadyIngestedReason, res.NodeUUID)
@@ -821,7 +827,7 @@ func (e *Engine) confirmRegistered(ctx context.Context, fr FileResult, srcInfo o
 }
 
 // serverHasLiveContent asks GET /api/v1/agent/check-content whether a
-// live node (ACTIVE or HIDDEN) already has the content of an
+// live node (ACTIVE or HIDDEN), or only a trashed one (res.Trashed), has the content of an
 // already-present local copy -- confirmRegistered's step 2. The full hash
 // is already in hand, so there is no pre-screen: it goes straight to the
 // definitive full-hash lookup, sending fastHash and sizeBytes alongside
@@ -864,6 +870,11 @@ func (e *Engine) serverHasLiveContent(ctx context.Context, srcPath, fastHash str
 		return branchdam.ContentCheckResult{}, false
 	}
 	if res.Found && isLiveLifecycleState(res.LifecycleState) {
+		return res, true
+	}
+	if res.Trashed && !res.Found && res.NodeUUID != "" {
+		// Held only in the server's trash: reported to the caller (found=true,
+		// res.Trashed) so it skips instead of registering a fresh live node.
 		return res, true
 	}
 	return branchdam.ContentCheckResult{}, false

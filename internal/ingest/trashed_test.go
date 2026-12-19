@@ -223,3 +223,57 @@ func TestTusPreScreenTrashedAnswer(t *testing.T) {
 		t.Errorf("hit = %+v, an older server's trashed node must still upload", hit)
 	}
 }
+
+// A second pass over the same card finds both copies already in place and
+// asks the server again: a trashed answer must skip, not register a node.
+func TestReingestOfTrashedContentStaysSkipped(t *testing.T) {
+	dir := t.TempDir()
+	cardRoot := filepath.Join(dir, "card")
+	writeCard(t, cardRoot, map[string]string{"DSC0001.JPG": "trashed-reingest-bytes"})
+	client := &fakeCheckContentClient{checkFunc: trashedCheck}
+	e := newTestEngine(t, client, filepath.Join(dir, "archive"), filepath.Join(dir, "local"))
+	for pass := 1; pass <= 2; pass++ {
+		res, err := e.IngestCard(context.Background(), cardRoot)
+		if err != nil {
+			t.Fatalf("pass %d: %v", pass, err)
+		}
+		fr := res.Files[0]
+		if fr.Err != nil || !fr.Skipped || !fr.TrashedOnServer || fr.SkipReason != "trashed on server" || fr.ExistingNodeUUID != trashedNode {
+			t.Fatalf("pass %d result = %+v", pass, fr)
+		}
+	}
+	if len(client.calls) != 0 {
+		t.Errorf("registered %d nodes, want none", len(client.calls))
+	}
+}
+
+// A queued sidecar of a master the server holds only in its trash is held
+// back with it, never uploaded alone.
+func TestDrainHoldsSidecarOfTrashedMaster(t *testing.T) {
+	dir := t.TempDir()
+	card, localRoot := filepath.Join(dir, "card"), filepath.Join(dir, "local")
+	writeUploadCardFile(t, card, "IMG_0001.JPG", "master bytes", time.Time{})
+	writeUploadCardFile(t, card, "IMG_0001.xmp", "<xmp/>", time.Time{})
+	store, _ := openUploadQueue(t)
+	ingestOne(t, meteredQueueEngine(t, localRoot, store), card)
+
+	client := &drainUploadClient{
+		status: "DEDUPLICATED", lifecycleState: "TRASHED",
+		relPath: func(o branchdam.UploadOptions) string { return "2025/" + o.Filename },
+	}
+	if _, err := Drain(context.Background(), client, store, "agent-1", fixedNow(time.Now())); err != nil {
+		t.Fatal(err)
+	}
+	rows := allRows(t, store)
+	if len(rows) != 2 {
+		t.Fatalf("rows = %d, want master and sidecar", len(rows))
+	}
+	for _, r := range rows {
+		if r.UploadStatus != queue.StatusTrashedOnServer {
+			t.Errorf("row %s = %s, want trashed_on_server", r.LocalPath, r.UploadStatus)
+		}
+	}
+	if len(client.uploads) != 1 {
+		t.Errorf("uploads = %d, want 1 (the master only)", len(client.uploads))
+	}
+}

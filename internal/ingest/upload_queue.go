@@ -408,6 +408,11 @@ func drainUploadOne(uctx context.Context, up uploadDrainer, store *queue.Store, 
 		case master.UploadStatus == queue.StatusFailed:
 			fail("master upload failed: " + master.UploadLastError)
 			return
+		case master.UploadStatus == queue.StatusTrashedOnServer:
+			// The master is only in the server's trash: a sidecar uploaded
+			// alone would create a live node detached from it. Hold it too.
+			finishTrashedUpload(durable, store, r, &branchdam.UploadResponse{NodeUUID: master.ServerNodeUUID}, stats)
+			return
 		case master.UploadStatus == queue.StatusDone:
 			name = sidecarNameFromMaster(master.ServerRelativePath, r.SidecarTail, r.SidecarByName, name)
 		}
