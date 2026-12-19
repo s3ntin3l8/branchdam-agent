@@ -71,8 +71,11 @@ type drainClient interface {
 
 // DrainStats summarizes one Drain pass.
 type DrainStats struct {
-	HandshakeOK       bool
-	ServerVersion     string
+	HandshakeOK   bool
+	ServerVersion string
+	// DeleteDefault is the handshake's per-device delete default ("" from
+	// an older server).
+	DeleteDefault     string
 	HandshakeErr      error
 	NodeCreatedSent   int
 	ArchiveCopiesDone int
@@ -150,6 +153,7 @@ func Drain(ctx context.Context, client drainClient, store *queue.Store, agentID 
 			drainOpts.holdFull = stats.StorageFull
 			drainOpts.holdFullLocationID = t.StorageLocationID
 		}
+		stats.DeleteDefault = hs.DeleteDefault
 	}
 
 	rows, err := store.Pending(ctx)

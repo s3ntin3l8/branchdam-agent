@@ -722,3 +722,14 @@ func TestClientCheckContent(t *testing.T) {
 		}
 	})
 }
+
+func TestNodeDeletedPayloadScope(t *testing.T) {
+	b, _ := json.Marshal(NodeDeletedPayload{NodeUUID: "u"})
+	if string(b) != `{"nodeUuid":"u"}` {
+		t.Fatalf("empty scope must be omitted, got %s", b)
+	}
+	b, _ = json.Marshal(NodeDeletedPayload{NodeUUID: "u", Scope: DeleteScopeEverywhere})
+	if string(b) != `{"nodeUuid":"u","scope":"everywhere"}` {
+		t.Fatalf("got %s", b)
+	}
+}

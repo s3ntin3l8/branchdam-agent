@@ -34,7 +34,7 @@ import (
 // currentSchemaVersion is the latest schema version Open/migrate must bring
 // a queue.db to. Bump this and add a migration entry to the migrations
 // slice whenever the schema changes in a backward-incompatible way.
-const currentSchemaVersion = 6
+const currentSchemaVersion = 7
 
 // Status values for the three independent per-step columns.
 const (
@@ -1027,7 +1027,11 @@ func (s *Store) CollectGarbageIfDue(ctx context.Context, now time.Time) (int, er
 //   - its local edit copy is gone (Lstat says it does not exist). While the
 //     copy exists the row is what prune checks before deleting it, and what
 //     marks the name as the agent's own; a stat error other than "not
-//     there" keeps the row.
+//     there" keeps the row;
+//   - it is not a deletion still to be reported: a reportable row (see
+//     reportableSQL) whose local_copy_state is empty or DELETED is kept
+//     until the local-delete sweep reports it (REPORTED) or prune marks it
+//     AGENT_REMOVED, so GC can never swallow a deletion before it is sent.
 //
 // Candidates are listed first and the connection released before any stat
 // (the pool has one connection), and each DELETE re-checks the
@@ -1039,7 +1043,12 @@ func (s *Store) CollectGarbage(ctx context.Context, now time.Time, retention tim
 	// sidecar after the master's server-assigned name, which only the
 	// master's row remembers.
 	finishedOld := `(` + terminalSQL + `) AND NOT ` + failedSQL + ` AND created_at_unix < ?` +
-		` AND node_uuid NOT IN (SELECT master_node_uuid FROM queue_nodes WHERE master_node_uuid <> '' AND upload_status IN ('PENDING', 'FAILED'))`
+		` AND node_uuid NOT IN (SELECT master_node_uuid FROM queue_nodes WHERE master_node_uuid <> '' AND upload_status IN ('PENDING', 'FAILED'))` +
+		` AND local_copy_state <> '` + LocalCopyDeleted + `'` +
+		// A reportable row whose copy absence was not yet noted is a
+		// deletion nobody has detected or reported: keep it until the
+		// sweep marks it (or prune marks AGENT_REMOVED).
+		` AND NOT (` + reportableSQL + ` AND local_copy_state = '')`
 
 	rows, err := s.db.QueryContext(ctx, `SELECT id, local_path FROM queue_nodes WHERE `+finishedOld+` ORDER BY id ASC`, cutoff)
 	if err != nil {

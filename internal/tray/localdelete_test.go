@@ -1,0 +1,62 @@
+package tray
+
+import (
+	"context"
+	"testing"
+)
+
+type fakeLocalDeleteReporter struct {
+	awaiting []DeletedCopy
+	ask      bool
+	answers  []bool
+}
+
+func (f *fakeLocalDeleteReporter) Sweep(context.Context) (LocalDeleteSweep, error) {
+	return LocalDeleteSweep{Awaiting: f.awaiting, Ask: f.ask}, nil
+}
+
+func (f *fakeLocalDeleteReporter) Answer(_ context.Context, trash bool) (int, error) {
+	f.answers = append(f.answers, trash)
+	n := len(f.awaiting)
+	f.awaiting = nil
+	return n, nil
+}
+
+func TestLocalDeleteAskWaitsForAnswer(t *testing.T) {
+	r := NewRunner(&fakeIngester{}, nil, "")
+	rep := &fakeLocalDeleteReporter{ask: true, awaiting: []DeletedCopy{{NodeUUID: "u1", FileName: "a.jpg"}}}
+	answer := LocalDeleteLater
+	prompts := 0
+	r.SetLocalDeleteReporter(rep, func(_ context.Context, n int) LocalDeleteAnswer {
+		prompts++
+		if n != len(rep.awaiting) {
+			t.Errorf("prompt n = %d, want %d", n, len(rep.awaiting))
+		}
+		return answer
+	})
+
+	// Dismissed: nothing sent, the copy stays listed on the status page.
+	r.TriggerLocalDeleteSweep(context.Background())
+	if len(rep.answers) != 0 {
+		t.Fatalf("answers = %v before the operator answered", rep.answers)
+	}
+	if got := r.Status(UpdateStatus{}).DeletedCopies; len(got) != 1 || got[0].FileName != "a.jpg" {
+		t.Fatalf("status DeletedCopies = %+v", got)
+	}
+	// Not asked again straight away for the same copy.
+	r.TriggerLocalDeleteSweep(context.Background())
+	if prompts != 1 {
+		t.Fatalf("prompts = %d, want 1", prompts)
+	}
+
+	// A new deletion re-prompts; "Trash on server" sends everywhere.
+	rep.awaiting = append(rep.awaiting, DeletedCopy{NodeUUID: "u2"})
+	answer = LocalDeleteTrash
+	r.TriggerLocalDeleteSweep(context.Background())
+	if len(rep.answers) != 1 || !rep.answers[0] {
+		t.Fatalf("answers = %v, want one trash", rep.answers)
+	}
+	if got := r.Status(UpdateStatus{}).DeletedCopies; len(got) != 0 {
+		t.Fatalf("still listed after answering: %+v", got)
+	}
+}

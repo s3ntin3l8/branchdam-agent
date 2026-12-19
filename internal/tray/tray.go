@@ -343,7 +343,11 @@ type Status struct {
 	ScratchUsage ScratchUsage `json:"scratchUsage"`
 	// ServerStorage is the server's ingest-disk free space from the last
 	// drain pass's handshake, shown next to ScratchUsage.
-	ServerStorage ServerStorage  `json:"serverStorage"`
+	ServerStorage ServerStorage `json:"serverStorage"`
+	// DeletedCopies lists local edit copies deleted on this workstation that
+	// the server has not been told about yet (waiting on the operator's
+	// answer to "Also trash on server?", or a send to retry).
+	DeletedCopies []DeletedCopy  `json:"deletedCopies,omitempty"`
 	QueueStatus   QueueStatus    `json:"queueStatus"`
 	LastIngest    *IngestSummary `json:"lastIngest,omitempty"`
 	SelfUpdate    UpdateStatus   `json:"selfUpdate"`
@@ -597,6 +601,7 @@ type Runner struct {
 	queueReader   QueueReader
 	drainer       Drainer
 	pruner        Pruner
+	localDelete   localDeleteState
 	lastDrain     *DrainSummary
 	lastPrune     *PruneSummary
 	inFlightDrain bool
@@ -2973,6 +2978,7 @@ func (r *Runner) Status(selfUpdate UpdateStatus) Status {
 
 	return Status{
 		WatchDirs:        watchDirs,
+		DeletedCopies:    r.DeletedCopies(),
 		ScratchUsage:     scratchUsage,
 		ServerStorage:    serverStorageOf(lastDrain),
 		QueueStatus:      qs,

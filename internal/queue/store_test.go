@@ -1043,6 +1043,9 @@ func gcFixture(t *testing.T, s *Store, id, state string, age time.Duration, loca
 		_ = s.MarkNodeCreatedSubmitted(ctx, id, "evt", time.Now())
 		_ = s.MarkArchiveCopyDone(ctx, id)
 		_ = s.MarkRebaseDone(ctx, id)
+		// A reportable row is only collectable once its deletion has been
+		// dealt with; these fixtures model a settled one.
+		settleCopyState(t, s, id)
 	case "sidecar-done":
 		_ = s.MarkArchiveCopyDone(ctx, id)
 	case "archive-failed":
