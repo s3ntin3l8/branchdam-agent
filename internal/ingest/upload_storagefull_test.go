@@ -143,7 +143,7 @@ func (c *spaceClient) Handshake(context.Context, branchdam.HandshakeRequest) (*b
 // before any local copy; one that fits, or an unknown free space, goes on.
 func TestIngestCardRefusedWhenItDoesNotFitTheServer(t *testing.T) {
 	const content = "0123456789"
-	run := func(t *testing.T, sc *spaceClient) (CardResult, error, *flakyUploadServer, string) {
+	run := func(t *testing.T, sc *spaceClient) (CardResult, *flakyUploadServer, string, error) {
 		t.Helper()
 		dir := t.TempDir()
 		card, localRoot := filepath.Join(dir, "card"), filepath.Join(dir, "local")
@@ -153,12 +153,12 @@ func TestIngestCardRefusedWhenItDoesNotFitTheServer(t *testing.T) {
 		e := newUploadEngine(startFlakyServer(t, srv), localRoot)
 		e.Client = sc
 		res, err := e.IngestCard(context.Background(), card)
-		return res, err, srv, localRoot
+		return res, srv, localRoot, err
 	}
 
 	t.Run("does not fit", func(t *testing.T) {
 		sc := &spaceClient{target: &branchdam.IngestTarget{FreeBytes: ServerSpaceMargin + 19, TotalBytes: 1 << 40}}
-		res, err, srv, localRoot := run(t, sc)
+		res, srv, localRoot, err := run(t, sc)
 		var noRoom *InsufficientServerSpaceError
 		if !errors.As(err, &noRoom) || noRoom.NeedBytes != 20 || noRoom.FreeBytes != ServerSpaceMargin+19 {
 			t.Fatalf("err = %v, want an InsufficientServerSpaceError for 20 bytes", err)
@@ -173,14 +173,14 @@ func TestIngestCardRefusedWhenItDoesNotFitTheServer(t *testing.T) {
 	})
 	t.Run("fits exactly", func(t *testing.T) {
 		sc := &spaceClient{target: &branchdam.IngestTarget{FreeBytes: ServerSpaceMargin + 20, TotalBytes: 1 << 40}}
-		res, err, srv, _ := run(t, sc)
+		res, srv, _, err := run(t, sc)
 		if err != nil || len(res.Files) != 2 || srv.count() != 2 {
 			t.Fatalf("err = %v, files = %d, uploads = %d, want both uploaded", err, len(res.Files), srv.count())
 		}
 	})
 	t.Run("unknown free space fails open", func(t *testing.T) {
 		for _, sc := range []*spaceClient{{}, {err: errors.New("handshake: connection refused")}} {
-			_, err, srv, _ := run(t, sc)
+			_, srv, _, err := run(t, sc)
 			if err != nil || srv.count() != 2 {
 				t.Fatalf("err = %v, uploads = %d, want the run to go ahead", err, srv.count())
 			}
