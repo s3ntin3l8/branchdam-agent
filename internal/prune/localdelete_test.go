@@ -10,7 +10,9 @@ import (
 	"github.com/s3ntin3l8/branchdam-agent/internal/localdelete"
 )
 
-type recordingPoster struct{ sent []branchdam.NodeDeletedPayload }
+type recordingPoster struct {
+	sent []branchdam.NodeDeletedPayload
+}
 
 func (r *recordingPoster) PostNodeDeleted(_ context.Context, _ string, p branchdam.NodeDeletedPayload) (*branchdam.EventResponse, error) {
 	r.sent = append(r.sent, p)
