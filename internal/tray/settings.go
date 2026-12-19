@@ -77,14 +77,6 @@ type SettingsView struct {
 	// engine under a card mid-copy, and never makes the save wait for it.
 	ApplyPending bool
 
-	// NodeIndexPath/NodeIndexPathSet mirror ServerBaseURL/ServerAPIKeySet's
-	// own pattern -- the path itself is not a secret (unlike the API key),
-	// but a bool-plus-value pair keeps this field's rendering symmetric
-	// with every other free-text field the menu shows a "(configured)" /
-	// "(not set)" title for.
-	NodeIndexPath    string
-	NodeIndexPathSet bool
-
 	// UploadStream is ingest.uploadStream's effective value
 	// (config.IngestConfig.EffectiveUploadStream: an explicit key wins;
 	// absent, an install with an archiveRoot keeps NAS mode and every
@@ -342,7 +334,8 @@ type Settings interface {
 	// cmd/branchdam-agent's TestEveryConfigKeyIsSettable walks every yaml
 	// key of config.Config and fails on one with no setter, except a short
 	// allowlist whose setters belong to other tracked issues (currently
-	// empty; #410 added integrations.resolve.scriptsDir).
+	// integrations.nodeIndexPath only: its setting was removed, the key stays as
+	// a hand-edited optional fallback).
 	//
 	// See docs/tray-settings-inventory.md. Remove an entry from both
 	// places in the PR that adds its setter.

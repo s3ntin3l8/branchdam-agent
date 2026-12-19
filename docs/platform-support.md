@@ -192,8 +192,8 @@ catalog integration (`internal/tray.Integrations()`'s compile-time registry -- L
 Resolve database sync today): the read-only status line, **Sync timeout** (30s / 1m / 5m / 10m --
 the one per-integration field the window has no control for at all, a genuine gap rather than a
 deliberate hand-edit-only one), and **Sync now**. The shared top-level "Node index…" item is gone
-entirely -- `integrations.nodeIndexPath` now lives in the Wails window's `FREE_TEXT_FIELDS`
-instead.
+entirely, and the Wails window has no field for it either: `integrations.nodeIndexPath` is a
+deprecated, config-file-only fallback.
 
 The DaVinci Resolve database entry reads timeline membership and, in live mode, creates
 deterministic virtual project nodes and `PROJECT_SIDECAR` lineage edges from indexed media to those
@@ -384,8 +384,8 @@ comments in `app.go`. No field re-fetches on save either -- a text field keeps w
 rejected save so it can be corrected and resubmitted, while a checkbox or `<select>` (no "keep
 editing" state) reverts to its pre-change value instead of staying visibly flipped until the window
 reloads. Two native folder/file pickers (`App.PickDirectory`/`PickFile`, wrapping Wails'
-`runtime.OpenDirectoryDialog`/`OpenFileDialog`) back the archive root, local edit root, and
-node-index path fields -- these are only reachable from Go code running inside this process's own
+`runtime.OpenDirectoryDialog`/`OpenFileDialog`) back the archive root and local edit root
+fields -- these are only reachable from Go code running inside this process's own
 window context, which is why they are bound methods rather than an HTML `<input type="file">`. Each
 integration's own config fields (`renderIntegrationBlock`: enabled, dry run, catalog path/database
 URL, path rewrites for Resolve, sync interval, sync timeout) render inside the "Integration
@@ -1179,8 +1179,8 @@ to say "verified."
     and `branchdam-agent-tray.exe` show the real icon in Explorer's icon view (not just the list
     view, which can mask a missing icon resource by falling back to the file-type default).
 13. Native app UI settings form (Track 3d): in the same window as item 11, confirm the Settings
-    section loads with every field pre-filled from the current config (except the API key and the
-    node-index path's own "not shown" fields). Edit a text field and tab away; confirm
+    section loads with every field pre-filled from the current config (except the API key's own
+    "not shown" field). Edit a text field and tab away; confirm
     "Saving…" then "Saved" appears next to it and the change actually lands in `config.yaml`.
     Click "Browse…" on the archive root field and confirm a native folder picker opens (not a
     frozen window -- this blocks on Wails' own dialog, which needs the window's message loop

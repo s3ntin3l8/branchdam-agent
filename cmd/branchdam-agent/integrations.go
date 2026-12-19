@@ -393,9 +393,8 @@ func applyIntegrationIntChange(cfg *config.Config, key string, v int) (handled b
 
 // applyIntegrationStringChange is applyIntegrationBoolChange's counterpart
 // for "integrations.<id>.catalogPath" and "integrations.<id>.databaseUrl".
-// integrations.nodeIndexPath is NOT handled here -- it's a shared, top-level
-// IntegrationsConfig field, not per-integration, so validateStringChange's
-// own switch handles it directly alongside server.baseUrl and friends.
+// integrations.nodeIndexPath is not handled here or anywhere in the settings
+// layer: it is a deprecated, config-file-only fallback with no UI.
 func applyIntegrationStringChange(cfg *config.Config, key, v string) (handled bool) {
 	for _, b := range integrationBuilders {
 		switch key {

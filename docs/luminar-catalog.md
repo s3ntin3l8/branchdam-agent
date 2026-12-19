@@ -110,10 +110,10 @@ Gotchas hit during verification, each worth knowing before touching this query a
 - Only **macOS** path assembly (a POSIX mount point plus `/`-joined sub-paths) has been verified.
   A Windows Luminar Neo catalog's `volumes.info_wide_ch` shape is unobserved.
 - **`path.Join` normalizes; `nodeindex.Resolve` doesn't.** `FullPath()` collapses `//`, cleans
-  `..`, and strips a trailing `/`; the node-index JSON file is matched against verbatim, with no
-  normalization on that side. The two only agree if the index file was itself built from
-  already-normalized paths — true for every path form seen in the verified catalog, but worth
-  checking first if a `-node-index` entry mysteriously never resolves.
+  `..`, and strips a trailing `/`; the optional, deprecated node-index JSON file is matched
+  against verbatim, with no normalization on that side. The two only agree if the index file was
+  itself built from already-normalized paths — true for every path form seen in the verified
+  catalog, but worth checking first if a `-node-index` entry mysteriously never resolves.
 
 ## Pairing derived files (`internal/luminar/derive.go`)
 
@@ -211,18 +211,22 @@ matching — it would silently burn the full retry budget and land the event `FA
 feedback channel back to the agent.
 
 **The actual v1 scope: an edge is only emitted when BOTH the source master's path and the edit
-output's path resolve to a known `nodeUuid`.** In practice that means both files must have been
-agent-ingested (or otherwise recorded) — a Luminar edit whose export lands somewhere only a normal
-branchDAM server scan will ever see is silently *not* a candidate today, since nothing agent-side
-knows that scan's resulting `nodeUuid`.
+output's path resolve to a known `nodeUuid`.** No node index file is needed for that. Paths resolve
+through the same chain the tray uses, in order: the local import queue (`queue.db`), the optional
+node-index JSON file (`-node-index` / `integrations.nodeIndexPath`, deprecated and kept only as a
+fallback for existing setups), and a BLAKE3 content-hash lookup through `check-content`. A Luminar
+edit whose export branchDAM has not yet scanned in therefore stays unresolved (a file the server
+doesn't know by content can't be resolved), and the pair is skipped.
 
 `internal/nodeindex` is the seam this is built behind: a `Resolver` interface
-(`Resolve(path) (nodeUuid string, ok bool, err error)`) with one implementation today, `FileIndex`
-— a flat, hand-editable/script-generated JSON file mapping absolute file paths to `nodeUuid`
-strings. A pair with either endpoint unresolved is skipped, not silently dropped: `luminar-sync`
-logs every skip and reports skip counts (plus ambiguous/no-source/unresolvable-path candidate
-counts) in its summary line, so "0 edges emitted" is distinguishable from "N pairs found, all
-skipped."
+(`Resolve(path) (nodeUuid string, ok bool, err error)`) with three implementations composed by
+`Chain`: `QueueResolver`, `FileIndex` (a flat, hand-editable JSON file mapping absolute file paths
+to `nodeUuid` strings) and `ContentHashResolver`. `luminar-sync -dry-run` with no server config
+can't hash-resolve; it prints a one-line note that content-hash lookup was skipped and uses the
+queue and index file only. A pair with either endpoint unresolved is skipped, not silently dropped:
+`luminar-sync` logs every skip and reports skip counts (plus ambiguous/no-source/unresolvable-path
+candidate counts) in its summary line, so "0 edges emitted" is distinguishable from "N pairs found,
+all skipped."
 
 ## Why `?mode=ro`, never `?immutable=1`
 

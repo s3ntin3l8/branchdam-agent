@@ -110,7 +110,7 @@ The issue body lists the graduation candidates in its acceptance-criteria checkl
 
 ## Fields deliberately hand-edit only: none (issues #408, #410)
 
-Every `config.yaml` key can be edited in the Settings window. `config.yaml` stays the source of truth and stays hand-editable (the Reload / Open config file actions are unchanged), so automation can still configure the agent.
+Every `config.yaml` key can be edited in the Settings window, except the deprecated `integrations.nodeIndexPath` (config-file-only fallback, allowlisted in the drift guard). `config.yaml` stays the source of truth and stays hand-editable (the Reload / Open config file actions are unchanged), so automation can still configure the agent.
 
 Issue #408 moved the last hand-edit-only keys into the window's **Advanced** panel (`ADVANCED_GROUPS` in `cmd/branchdam-agent-ui/frontend/dist/app.js`). Each key is exposed on `SettingsView` and saved through the existing setters. The validation runs in `cmd/branchdam-agent/settings.go`'s `validate*Change`, before `config.Patch`, so a rejected value never reaches the file:
 
@@ -143,7 +143,7 @@ Issue #408 moved the last hand-edit-only keys into the window's **Advanced** pan
 
 - one of the `validate*Change` functions accepts it (only `errNotSettableKey` counts as "not accepted"),
 - a dedicated setter owns it (`pathMappings` → `SetPathMappings`, `offline.tier0ContainerRoot` → `SetTier0Location`, `integrations.resolvedb.pathRewrites` → `SetIntegrationRewrites`),
-- it is on the allowlist. Each allowlisted key has a reason, and a tracked issue owns its setter. The allowlist is currently empty (#410, the last entry, added `integrations.resolve.scriptsDir`).
+- it is on the allowlist. Each allowlisted key has a reason, and a tracked issue owns its setter. The allowlist holds only the deprecated `integrations.nodeIndexPath`, deliberately config-file-only (it has no UI field).
 
 `TestDriftGuardFlagsUnknownKeys` feeds the walker a fake struct with new keys to show that the guard fails on an unsettable key. Remove an allowlist entry here, in the test, and in the comment block in `internal/tray/settings.go` in the PR that adds its setter.
 

@@ -294,8 +294,6 @@ func (s *configSettings) Snapshot() tray.SettingsView {
 		RestartRequired:            s.restartRequired,
 		RestartRequiredKeys:        append([]string(nil), s.restartKeys...),
 		ApplyPending:               s.runner != nil && s.runner.ReconfigurePending(),
-		NodeIndexPath:              cfg.Integrations.NodeIndexPath,
-		NodeIndexPathSet:           cfg.Integrations.NodeIndexPath != "",
 		UploadStream:               cfg.Ingest.EffectiveUploadStream(),
 		OfflineQueueConfigured:     cfg.QueueDBPath() != "",
 		OfflineQueuePathExplicit:   cfg.QueueDBPathExplicit(),
@@ -587,12 +585,6 @@ func (s *configSettings) validateStringChange(key, v string) error {
 		cfg.Ingest.AllowedExtensions = exts
 	case "ingest.pathTemplate":
 		cfg.Ingest.PathTemplate = v
-	case "integrations.nodeIndexPath":
-		// Shared across every catalog integration (see
-		// config.IntegrationsConfig.NodeIndexPath's own doc comment) --
-		// a top-level field, not per-integration, so it's handled
-		// directly here rather than through applyIntegrationStringChange.
-		cfg.Integrations.NodeIndexPath = v
 	case "ingest.exiftoolPath":
 		if err := validateExiftoolPath(v); err != nil {
 			return err

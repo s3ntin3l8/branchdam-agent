@@ -669,7 +669,7 @@ func (a *App) PickDirectory(title string) (string, error) {
 }
 
 // PickFile is PickDirectory's counterpart for a single file, with an
-// optional filename filter (e.g. []string{"*.json"} for the node-index
+// optional filename filter (e.g. []string{"*.lrcat"} for a catalog
 // picker). An empty patterns shows every file.
 func (a *App) PickFile(title string, patterns []string) (string, error) {
 	ctx := a.ctx

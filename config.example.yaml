@@ -202,18 +202,18 @@ selfUpdate:
 # in the tray menu. luminar-sync also reads this section as flag defaults
 # (explicit flags still win).
 integrations:
-  # Shared by EVERY catalog-reading integration (luminar today; lrcat #47 and
-  # applephotos #46 later): the JSON file mapping absolute workstation file
-  # paths to the nodeUuids they were ingested as. See internal/nodeindex.
-  # Matched VERBATIM -- no normalization, no symlink resolution.
-  nodeIndexPath: "C:\\ProgramData\\branchdam-agent\\node-index.json"
+  # DEPRECATED -- optional, no longer needed; files resolve via the import
+  # queue and content hash. Still read as a silent fallback if set: a JSON
+  # file mapping absolute workstation file paths to nodeUuids, matched
+  # VERBATIM (no normalization, no symlink resolution). See internal/nodeindex.
+  # nodeIndexPath: "C:\\ProgramData\\branchdam-agent\\node-index.json"
 
   luminar:
     enabled: false
     catalogPath: ""
     # true (the default, including when this whole section is absent) means
-    # resolve and LOG what a sync pass would emit, and contact no server at
-    # all. A fresh install never writes edges until an operator turns this
+    # resolve and LOG what a sync pass would emit, and post no edges (content-hash
+    # resolution still asks the server when server.apiKey is set). A fresh install never writes edges until an operator turns this
     # off explicitly.
     dryRun: true
     # How often the tray syncs this integration on its own timer once
