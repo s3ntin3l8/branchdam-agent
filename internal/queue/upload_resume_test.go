@@ -321,3 +321,42 @@ func TestMigrateV5ToV6AddsStorageLocationID(t *testing.T) {
 		t.Fatalf("stored target: ok=%v err=%v %+v", ok, err, got)
 	}
 }
+
+func TestMigrateV6ToV7BackfillsLocalCopyStateAgentRemoved(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "v6_queue.db")
+	db, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range migrations[:6] {
+		if _, err := db.Exec(m.sql); err != nil {
+			t.Fatalf("apply v%d migration: %v", m.fromVersion, err)
+		}
+	}
+	if _, err := db.Exec(`PRAGMA user_version = 6`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO queue_nodes (
+		node_uuid, kind, source_path, local_path, archive_path, archive_container_path,
+		file_name, file_ext, size_bytes, mtime_unix, full_hash, fast_hash, created_at_unix, origin,
+		node_created_status, archive_copy_status, rebase_status, upload_status, upload_name
+	) VALUES ('v6-old', 'MEDIA', 'card/a.jpg', '/tmp/a.jpg', '', '', 'a.jpg', 'jpg', 42, 100, 'fh', 'fast', 100, 'OFFLINE',
+		'SUBMITTED', 'DONE', 'SKIPPED', 'SKIPPED', '')`); err != nil {
+		t.Fatal(err)
+	}
+	_ = db.Close()
+
+	s, err := Open(path)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer func() { _ = s.Close() }()
+	cands, err := s.LocalCopyCandidates(context.Background())
+	if err != nil || len(cands) != 0 {
+		t.Fatalf("candidates = %v, %v; a pre-upgrade row must never be reportable", cands, err)
+	}
+	var state string
+	if err := s.db.QueryRow(`SELECT local_copy_state FROM queue_nodes WHERE node_uuid = 'v6-old'`).Scan(&state); err != nil || state != LocalCopyAgentRemoved {
+		t.Fatalf("state = %q, err %v; want AGENT_REMOVED", state, err)
+	}
+}

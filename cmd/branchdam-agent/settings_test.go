@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +13,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -20,6 +22,7 @@ import (
 	"github.com/s3ntin3l8/branchdam-agent/internal/branchdam"
 	"github.com/s3ntin3l8/branchdam-agent/internal/config"
 	"github.com/s3ntin3l8/branchdam-agent/internal/ingest"
+	"github.com/s3ntin3l8/branchdam-agent/internal/queue"
 	"github.com/s3ntin3l8/branchdam-agent/internal/resolvehook"
 	"github.com/s3ntin3l8/branchdam-agent/internal/tray"
 )
@@ -2094,4 +2097,112 @@ func TestConfigSettingsPair(t *testing.T) {
 		}
 	}
 
+}
+
+// TestConfigSettingsReloadKeepsLocalDeleteWiring pins reload()'s re-wiring of
+// the deleted-copy reporter: after a server.baseUrl change a sweep must post
+// to the NEW server with the delete default already known, and the rebuilt
+// drainer must keep feeding later handshake defaults into the same holder.
+func TestConfigSettingsReloadKeepsLocalDeleteWiring(t *testing.T) {
+	var mu sync.Mutex
+	var oldEvents int
+	var newEvents []string
+	hs := func(def string) string {
+		return `{"ok":true,"serverVersion":"v","serverTimeUnix":1,"pendingEventsCount":0,"deleteDefault":"` + def + `"}`
+	}
+	oldSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/events") {
+			mu.Lock()
+			oldEvents++
+			mu.Unlock()
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(hs("ignore")))
+	}))
+	defer oldSrv.Close()
+	newSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if strings.HasSuffix(r.URL.Path, "/events") {
+			b, _ := io.ReadAll(r.Body)
+			mu.Lock()
+			newEvents = append(newEvents, string(b))
+			mu.Unlock()
+			_, _ = w.Write([]byte(`{"eventId":"e"}`))
+			return
+		}
+		_, _ = w.Write([]byte(hs("trash")))
+	}))
+	defer newSrv.Close()
+
+	dir := t.TempDir()
+	localRoot := filepath.Join(dir, "local")
+	if err := os.MkdirAll(localRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "config.yaml")
+	content := "" +
+		"server:\n" +
+		"  baseUrl: \"" + oldSrv.URL + "\"\n" +
+		"  apiKey: \"0123456789abcdef0123456789abcdef\"\n" +
+		"agentId: \"test-agent\"\n" +
+		"pathMappings:\n" +
+		"  - workstationPath: " + yamlQuote(localRoot) + "\n" +
+		"    containerPath: \"/container/local\"\n" +
+		"ingest:\n" +
+		"  archiveRoot: " + yamlQuote(filepath.Join(dir, "archive")) + "\n" +
+		"  localEditRoot: " + yamlQuote(localRoot) + "\n"
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner := tray.NewRunner(noopIngester{}, nil, cfg.Ingest.LocalEditRoot)
+	queueStore := openTestQueueStore(t)
+	s := newConfigSettings(path, cfg, runner)
+	s.SetQueueStore(queueStore)
+	holder := &deleteDefaultHolder{}
+	holder.set("ignore")
+	prompt := func(context.Context, int) tray.LocalDeleteAnswer { return tray.LocalDeleteLater }
+	s.SetLocalDeleteWiring(holder, prompt)
+
+	addGone := func(name string) {
+		t.Helper()
+		ctx := context.Background()
+		if err := queueStore.InsertPending(ctx, queue.NewRecord{
+			NodeUUID: "uuid-" + name, Kind: queue.KindMedia, SourcePath: "/card/" + name,
+			LocalPath: filepath.Join(localRoot, name), ArchivePath: "/arch/" + name, FileName: name, SizeBytes: 1,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := queueStore.MarkNodeCreatedSubmitted(ctx, "uuid-"+name, "evt", time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if err := s.SetString("server.baseUrl", newSrv.URL); err != nil {
+		t.Fatalf("SetString(server.baseUrl): %v", err)
+	}
+	addGone("a.jpg") // never written: its copy is gone
+	runner.TriggerLocalDeleteSweep(context.Background())
+	mu.Lock()
+	if oldEvents != 0 || len(newEvents) != 1 || !strings.Contains(newEvents[0], "here") {
+		t.Fatalf("first sweep: oldEvents=%d newEvents=%v; want one 'here' event on the new server", oldEvents, newEvents)
+	}
+	mu.Unlock()
+
+	if _, ran := runner.TriggerDrain(context.Background()); !ran {
+		t.Fatal("expected the drain to run")
+	}
+	if got, _ := holder.get(); got != "trash" {
+		t.Fatalf("holder default = %q after the rebuilt drainer's handshake, want trash", got)
+	}
+	addGone("b.jpg")
+	runner.TriggerLocalDeleteSweep(context.Background())
+	mu.Lock()
+	defer mu.Unlock()
+	if len(newEvents) != 2 || !strings.Contains(newEvents[1], "everywhere") {
+		t.Fatalf("second sweep: newEvents=%v; want an 'everywhere' event", newEvents)
+	}
 }

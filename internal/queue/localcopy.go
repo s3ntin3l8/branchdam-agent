@@ -16,6 +16,10 @@ const (
 	LocalCopyDeleted = "DELETED"
 	// LocalCopyReported marks a deletion the server accepted; it is sent once.
 	LocalCopyReported = "REPORTED"
+	// LocalCopySkipped marks a deletion found while the server sent no
+	// deleteDefault (an older server): it is never reported, and unlike
+	// DELETED it does not hold the row back from garbage collection.
+	LocalCopySkipped = "SKIPPED"
 )
 
 // reportableSQL selects rows whose local edit copy is the Tier-1 scratch
@@ -134,5 +138,12 @@ func (s *Store) MarkLocalCopyDeleted(ctx context.Context, nodeUUID string) (bool
 // it is never sent again.
 func (s *Store) MarkLocalCopyReported(ctx context.Context, nodeUUID string) error {
 	_, err := s.setLocalCopyState(ctx, nodeUUID, LocalCopyReported, LocalCopyDeleted)
+	return err
+}
+
+// MarkLocalCopySkipped records that a found deletion will not be reported
+// because the server has no delete default, so the row is collectable.
+func (s *Store) MarkLocalCopySkipped(ctx context.Context, nodeUUID string) error {
+	_, err := s.setLocalCopyState(ctx, nodeUUID, LocalCopySkipped, LocalCopyDeleted)
 	return err
 }

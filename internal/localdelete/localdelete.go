@@ -73,11 +73,17 @@ func Detect(ctx context.Context, store *queue.Store, root string) (int, error) {
 		if err := ctx.Err(); err != nil {
 			return n, err
 		}
-		if !underRoot(cleanRoot, r.LocalPath) {
-			continue
-		}
+		inRoot := underRoot(cleanRoot, r.LocalPath)
 		if _, err := os.Lstat(r.LocalPath); !errors.Is(err, fs.ErrNotExist) {
 			continue // still there, or unknown: keep
+		}
+		if !inRoot {
+			// Out of the reporting scope (e.g. localEditRoot was changed):
+			// never reported, but marked so row GC can still collect it.
+			if err := store.MarkLocalCopyAgentRemoved(ctx, r.NodeUUID); err != nil {
+				return n, err
+			}
+			continue
 		}
 		ok, err := store.MarkLocalCopyDeleted(ctx, r.NodeUUID)
 		if err != nil {
@@ -148,6 +154,11 @@ func Sweep(ctx context.Context, client Poster, store *queue.Store, agentID, root
 		res.Awaiting = pending
 	case len(pending) > 0:
 		slog.Info("local deletions: the server sent no deleteDefault (older server); reporting nothing", "deleted", len(pending))
+		for _, it := range pending {
+			if err := store.MarkLocalCopySkipped(ctx, it.rowUUID); err != nil {
+				return res, err
+			}
+		}
 	}
 	return res, nil
 }

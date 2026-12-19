@@ -242,3 +242,51 @@ func TestUploadRowReportsServerNodeUUID(t *testing.T) {
 		t.Fatalf("sent = %+v, want server-uuid", p.sent)
 	}
 }
+
+func TestSweepNoDefaultSkipsAndLetsGCCollect(t *testing.T) {
+	f := newFixture(t, "a.jpg")
+	f.del(t, "a.jpg")
+	ctx := context.Background()
+	p := &fakePoster{}
+	if _, err := Sweep(ctx, p, f.store, "agent", f.root, ""); err != nil {
+		t.Fatal(err)
+	}
+	if pend, err := Pending(ctx, f.store); err != nil || len(pend) != 0 {
+		t.Fatalf("Pending = %v, %v; want none (marked skipped)", pend, err)
+	}
+	// An older server later gaining a default must not report it either.
+	if _, err := Sweep(ctx, p, f.store, "agent", f.root, branchdam.DeleteDefaultTrash); err != nil || len(p.sent) != 0 {
+		t.Fatalf("sent = %+v, err %v; want nothing", p.sent, err)
+	}
+	if err := f.store.MarkRebaseDone(ctx, "uuid-a.jpg"); err != nil {
+		t.Fatal(err)
+	}
+	n, err := f.store.CollectGarbage(ctx, time.Now().Add(200*24*time.Hour), queue.GCRetention)
+	if err != nil || n != 1 {
+		t.Fatalf("CollectGarbage = %d, %v; want the skipped row collected", n, err)
+	}
+}
+
+func TestOutOfRootGoneCopyIsNeverReportedButCollectable(t *testing.T) {
+	f := newFixture(t, "a.jpg")
+	f.del(t, "a.jpg")
+	ctx := context.Background()
+	newRoot := filepath.Join(filepath.Dir(f.root), "new-edit")
+	if err := os.MkdirAll(newRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	p := &fakePoster{}
+	if _, err := Sweep(ctx, p, f.store, "agent", newRoot, branchdam.DeleteDefaultTrash); err != nil {
+		t.Fatal(err)
+	}
+	if len(p.sent) != 0 {
+		t.Fatalf("sent = %+v, want nothing for a copy outside the root", p.sent)
+	}
+	if err := f.store.MarkRebaseDone(ctx, "uuid-a.jpg"); err != nil {
+		t.Fatal(err)
+	}
+	n, err := f.store.CollectGarbage(ctx, time.Now().Add(200*24*time.Hour), queue.GCRetention)
+	if err != nil || n != 1 {
+		t.Fatalf("CollectGarbage = %d, %v; want the out-of-root row collected", n, err)
+	}
+}
