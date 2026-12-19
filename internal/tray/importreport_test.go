@@ -473,3 +473,93 @@ func TestImportReporterRunErrorMarksFailed(t *testing.T) {
 	}
 	cs.waitForState(t, branchdam.ImportStateFailed)
 }
+
+// TestImportReporterStorageFullMarksRunPaused: a run whose files were all
+// held back by the server's 507 STORAGE_FULL ends as a paused import with
+// the reason in currentPhase, not as finished, and the summary says why.
+func TestImportReporterStorageFullMarksRunPaused(t *testing.T) {
+	cs := newImportCaptureServer(t, http.StatusNoContent)
+	client := branchdam.New(cs.srv.URL, "test-api-key-0123456789abcdef")
+
+	ing := &scriptedIngester{
+		run: func(context.Context, *Runner, string) (ingest.CardResult, error) {
+			return ingest.CardResult{Files: []ingest.FileResult{
+				{SourcePath: "/media/card/a.jpg", Queued: true, UploadQueueID: "q1", HoldReason: ingest.HoldStorageFull},
+				{SourcePath: "/media/card/b.jpg", Queued: true, UploadQueueID: "q2", HoldReason: ingest.HoldStorageFull},
+			}}, nil
+		},
+	}
+	r := NewRunner(ing, []string{"/media"}, "/tmp/local")
+	ing.r = r
+	r.SetImportReporter(client)
+	r.setImportReportTiming(10*time.Millisecond, 2*time.Second)
+
+	sum := r.TriggerIngest(context.Background(), "/media/card")
+	if sum.Err != nil || !sum.StorageFull || sum.Queued != 2 || sum.QueuedStorageFull != 2 || sum.Failed != 0 {
+		t.Fatalf("sum = %+v, want 2 queued for a full server, no failures", sum)
+	}
+	paused := cs.waitForState(t, branchdam.ImportStatePaused)
+	if paused.snap.CurrentPhase != "paused: server storage full" {
+		t.Errorf("paused snapshot phase = %q", paused.snap.CurrentPhase)
+	}
+	for _, c := range cs.snapshotCalls() {
+		if c.snap.State == branchdam.ImportStateFinished {
+			t.Errorf("a storage-full run was reported finished")
+		}
+	}
+	if got := queuedClause(sum); !strings.Contains(got, "server storage full") {
+		t.Errorf("queuedClause = %q, want it to say the server is full", got)
+	}
+}
+
+// TestIngestRefusedWhenServerHasNoRoomNotifiesAndFails: IngestCard's refusal
+// (the run does not fit on the server) reaches the operator as a
+// notification and a failed report, with no file counted.
+func TestIngestRefusedWhenServerHasNoRoomNotifiesAndFails(t *testing.T) {
+	cs := newImportCaptureServer(t, http.StatusNoContent)
+	client := branchdam.New(cs.srv.URL, "test-api-key-0123456789abcdef")
+
+	refusal := &ingest.InsufficientServerSpaceError{NeedBytes: 5 << 30, FreeBytes: 2 << 30}
+	ing := &scriptedIngester{
+		run: func(context.Context, *Runner, string) (ingest.CardResult, error) {
+			return ingest.CardResult{}, refusal
+		},
+	}
+	r := NewRunner(ing, []string{"/media"}, "/tmp/local")
+	ing.r = r
+	r.SetImportReporter(client)
+	r.setImportReportTiming(10*time.Millisecond, 2*time.Second)
+	var notified []string
+	r.SetErrorNotifier(func(_, msg string) { notified = append(notified, msg) })
+
+	sum := r.TriggerIngest(context.Background(), "/media/card")
+	if !errors.Is(sum.Err, refusal) || sum.Submitted+sum.Queued+sum.Failed != 0 {
+		t.Fatalf("sum = %+v, want the refusal and no files", sum)
+	}
+	if len(notified) != 1 || !strings.Contains(notified[0], "server storage full") || !strings.Contains(notified[0], "5.0 GiB") {
+		t.Errorf("notifications = %q, want one naming the shortfall", notified)
+	}
+	cs.waitForState(t, branchdam.ImportStateFailed)
+}
+
+func TestServerStorageOf(t *testing.T) {
+	if got := serverStorageOf(nil); got != (ServerStorage{}) {
+		t.Errorf("no drain: %+v, want unknown", got)
+	}
+	ok := &DrainSummary{HandshakeOK: true, ServerSpaceKnown: true, ServerFreeBytes: 7, ServerTotalBytes: 10, ServerLowSpace: true}
+	if got := serverStorageOf(ok); got != (ServerStorage{Known: true, FreeBytes: 7, TotalBytes: 10, LowSpace: true}) {
+		t.Errorf("known: %+v", got)
+	}
+	old := &DrainSummary{HandshakeOK: true} // a server with no ingestTarget
+	if got := serverStorageOf(old); got.Known || got.Full {
+		t.Errorf("older server: %+v, want unknown, not full", got)
+	}
+	full := &DrainSummary{HandshakeOK: true, ServerSpaceKnown: true, ServerFreeBytes: 1, ServerTotalBytes: 10, StorageFull: true}
+	if got := serverStorageOf(full); !got.Known || !got.Full {
+		t.Errorf("full: %+v", got)
+	}
+	failed := &DrainSummary{HandshakeOK: false, ServerSpaceKnown: true, ServerFreeBytes: 7}
+	if got := serverStorageOf(failed); got.Known {
+		t.Errorf("failed handshake: %+v, want unknown", got)
+	}
+}

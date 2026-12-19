@@ -27,5 +27,12 @@
       "rootPath": "/data/old-archive",
       "readOnly": true
     }
-  ]
+  ],
+  "ingestTarget": {
+    "storageLocationId": 3,
+    "freeBytes": 412316860416,
+    "totalBytes": 1000204886016,
+    "lowSpace": false
+  },
+  "trashOnDeviceDeletion": true
 }

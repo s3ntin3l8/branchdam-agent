@@ -350,7 +350,9 @@ func drainUploads(ctx context.Context, up uploadDrainer, store *queue.Store, row
 			// The server is not answering: this row counted its attempt
 			// and backs off; the rest wait for the next pass rather than
 			// each wait out its own timeout against a server that is down.
-			slog.Info("drain: the server is unreachable; leaving the remaining queued uploads for the next pass", "node", r.NodeUUID)
+			if !stats.StorageFull {
+				slog.Info("drain: the server is unreachable; leaving the remaining queued uploads for the next pass", "node", r.NodeUUID)
+			}
 			return
 		}
 	}
@@ -532,7 +534,7 @@ func drainUploadOne(uctx context.Context, up uploadDrainer, store *queue.Store, 
 			// failed check-content): stop the pass like any transport error.
 			return branchdam.IsTransportError(err)
 		default:
-			return handleDrainUploadErr(err, fail, attempt)
+			return handleDrainUploadErr(err, fail, attempt, stats)
 		}
 	}
 
@@ -562,7 +564,7 @@ func drainUploadOne(uctx context.Context, up uploadDrainer, store *queue.Store, 
 		if uctx.Err() != nil {
 			return // shutting down: not a failed attempt
 		}
-		return handleDrainUploadErr(err, fail, attempt)
+		return handleDrainUploadErr(err, fail, attempt, stats)
 	}
 	if resp.TrashedOnServer() {
 		finishTrashedUpload(durable, store, r, resp, stats)
@@ -652,9 +654,17 @@ func rehashQueuedCopy(ctx context.Context, r queue.Record, onVerify func(int64))
 // handleDrainUploadErr is the queued upload's error policy for everything
 // but a shutdown and the tus-specific outcomes: a hash mismatch or a fatal
 // status fails the row, anything else (network, stall, 401/429/5xx) counts
-// an attempt and backs off. It reports whether err was transport-class
-// (branchdam.IsTransportError), so the pass stops sending further rows.
-func handleDrainUploadErr(err error, fail, attempt func(string)) (unreachable bool) {
+// an attempt and backs off. A 507 STORAGE_FULL is neither: nothing is wrong
+// with the row, so no attempt is counted and no backoff set (it is sent as
+// soon as a handshake shows room), and stats.StorageFull stops the pass. It
+// reports whether the pass should stop sending further rows: err was
+// transport-class (branchdam.IsTransportError) or the server is full.
+func handleDrainUploadErr(err error, fail, attempt func(string), stats *DrainStats) (unreachable bool) {
+	if branchdam.IsStorageFull(err) {
+		slog.Info("drain: the server's disk is full; leaving the remaining queued uploads for a pass whose handshake shows room")
+		stats.StorageFull = true
+		return true
+	}
 	var httpErr *branchdam.HTTPError
 	if errors.Is(err, branchdam.ErrUploadHashMismatch) || (errors.As(err, &httpErr) && httpErr.Classification() == branchdam.ClassificationFatal) {
 		fail(withServerReason(err).Error())

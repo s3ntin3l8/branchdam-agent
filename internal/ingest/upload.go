@@ -568,11 +568,12 @@ func (e *Engine) keepDeferredCopy(ctx context.Context, fr *FileResult, it upload
 // file of the card is held straight away. Without a queue the file is
 // Deferred.
 func (e *Engine) keepUnsentCopy(ctx context.Context, fr FileResult, it uploadItem, tmpPath string, upErr error) FileResult {
+	reason := holdReasonAfterUploadError(upErr)
 	if it.pass != nil && it.pass.hold == "" {
-		slog.Warn("upload: the server is unreachable; holding back the rest of this card's uploads", "path", it.srcPath, "err", upErr)
-		it.pass.hold = HoldUnreachable
+		slog.Warn("upload: the server cannot take uploads; holding back the rest of this card's uploads", "reason", string(reason), "path", it.srcPath, "err", upErr)
+		it.pass.hold = reason
 	}
-	fr.HoldReason = HoldUnreachable
+	fr.HoldReason = reason
 	localPath, _ := e.resolveDeferredUploadPath(it, tmpPath)
 	if err := e.keepDeferredCopy(ctx, &fr, it, tmpPath, localPath); err != nil {
 		// No row will take the interrupted upload's URL: DELETE it so the

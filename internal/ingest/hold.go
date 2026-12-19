@@ -24,12 +24,19 @@ const (
 	// a transport-class error (branchdam.IsTransportError), which latches
 	// the rest of the pass.
 	HoldUnreachable HoldReason = "unreachable"
+	// HoldStorageFull: the server answered an upload with 507 STORAGE_FULL.
+	// The verified local copy is kept and queued without counting a retry,
+	// and the pass latches so the rest of the card is held at once.
+	HoldStorageFull HoldReason = "storage-full"
 )
 
 // deferredReason is the SkipReason of a held file that stayed Deferred (no
 // queue row): re-inserting the card is the only retry. The metered text is
 // unchanged from before hold reasons existed.
 func deferredReason(r HoldReason) string {
+	if r == HoldStorageFull {
+		return "upload skipped: server storage full -- re-insert card to retry"
+	}
 	if r == HoldUnreachable {
 		return "upload skipped: server unreachable -- re-insert card to retry"
 	}
@@ -39,6 +46,9 @@ func deferredReason(r HoldReason) string {
 // queuedReason is the SkipReason of a held file recorded in queue.db: Drain
 // sends it without the card.
 func queuedReason(r HoldReason) string {
+	if r == HoldStorageFull {
+		return "server storage full -- queued, uploads automatically once there is room"
+	}
 	if r == HoldUnreachable {
 		return "server unreachable -- queued, uploads automatically"
 	}
@@ -89,8 +99,20 @@ func (l localCopyReader) Read(b []byte) (int, error) {
 }
 
 // heldAfterUploadError reports whether a failed upload of a verified local
-// copy means the server is unreachable (the copy is kept and queued), not
-// that the file failed.
+// copy means the server is unreachable or full (the copy is kept and
+// queued), not that the file failed.
 func heldAfterUploadError(err error) bool {
-	return err != nil && !errors.Is(err, errLocalCopyRead) && branchdam.IsTransportError(err)
+	if err == nil || errors.Is(err, errLocalCopyRead) {
+		return false
+	}
+	return branchdam.IsStorageFull(err) || branchdam.IsTransportError(err)
+}
+
+// holdReasonAfterUploadError is the HoldReason of an upload for which
+// heldAfterUploadError is true.
+func holdReasonAfterUploadError(err error) HoldReason {
+	if branchdam.IsStorageFull(err) {
+		return HoldStorageFull
+	}
+	return HoldUnreachable
 }

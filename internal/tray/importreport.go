@@ -21,6 +21,11 @@ const (
 	defaultImportReportTimeout  = 5 * time.Second
 )
 
+// ImportPauseStorageFull is the currentPhase of a paused import snapshot
+// (the report has no reason field) when the run stopped on the server's
+// full disk.
+const ImportPauseStorageFull = "paused: server storage full"
+
 // ImportProgressClient is the subset of *branchdam.Client needed to report
 // live import progress snapshots to the server.
 type ImportProgressClient interface {
@@ -76,6 +81,7 @@ type importReporter struct {
 	fileProg    *ingest.ProgressEvent
 	filesFailed int
 	filesQueued int
+	pauseReason string
 	dirty       bool
 	immediate   bool
 	closed      bool
@@ -178,6 +184,11 @@ func (r *importReporter) Finish(summary IngestSummary) {
 	switch {
 	case summary.Canceled:
 		r.state = branchdam.ImportStateCancelled
+	case summary.Err == nil && summary.StorageFull:
+		// The server's disk is full: the files are safe in queue.db and
+		// go once a handshake shows room, so the run is paused, not done.
+		r.state = branchdam.ImportStatePaused
+		r.pauseReason = ImportPauseStorageFull
 	case summary.Err != nil:
 		r.state = branchdam.ImportStateFailed
 	default:
@@ -206,6 +217,9 @@ func (r *importReporter) buildSnapshotLocked() branchdam.ImportSnapshot {
 		snap.FilesTotal = r.runProg.FilesTotal
 		snap.BytesDone = r.runProg.BytesDone
 		snap.BytesTotal = r.runProg.BytesTotal
+	}
+	if r.pauseReason != "" {
+		snap.CurrentPhase = r.pauseReason
 	}
 	if r.fileProg != nil {
 		name := filepath.Base(r.fileProg.Path)

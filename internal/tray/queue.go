@@ -76,7 +76,17 @@ type DrainSummary struct {
 	// trashed node this pass (terminal, not a failure).
 	UploadsTrashed int
 	Remaining      int
-	Err            error
+	// ServerSpaceKnown is set when the pass's handshake carried the
+	// server's ingestTarget; ServerFreeBytes/ServerTotalBytes/
+	// ServerLowSpace are then its figures. StorageFull mirrors
+	// ingest.DrainStats.StorageFull: the server's disk has no room, so
+	// queued uploads wait (no retry counted) until a handshake shows room.
+	ServerSpaceKnown bool
+	ServerFreeBytes  int64
+	ServerTotalBytes int64
+	ServerLowSpace   bool
+	StorageFull      bool
+	Err              error
 }
 
 // MarshalJSON renders Err as a string -- see

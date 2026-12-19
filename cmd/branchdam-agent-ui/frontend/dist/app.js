@@ -1530,6 +1530,21 @@ function renderOverview(status, settings) {
     });
   }
 
+  // The server's ingest disk (handshake ingestTarget), beside the local
+  // working copy. Unknown (an older server, no drain yet) is not "full".
+  const ss = status.serverStorage;
+  if (ss?.known) {
+    const pctFree = ss.totalBytes ? ss.freeBytes / ss.totalBytes : 0;
+    const main = ss.full
+      ? dot(`${fmtBytes(ss.freeBytes)} free — full, imports paused`, "bad")
+      : ss.lowSpace || pctFree < 0.1
+        ? dot(`${fmtBytes(ss.freeBytes)} free — low`, "bad")
+        : `${fmtBytes(ss.freeBytes)} free`;
+    tiles.push({ title: "Server storage", main, sub: `of ${fmtBytes(ss.totalBytes)}` });
+  } else if (ss?.full) {
+    tiles.push({ title: "Server storage", main: dot("Full — imports paused", "bad") });
+  }
+
   tiles.push(ingestTile(status));
 
   const q = status.queueStatus;

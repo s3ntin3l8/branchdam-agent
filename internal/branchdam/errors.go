@@ -106,7 +106,13 @@ var transientCodes = map[string]bool{
 	"NODE_NOT_FOUND":               true, // EVENT_NODE_CREATED not applied yet
 	"ARCHIVE_FILE_NOT_YET_PRESENT": true, // NAS view on the server lags the agent's copy
 	"RATE_LIMITED":                 true,
+	CodeStorageFull:                true, // the server's disk is full: clears when space is freed, not by dropping the row
 }
+
+// CodeStorageFull is the `code` of a 507 answer: the server is out of disk
+// space or quota. On a tus route the body is plain text starting with this
+// code instead of a problem document.
+const CodeStorageFull = "STORAGE_FULL"
 
 // transientBodyHints are messages from handleAgentRebase (branchDAM's
 // internal/httpapi/routes.go) and the auth middleware that arrive as 400
@@ -202,6 +208,24 @@ func (e *HTTPError) Reason() string {
 		return p.Detail
 	}
 	return p.Title
+}
+
+// IsStorageFull reports whether the server refused the request because its
+// disk is full: the STORAGE_FULL code, or a 507 whose plain-text body (a tus
+// route) starts with it. Resending cannot succeed until space is freed, but
+// nothing is wrong with the request itself.
+func (e *HTTPError) IsStorageFull() bool {
+	if e.Code() == CodeStorageFull {
+		return true
+	}
+	return e.StatusCode == http.StatusInsufficientStorage &&
+		strings.HasPrefix(strings.TrimSpace(e.Body), CodeStorageFull)
+}
+
+// IsStorageFull reports whether err is (or wraps) a STORAGE_FULL answer.
+func IsStorageFull(err error) bool {
+	var httpErr *HTTPError
+	return errors.As(err, &httpErr) && httpErr.IsStorageFull()
 }
 
 // Retryable reports whether resending the request later can succeed --

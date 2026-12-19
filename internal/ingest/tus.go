@@ -412,6 +412,9 @@ func tusResumable(ctx context.Context, err error) bool {
 		errors.Is(err, errTusLocalChanged):
 		return false
 	}
+	if branchdam.IsStorageFull(err) {
+		return false // a resume meets the same full disk
+	}
 	var httpErr *branchdam.HTTPError
 	return !errors.As(err, &httpErr) || httpErr.Classification() != branchdam.ClassificationFatal
 }

@@ -1,2 +1,2 @@
-branchdam 4e3ee7fa7032fb50d18deb50bdb66aa653e56b43 feat(upload): drop the kind prefix from a set folder under a {media_type} folder
-e0630e4f (branchdam): testdata/contract fixtures for upload lifecycleState and check-content trashed were taken from this commit, ahead of the pin above (see #508)
+branchdam 9463929813ac7408b92b27a4fc7fdbfbc5fc26ad feat(api): tell devices the server's free space and answer a full disk with 507 STORAGE_FULL
+e0630e4f (branchdam): testdata/contract fixtures for upload lifecycleState and check-content trashed were taken from this commit, ahead of the pin above (see #508); upload_response_deduplicated.json and check_content_response_trashed.json are kept from there

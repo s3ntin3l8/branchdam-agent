@@ -92,8 +92,16 @@ type IngestSummary struct {
 	// and Deferred held back because the server was unreachable
 	// (ingest.HoldUnreachable) rather than on a metered connection; the
 	// rest of each count is metered.
-	QueuedUnreachable   int   `json:"queuedUnreachable"`
-	DeferredUnreachable int   `json:"deferredUnreachable"`
+	QueuedUnreachable   int `json:"queuedUnreachable"`
+	DeferredUnreachable int `json:"deferredUnreachable"`
+	// QueuedStorageFull and DeferredStorageFull are the parts of Queued
+	// and Deferred held back because the server answered 507
+	// STORAGE_FULL (ingest.HoldStorageFull); StorageFull is set when any
+	// file was. The import run is then reported paused, and the queued
+	// uploads go once a handshake shows room.
+	QueuedStorageFull   int   `json:"queuedStorageFull,omitempty"`
+	DeferredStorageFull int   `json:"deferredStorageFull,omitempty"`
+	StorageFull         bool  `json:"storageFull,omitempty"`
 	Err                 error `json:"-"`
 	Offline             bool  `json:"offline"`
 	// Canceled is true when the operator stopped this ingest
@@ -331,11 +339,14 @@ func cardPositionFrom(ctx context.Context) CardPosition {
 // Configured-vs-Err distinction that preserves the "never fabricate a
 // number" invariant the stub used to hold as a literal string.
 type Status struct {
-	WatchDirs    []string       `json:"watchDirs"`
-	ScratchUsage ScratchUsage   `json:"scratchUsage"`
-	QueueStatus  QueueStatus    `json:"queueStatus"`
-	LastIngest   *IngestSummary `json:"lastIngest,omitempty"`
-	SelfUpdate   UpdateStatus   `json:"selfUpdate"`
+	WatchDirs    []string     `json:"watchDirs"`
+	ScratchUsage ScratchUsage `json:"scratchUsage"`
+	// ServerStorage is the server's ingest-disk free space from the last
+	// drain pass's handshake, shown next to ScratchUsage.
+	ServerStorage ServerStorage  `json:"serverStorage"`
+	QueueStatus   QueueStatus    `json:"queueStatus"`
+	LastIngest    *IngestSummary `json:"lastIngest,omitempty"`
+	SelfUpdate    UpdateStatus   `json:"selfUpdate"`
 	// Paused reflects Runner.Paused() (issue #83) -- manual ingest pause.
 	Paused bool `json:"paused"`
 	// Busy and BusyCard reflect Runner.Busy() -- shown on the status page
@@ -1263,6 +1274,11 @@ func (r *Runner) triggerIngest(ctx context.Context, cardPath string, isDetection
 		if err != nil {
 			summary.Err = err
 			summary.Canceled = errors.Is(err, ingest.ErrCanceled)
+			// The run was refused before a byte was read: say why, plainly.
+			var noRoom *ingest.InsufficientServerSpaceError
+			if errors.As(err, &noRoom) && notifyErr != nil {
+				notifyErr("branchDAM Ingest", fmt.Sprintf("%s was not imported: %s", volumeName(cardPath), noRoom.Error()))
+			}
 		}
 		for _, f := range result.Files {
 			if f.Duplicate {
@@ -1273,13 +1289,21 @@ func (r *Runner) triggerIngest(ctx context.Context, cardPath string, isDetection
 				summary.Failed++
 			case f.UploadQueueID != "" && !f.Deferred:
 				summary.Queued++
-				if f.HoldReason == ingest.HoldUnreachable {
+				switch f.HoldReason {
+				case ingest.HoldUnreachable:
 					summary.QueuedUnreachable++
+				case ingest.HoldStorageFull:
+					summary.QueuedStorageFull++
+					summary.StorageFull = true
 				}
 			case f.Deferred:
 				summary.Deferred++
-				if f.HoldReason == ingest.HoldUnreachable {
+				switch f.HoldReason {
+				case ingest.HoldUnreachable:
 					summary.DeferredUnreachable++
+				case ingest.HoldStorageFull:
+					summary.DeferredStorageFull++
+					summary.StorageFull = true
 				}
 			case f.TrashedOnServer:
 				summary.TrashedOnServer++
@@ -1390,7 +1414,10 @@ func queuedClause(s IngestSummary) string {
 	if n := s.QueuedUnreachable; n > 0 {
 		parts = append(parts, fmt.Sprintf("%d queued — server unreachable, uploads automatically", n))
 	}
-	if n := s.Queued - s.QueuedUnreachable; n > 0 {
+	if n := s.QueuedStorageFull; n > 0 {
+		parts = append(parts, fmt.Sprintf("%d queued — server storage full, uploads automatically once there is room", n))
+	}
+	if n := s.Queued - s.QueuedUnreachable - s.QueuedStorageFull; n > 0 {
 		parts = append(parts, fmt.Sprintf("%d queued for upload on an unmetered connection", n))
 	}
 	return strings.Join(parts, ", ")
@@ -1403,7 +1430,10 @@ func deferredNotice(s IngestSummary, volName string) string {
 	if n := s.DeferredUnreachable; n > 0 {
 		parts = append(parts, fmt.Sprintf("%d file(s) from %s could not be uploaded (server unreachable)", n, volName))
 	}
-	if n := s.Deferred - s.DeferredUnreachable; n > 0 {
+	if n := s.DeferredStorageFull; n > 0 {
+		parts = append(parts, fmt.Sprintf("%d file(s) from %s could not be uploaded (server storage full)", n, volName))
+	}
+	if n := s.Deferred - s.DeferredUnreachable - s.DeferredStorageFull; n > 0 {
 		parts = append(parts, fmt.Sprintf("%d file(s) from %s are waiting for an unmetered connection", n, volName))
 	}
 	return strings.Join(parts, "; ") + " -- card not ejected; re-insert it to finish"
@@ -2738,6 +2768,27 @@ type ScratchUsage struct {
 	Err        string `json:",omitempty"`
 }
 
+// ServerStorage is the free space of the server's ingest disk (the
+// handshake's ingestTarget) as of the last drain pass. Known is false until
+// a pass whose handshake carried one (a server older than branchdam#1243,
+// no drain yet, or a failed handshake): "unknown", never "full". Full means
+// the disk has no room for an upload: queued uploads and import runs wait.
+type ServerStorage struct {
+	Known      bool  `json:"known"`
+	FreeBytes  int64 `json:"freeBytes"`
+	TotalBytes int64 `json:"totalBytes"`
+	LowSpace   bool  `json:"lowSpace,omitempty"`
+	Full       bool  `json:"full,omitempty"`
+}
+
+// serverStorageOf derives the ServerStorage view from a drain pass.
+func serverStorageOf(d *DrainSummary) ServerStorage {
+	if d == nil || !d.HandshakeOK || !d.ServerSpaceKnown {
+		return ServerStorage{Full: d != nil && d.StorageFull}
+	}
+	return ServerStorage{Known: true, FreeBytes: d.ServerFreeBytes, TotalBytes: d.ServerTotalBytes, LowSpace: d.ServerLowSpace, Full: d.StorageFull}
+}
+
 // scratchUsageSnapshot returns the current cached disk-usage reading for
 // dir, kicking off a background refresh when the cache is missing, stale,
 // or for a different path than dir -- see scratchUsageMu's own doc comment
@@ -2923,6 +2974,7 @@ func (r *Runner) Status(selfUpdate UpdateStatus) Status {
 	return Status{
 		WatchDirs:        watchDirs,
 		ScratchUsage:     scratchUsage,
+		ServerStorage:    serverStorageOf(lastDrain),
 		QueueStatus:      qs,
 		LastIngest:       last,
 		SelfUpdate:       selfUpdate,

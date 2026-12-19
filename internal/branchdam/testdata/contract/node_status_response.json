@@ -7,7 +7,8 @@
       "lifecycleState": "ACTIVE",
       "tier": "TIER3_MASTER_ARCHIVE",
       "verified": true,
-      "fullHash": "abababababababababababababababababababababababababababababababab"
+      "fullHash": "abababababababababababababababababababababababababababababababab",
+      "ingestFullHash": "bdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbd"
     }
   ]
 }

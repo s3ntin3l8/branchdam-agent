@@ -1,0 +1,22 @@
+{
+  "items": [
+    {
+      "id": 9,
+      "name": "Family favourites",
+      "shared": true,
+      "capturedFrom": "2026-01-01T00:00:00+01:00",
+      "capturedTo": "2027-01-01T00:00:00+01:00",
+      "hasOtherFilters": true,
+      "queryValid": true
+    },
+    {
+      "id": 7,
+      "name": "Lisbon trip",
+      "shared": true,
+      "capturedFrom": "2026-08-10T00:00:00+02:00",
+      "capturedTo": "2026-08-25T00:00:00+02:00",
+      "hasOtherFilters": true,
+      "queryValid": true
+    }
+  ]
+}
