@@ -24,7 +24,7 @@ import (
 // the fixtures call for; TestContractSourceMatchesContractVersion fails if
 // the two disagree, and conformance_test.go asserts it matches the committed
 // golden fixture.
-const ContractVersion = "branchdam@4e3ee7fa7032fb50d18deb50bdb66aa653e56b43"
+const ContractVersion = "branchdam@9463929813ac7408b92b27a4fc7fdbfbc5fc26ad"
 
 // Event type constants, matching the event_queue.event_type CHECK
 // constraint (internal/agent/types.go in branchdam).
@@ -241,6 +241,23 @@ type HandshakeResponse struct {
 	// ordered by id. Read-only Tier-3 locations are included with
 	// ReadOnly set. Absent (nil) from a server older than branchdam#848.
 	StorageLocations []StorageLocation `json:"storageLocations,omitempty"`
+	// IngestTarget reports the free space of the disk an upload that names
+	// no target lands in. Nil from a server older than branchdam#1243.
+	IngestTarget *IngestTarget `json:"ingestTarget,omitempty"`
+	// TrashOnDeviceDeletion mirrors the server's handshake flag; this client
+	// does not act on it
+	// (contract-only; see docs/platform-support.md).
+	TrashOnDeviceDeletion bool `json:"trashOnDeviceDeletion,omitempty"`
+}
+
+// IngestTarget is the handshake's ingestTarget: the server disk new uploads
+// land on. LowSpace is the server's own verdict (free space under its
+// margin).
+type IngestTarget struct {
+	StorageLocationID int64 `json:"storageLocationId,omitempty"`
+	FreeBytes         int64 `json:"freeBytes"`
+	TotalBytes        int64 `json:"totalBytes"`
+	LowSpace          bool  `json:"lowSpace"`
 }
 
 // Storage location tiers the handshake's StorageLocations carries.

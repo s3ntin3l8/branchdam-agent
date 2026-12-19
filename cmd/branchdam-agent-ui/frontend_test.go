@@ -93,7 +93,7 @@ const t3 = locationOption(sv.ServerLocations[1]);
 assert.strictEqual(t3.disabled, true);
 assert.ok(t3.textContent.includes("(read-only)"), t3.textContent);
 `)
-	cmd := exec.Command(node, "-e", b.String())
+	cmd := nodeScriptCmd(t, node, b.String())
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("node: %v\n%s", err, out)
 	}
@@ -222,8 +222,26 @@ const zeroBytesTile = ingestTile({
 assert.strictEqual(zeroBytesTile.main, "Importing…");
 assert.strictEqual(zeroBytesTile.sub, "/Volumes/CARD_A");
 assert.deepStrictEqual(zeroBytesTile.progress, { value: 512, max: 1024 });
+
+// 5. Hold reasons: storage-full, unreachable and metered parts are counted
+// apart; the remaining metered count is the total minus the other two.
+renderIngest({
+  busy: false,
+  lastIngest: {
+    startedAt: "2026-12-08T10:00:00Z",
+    deferred: 6, deferredUnreachable: 1, deferredStorageFull: 2,
+    queued: 7, queuedUnreachable: 1, queuedStorageFull: 3,
+  },
+});
+const held = ingestEl.innerHTML;
+assert.ok(held.includes("Server storage full"), held);
+assert.ok(held.includes("2 on card -- not ejected; re-insert it once the server has room"), held);
+assert.ok(held.includes("3 on card -- not ejected"), held); // deferred metered: 6 - 1 - 2
+assert.ok(held.includes("3 queued — server storage full"), held);
+assert.ok(held.includes("1 queued — server unreachable"), held);
+assert.ok(held.includes("3 waiting for an unmetered connection"), held); // queued metered: 7 - 1 - 3
 `)
-	cmd := exec.Command(node, "-e", b.String())
+	cmd := nodeScriptCmd(t, node, b.String())
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("node: %v\n%s", err, out)
 	}
@@ -446,7 +464,7 @@ assert.ok(pauseBtn && cancelBtn, "expected Pause and Cancel ingest buttons on Ov
   assert.equal(pollCalls, 2);
 })().catch((e) => { console.error(e); process.exit(1); });
 `)
-	cmd := exec.Command(node, "-e", b.String())
+	cmd := nodeScriptCmd(t, node, b.String())
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("node: %v\n%s", err, out)
 	}
@@ -562,4 +580,15 @@ func TestTrashedOnServerSurfacesPinned(t *testing.T) {
 			t.Errorf("app.js lost %q", want)
 		}
 	}
+}
+
+// nodeScriptCmd writes script to a temp file and returns a node command that
+// runs it. Passing it via `node -e` can exceed Windows' ~32K command-line limit.
+func nodeScriptCmd(t *testing.T, node, script string) *exec.Cmd {
+	t.Helper()
+	f := filepath.Join(t.TempDir(), "script.js")
+	if err := os.WriteFile(f, []byte(script), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return exec.Command(node, f)
 }

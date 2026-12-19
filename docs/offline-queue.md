@@ -615,6 +615,34 @@ the upload's `blake3` metadata.
   is (WARN), and an online copy is placed at the agent's own planned path (WARN) rather than thrown
   away -- the node is uploaded either way.
 
+
+### Upload mode when the server's disk is full
+
+branchDAM's handshake carries `ingestTarget {freeBytes, totalBytes, lowSpace}` (the disk uploads
+land on) and the server answers a write it cannot fit with `507 STORAGE_FULL`. The agent keeps
+every file and never burns a retry on it:
+
+- **Before a run.** An upload-mode `IngestCard` with no hold in force sizes the card (the same walk
+  that feeds the run progress), reads `ingestTarget` with one handshake (10 seconds) and refuses to
+  start -- before any copy or upload -- when the card is larger than `freeBytes` minus
+  `ingest.ServerSpaceMargin` (1 GiB, the margin the server keeps too). The error and a tray
+  notification say how much the run needs and how much is free. It fails open: a failed handshake or
+  a server with no `ingestTarget` (older, or its disk unreadable) means "unknown", never "full".
+- **During a run.** A 507 (`branchdam.IsStorageFull`: the `STORAGE_FULL` code, or a plain-text tus
+  body starting with it) is held like an unreachable server, with its own reason
+  (`ingest.HoldStorageFull`): the verified copy is queued as an `origin = UPLOAD` row with no attempt
+  counted, and the pass latches so the rest of the card is queued without another request. The
+  tray reports the import run to `PUT /api/v1/agent/imports/{runId}` as `paused`, with
+  `currentPhase` "paused: server storage full" (the report has no reason field), instead of
+  `finished`.
+- **Draining.** Drain reads `ingestTarget` from its handshake: with free space inside the margin it
+  skips the upload phase (`DrainStats.StorageFull`); a 507 on a queued upload stops the pass and
+  counts no attempt and no backoff. A later pass whose handshake shows room sends the rows -- that
+  is the resume, and "Drain queue now" is the manual retry.
+
+The tray's Overview shows the server's free space (`Status.ServerStorage`, from the last drain
+pass) next to the working-copy figure.
+
 ## Soft-Delete Trash Buffer Lifecycle
 
 When an agent emits `EVENT_NODE_DELETED` (or when files are deleted from the DAM):

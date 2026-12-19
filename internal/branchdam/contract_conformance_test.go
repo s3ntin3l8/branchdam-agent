@@ -56,6 +56,8 @@ func contractCases() map[string]contractCase {
 			notModelled: map[string]string{
 				"statuses[].canonicalNodeUuid": "prune keys on the queue row's own nodeUuid and compares fullHash; " +
 					"the alias target is informational for this client",
+				"statuses[].ingestFullHash": "prune compares the node's current fullHash with the BLAKE3 recorded at ingest; " +
+					"the server's pre-rewrite ingest hash is not an input to that check",
 			},
 		},
 		"check_content_response":         {newDTO: func() any { return &ContentCheckResult{} }},
@@ -79,6 +81,10 @@ var contractNotUsed = map[string]string{
 	"source_status_response": "the agent never calls GET /api/v1/agent/source-status",
 	"check_content_query":    "checked by TestContractCheckContentQuery",
 	"upload_request_headers": "checked by TestContractUploadHeaders",
+	"assets_query":           "the agent never calls GET /api/v1/agent/assets",
+	"assets_response":        "the agent never calls GET /api/v1/agent/assets",
+	"asset_detail_response":  "the agent never reads an asset's details",
+	"collections_response":   "the agent never lists collections",
 	"frame_set_paths":        "path-rule cases, checked by internal/ingest's TestFrameSetContract",
 }
 

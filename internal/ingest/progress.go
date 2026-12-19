@@ -356,6 +356,12 @@ type drainOptions struct {
 	// preflightTimeoutSecs is config.IngestConfig.PreflightTimeoutSecs for
 	// the tus pre-screen (see WithPreflightTimeoutSecs); 0 is the default.
 	preflightTimeoutSecs int
+	// holdFull is set by Drain when the handshake showed the default
+	// ingest disk full: queued rows whose target is 0 (the default) or
+	// holdFullLocationID are skipped; rows naming another location are still
+	// attempted.
+	holdFull           bool
+	holdFullLocationID int64
 }
 
 // WithUploadContext bounds Drain's upload phase with ctx instead of the

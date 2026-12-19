@@ -318,15 +318,25 @@ func isLiveLifecycleState(state string) bool {
 // fast-path here; queue.db's BySourcePath check in the offline twin).
 func (e *Engine) IngestCard(ctx context.Context, cardRoot string) (CardResult, error) {
 	var rt *runTracker
-	if e.RunProgress != nil {
+	// checkSpace: an upload run with no hold in force asks the server for
+	// its free space first and is refused when the card does not fit.
+	checkSpace := e.Ingest.EffectiveUploadStream() && uploadHoldFrom(ctx) == ""
+	if e.RunProgress != nil || checkSpace {
 		counts, err := countCard(ctx, cardRoot, e.Ingest.AllowedExtensions)
 		if err != nil {
 			if stopped := walkStopped(ctx, cardRoot, err); stopped != nil {
 				return CardResult{}, stopped
 			}
 		} else {
-			rt = newRunTracker(e.RunProgress, e.now(), counts)
-			rt.emitInitial()
+			if checkSpace {
+				if err := e.checkServerSpace(ctx, counts.bytes); err != nil {
+					return CardResult{}, err
+				}
+			}
+			if e.RunProgress != nil {
+				rt = newRunTracker(e.RunProgress, e.now(), counts)
+				rt.emitInitial()
+			}
 		}
 	}
 	stemSuffix := make(map[string]string)

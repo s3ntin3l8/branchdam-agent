@@ -540,16 +540,20 @@ function renderIngest(status, nowMs = Date.now()) {
       if (last.resumed) rows.push(["Resumed from earlier run", `${last.resumed ?? 0}`]);
       if (last.duplicates) rows.push(["Duplicate filenames", last.duplicates]);
       // One row per hold reason (ingest.HoldReason): a metered connection
-      // or an unreachable server. queuedUnreachable/deferredUnreachable are
-      // the unreachable part of each count; the rest is metered.
+      // an unreachable server or a full server disk. The unreachable and
+      // storage-full parts are counted apart; the rest is metered.
       const deferredUnreachable = last.deferredUnreachable ?? 0;
-      const deferredMetered = (last.deferred ?? 0) - deferredUnreachable;
+      const deferredStorageFull = last.deferredStorageFull ?? 0;
+      const deferredMetered = (last.deferred ?? 0) - deferredUnreachable - deferredStorageFull;
       const queuedUnreachable = last.queuedUnreachable ?? 0;
-      const queuedMetered = (last.queued ?? 0) - queuedUnreachable;
+      const queuedStorageFull = last.queuedStorageFull ?? 0;
+      const queuedMetered = (last.queued ?? 0) - queuedUnreachable - queuedStorageFull;
       if (deferredMetered > 0) rows.push(["Waiting for unmetered connection", raw(pill(`${deferredMetered} on card -- not ejected`, "warn"))]);
       if (deferredUnreachable > 0) rows.push(["Server unreachable", raw(pill(`${deferredUnreachable} on card -- not ejected; re-insert it to retry`, "warn"))]);
+      if (deferredStorageFull > 0) rows.push(["Server storage full", raw(pill(`${deferredStorageFull} on card -- not ejected; re-insert it once the server has room`, "warn"))]);
       if (queuedMetered > 0) rows.push(["Queued for upload", `${queuedMetered} waiting for an unmetered connection`]);
       if (queuedUnreachable > 0) rows.push(["Queued for upload", `${queuedUnreachable} queued — server unreachable, uploads automatically`]);
+      if (queuedStorageFull > 0) rows.push(["Queued for upload", `${queuedStorageFull} queued — server storage full, uploads automatically once there is room`]);
       if (last.offline) rows.push(["Mode", "Offline queue"]);
       if (last.canceled) {
         rows.push(["Canceled", raw(pill("stopped before the end of the card -- not ejected; ingest it again to finish", "warn"))]);
@@ -1528,6 +1532,21 @@ function renderOverview(status, settings) {
       main: low ? dot(`${fmtBytes(su.FreeBytes)} free — low`, "bad") : `${fmtBytes(su.FreeBytes)} free`,
       sub: `of ${fmtBytes(su.TotalBytes)}`,
     });
+  }
+
+  // The server's ingest disk (handshake ingestTarget), beside the local
+  // working copy. Unknown (an older server, no drain yet) is not "full".
+  const ss = status.serverStorage;
+  if (ss?.known) {
+    const pctFree = ss.totalBytes ? ss.freeBytes / ss.totalBytes : 0;
+    const main = ss.full
+      ? dot(`${fmtBytes(ss.freeBytes)} free — full, imports paused`, "bad")
+      : ss.lowSpace || pctFree < 0.1
+        ? dot(`${fmtBytes(ss.freeBytes)} free — low`, "bad")
+        : `${fmtBytes(ss.freeBytes)} free`;
+    tiles.push({ title: "Server storage", main, sub: `of ${fmtBytes(ss.totalBytes)}` });
+  } else if (ss?.full) {
+    tiles.push({ title: "Server storage", main: dot("Full — imports paused", "bad") });
   }
 
   tiles.push(ingestTile(status));
