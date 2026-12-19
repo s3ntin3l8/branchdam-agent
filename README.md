@@ -401,7 +401,7 @@ configured or can't be read.
 
 **Integrations.** Luminar Neo and the DaVinci Resolve database sync each get a **top-level** tray
 menu item (e.g. "Luminar Neo"), not nested under Settings: an Enabled checkbox, a Dry run checkbox
-(defaults **on** -- resolves and logs what a pass would emit without contacting the server, until an
+(defaults **on** -- resolves and logs what a pass would emit and posts no edges (content-hash lookup still asks the server), until an
 operator turns it off explicitly), a catalog file picker, a "Sync every" submenu (15 min / 60 min
 default / manual-only), and "Sync now". Files resolve to branchDAM nodes through the import queue
 and a content-hash lookup, so there is no node index setting (an existing

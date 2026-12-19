@@ -212,8 +212,8 @@ integrations:
     enabled: false
     catalogPath: ""
     # true (the default, including when this whole section is absent) means
-    # resolve and LOG what a sync pass would emit, and contact no server at
-    # all. A fresh install never writes edges until an operator turns this
+    # resolve and LOG what a sync pass would emit, and post no edges (content-hash
+    # resolution still asks the server when server.apiKey is set). A fresh install never writes edges until an operator turns this
     # off explicitly.
     dryRun: true
     # How often the tray syncs this integration on its own timer once

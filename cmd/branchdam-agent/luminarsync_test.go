@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -465,9 +466,38 @@ func TestRunLuminarSyncDryRunWithoutNodeIndexOrServer(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	oldStderr := os.Stderr
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Stderr = w
 	got := run([]string{"luminar-sync", "-config", cfgPath, "-catalog", catalogPath, "-dry-run"})
+	os.Stderr = oldStderr
+	_ = w.Close()
+	out, _ := io.ReadAll(r)
+	_ = r.Close()
 	if got != 0 {
 		t.Errorf("run([luminar-sync -dry-run]) with no -node-index = %d, want 0", got)
+	}
+	if !strings.Contains(string(out), "content-hash lookup skipped") {
+		t.Errorf("stderr missing the skipped-content-hash note: %q", out)
+	}
+}
+
+// A configured server.baseUrl that fails ValidateServerURL (cleartext http to
+// a non-loopback host) must not panic the dry run: the checker is skipped.
+func TestRunLuminarSyncDryRunInvalidServerURL(t *testing.T) {
+	dir := t.TempDir()
+	catalogPath := createTestCatalog(t, dir)
+	cfgPath := filepath.Join(dir, "config.yaml")
+	cfgContent := "server:\n  baseUrl: http://192.168.1.5:8080\n  apiKey: " + strings.Repeat("ab", 16) + "\n" +
+		"offline:\n  queueDbPath: " + yamlQuote(filepath.Join(dir, "absent-queue.db")) + "\n"
+	if err := os.WriteFile(cfgPath, []byte(cfgContent), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := run([]string{"luminar-sync", "-config", cfgPath, "-catalog", catalogPath, "-dry-run"}); got != 0 {
+		t.Errorf("run = %d, want 0", got)
 	}
 }
 

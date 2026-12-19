@@ -391,7 +391,8 @@ type CatalogSyncConfig struct {
 	// the path into its file: URI.
 	CatalogPath string `yaml:"catalogPath"`
 	// DryRun, when true, resolves and logs what a sync pass would emit
-	// without contacting the server at all. Defaults to true (see
+	// without posting any edge (content-hash resolution still contacts the
+	// server when server.apiKey is configured). Defaults to true (see
 	// defaultConfig()) -- an operator turns this off explicitly, per
 	// integration, once they've read the dry-run log. This is the same
 	// "deliberately non-zero default" shape as SelfUpdateConfig.Enabled;

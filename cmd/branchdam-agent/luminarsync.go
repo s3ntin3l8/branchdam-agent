@@ -20,10 +20,14 @@ import (
 // with a row-extraction query VERIFIED against a real catalog (db_version
 // 155), infers edit->source pairs from filename convention (the catalog
 // itself stores no relational lineage to read directly -- see
-// internal/luminar/query.go), resolves both endpoints against a local node
-// index (see internal/nodeindex's doc comment for why: there is no
-// agent-reachable lookup-by-path endpoint on branchDAM today), and emits
-// EVENT_EDGE_ATTACHED at tier 2 / confidence 0.89 -- deliberately below
+// internal/luminar/query.go), resolves both endpoints through the same chain
+// the tray uses (buildNodeResolver): the import queue (queue.db), then the
+// optional, deprecated node-index JSON file (-node-index /
+// integrations.nodeIndexPath), then a BLAKE3 content-hash lookup through
+// check-content when server.apiKey is configured. A -dry-run with no usable
+// server config skips the content-hash step and prints a one-line note; a
+// dry run WITH server config still calls check-content (it only skips
+// posting edges). It emits EVENT_EDGE_ATTACHED at tier 2 / confidence 0.89 -- deliberately below
 // branchDAM's tier-2 auto-accept threshold, so every edge lands in the human
 // audit queue rather than auto-committing a filename-inferred pairing.
 func runLuminarSyncCmd(args []string) int {
@@ -106,7 +110,7 @@ func runLuminarSyncCmd(args []string) int {
 			fmt.Fprintf(os.Stderr, "branchdam-agent luminar-sync: load config %q: %v\n", resolvedPath, cfgErr)
 			return 1
 		}
-		// -dry-run never contacts the server, so a missing/unreadable
+		// -dry-run posts no edges, so a missing/unreadable
 		// config is a warning, not a hard failure -- an operator should be
 		// able to try a dry run against a catalog before config.yaml even
 		// exists.
@@ -135,7 +139,7 @@ func runLuminarSyncCmd(args []string) int {
 	// CI, etc.) into a no-op that still exits 0. integrations.luminar.dryRun
 	// governs the TRAY's own timer-driven sync only, once that lands.
 	if !*dryRun && cfg.Server.APIKey == "" {
-		fmt.Fprintln(os.Stderr, "branchdam-agent luminar-sync: server.apiKey is empty in config (use -dry-run to skip the server entirely)")
+		fmt.Fprintln(os.Stderr, "branchdam-agent luminar-sync: server.apiKey is empty in config (use -dry-run to post no edges)")
 		return 2
 	}
 
@@ -145,7 +149,7 @@ func runLuminarSyncCmd(args []string) int {
 	// no server config skips the content-hash step.
 	var client luminar.EdgeAttacher
 	var checker nodeindex.ContentChecker
-	if cfg.Server.APIKey != "" && cfgErr == nil {
+	if cfg.Server.APIKey != "" && cfgErr == nil && branchdam.ValidateServerURL(cfg.Server.BaseURL) == nil {
 		bd := branchdam.New(cfg.Server.BaseURL, cfg.Server.APIKey)
 		checker = bd
 		if !*dryRun {
@@ -153,7 +157,7 @@ func runLuminarSyncCmd(args []string) int {
 		}
 	}
 	if checker == nil {
-		fmt.Fprintln(os.Stderr, "luminar-sync: note: content-hash lookup skipped (no server config); resolving through the import queue and node index only")
+		fmt.Fprintln(os.Stderr, "luminar-sync: note: content-hash lookup skipped (no usable server config); resolving through the import queue and node index only")
 	}
 
 	fastIdx, _, contentIdx, closeResolver, err := buildNodeResolver(ctx, cfg.QueueDBPath(), *nodeIndexPath, checker)
