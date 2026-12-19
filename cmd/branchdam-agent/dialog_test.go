@@ -37,7 +37,7 @@ func fakeDialogFuncs() dialogFuncs {
 		entry: func(title, message, defaultText string, hidden bool) (string, error) {
 			return "typed-value", nil
 		},
-		directory: func(title string) (string, error) {
+		directory: func(title, defaultPath string) (string, error) {
 			return "/chosen/dir", nil
 		},
 		file: func(title, defaultPath string, patterns []string) (string, error) {

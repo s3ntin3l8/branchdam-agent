@@ -889,6 +889,20 @@ func (s *Store) SetUploadLocalPath(ctx context.Context, nodeUUID, localPath stri
 	return nil
 }
 
+// RelocateLocalPath points every row whose local_path is from at to, after
+// (or just before) the agent itself moved that local copy -- the re-sort of
+// the local edit tree. The local-copy sweep reads a missing local_path as
+// "the operator deleted the copy", so a moved file's row must follow it.
+// It changes no schema and returns how many rows it updated.
+func (s *Store) RelocateLocalPath(ctx context.Context, from, to string) (int64, error) {
+	res, err := s.db.ExecContext(ctx, `UPDATE queue_nodes SET local_path = ? WHERE local_path = ?`, to, from)
+	if err != nil {
+		return 0, fmt.Errorf("queue: relocate local_path %s: %w", from, err)
+	}
+	n, _ := res.RowsAffected()
+	return n, nil
+}
+
 // ResetCounts reports how many FAILED steps ResetFailed put back to
 // PENDING.
 type ResetCounts struct {

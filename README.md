@@ -351,6 +351,50 @@ the same `offline.queueDbPath`/`ingest.localEditRoot` used by `-offline` ingest 
 `queue-drain` above. Only files ingested via `ingest -offline` are ever candidates; a plain
 online `ingest` run has nothing for this to check against.
 
+### 6a. Re-sort local scratch copies to match the server's paths
+
+In upload mode a local copy under `ingest.localEditRoot` takes its folder from the server's
+`relativePath` once, at upload time. If you later change `ingest.namingTemplate`, or the server
+moves files (the admin "archive re-path", or a changed capture time), the local layout drifts from
+the server's. `resort` moves the local copies to where the server holds them now. It is manual and
+has two steps, so you see what will move first:
+
+```sh
+# 1. Plan (read-only). -root is ingest.localEditRoot or a folder inside it.
+go run ./cmd/branchdam-agent resort -config config.yaml -root /path/to/localEditRoot
+
+# 2. Apply the plan it printed.
+go run ./cmd/branchdam-agent resort -config config.yaml -apply /path/to/resort-plan-<timestamp>.json
+```
+
+The plan identifies each file by its BLAKE3 hash through the server's `check-content` lookup, so
+it needs no `queue.db` record. It is written as `resort-plan-<timestamp>.json` next to
+`config.yaml`, with every file's `from`, `to`, `status`, `reason`, `size`, `mtime` and `blake3`,
+and the counts. A file is moved only when the server has it live (`ACTIVE` or `HIDDEN`) at a
+different, safe path. Everything else stays where it is and gets a status: `not-on-server`,
+`trashed-on-server`, `already-in-place`, `unsafe-path`, `target-exists` (a different file already
+sits there) or `duplicate` (an identical file already sits there, or the same content appears
+twice and only the first is moved). Hidden files, the agent's temporary files, symlinks, and the
+copies of uploads still waiting in `queue.db` are skipped. If any `check-content` call fails
+(offline, rejected key, rate limit), the plan ends with an error and no plan file is written.
+
+Applying re-checks each file's size and modification time against the plan (a changed file is
+skipped as `changed`), creates the target folders without following symlinks, and moves with an
+exclusive rename: nothing is overwritten, nothing is copied across volumes (a move to another
+volume is reported as `cross-device` and skipped), and the only deletions are folders the moves
+left empty, inside the folder you chose and never `localEditRoot` itself. A
+`resort-result-<timestamp>.json` is written beside the plan. A `-root` outside `localEditRoot`
+(after symlinks) is refused with exit code 2.
+
+In the tray, **Re-sort scratch to match server…** does the same: it asks for a folder (starting at
+`localEditRoot`), plans in the background, then asks "N files to move, M left as they are (...)"
+with **Move**, **Show plan** (reveals the JSON in Finder or Explorer) and **Cancel**. It takes the
+same gate as ingest, prune and updates, so it never runs at the same time as one of them.
+
+> **Warning:** moving local copies breaks editors and catalogs (Luminar, DaVinci Resolve, and so
+> on) that point at the old local paths. Re-sort before you open or relink those projects, or
+> relink them afterwards. The agent does not rewrite editor catalogs.
+
 ### 7. Run the tray shell
 
 ```sh

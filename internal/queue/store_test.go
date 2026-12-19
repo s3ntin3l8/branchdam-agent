@@ -1139,3 +1139,26 @@ func TestCollectGarbageIfDueRetriesAfterAFailedSweep(t *testing.T) {
 		t.Fatalf("sweep after a failed one: n=%d err=%v, want it to run and collect 1", n, err)
 	}
 }
+
+func TestRelocateLocalPath(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+	rec := sampleRecord("n-1", "/card/a.jpg")
+	rec.LocalPath = "/edit/old/a.jpg"
+	if err := s.InsertPending(ctx, rec); err != nil {
+		t.Fatal(err)
+	}
+	n, err := s.RelocateLocalPath(ctx, "/edit/old/a.jpg", "/edit/new/a.jpg")
+	if err != nil || n != 1 {
+		t.Fatalf("RelocateLocalPath = %d, %v", n, err)
+	}
+	if _, ok, _ := s.ByLocalPath(ctx, "/edit/old/a.jpg"); ok {
+		t.Error("the old path still matches")
+	}
+	if got, ok, _ := s.ByLocalPath(ctx, "/edit/new/a.jpg"); !ok || got.NodeUUID != "n-1" {
+		t.Errorf("new path: %+v ok=%v", got, ok)
+	}
+	if n, err := s.RelocateLocalPath(ctx, "/nope", "/x"); err != nil || n != 0 {
+		t.Errorf("unknown path = %d, %v", n, err)
+	}
+}

@@ -156,6 +156,8 @@ func Run(
 		queueItem.Disable()
 		drainNow := systray.AddMenuItem("Drain queue now", "Submit pending events, copy pending archive bytes, and rebase eligible rows")
 		pruneNow := systray.AddMenuItem("Prune now", "Delete verified local-edit-root mirrors eligible for cleanup")
+		resortItem := systray.AddMenuItem("Re-sort scratch to match server…", "Move local edit copies to the paths the server now holds them at")
+		resortItem.Disable()
 		systray.AddSeparator()
 
 		// Every config-changing action -- a Settings checkbox/free-text
@@ -275,6 +277,12 @@ func Run(
 				pruneNow.Enable()
 			} else {
 				pruneNow.Disable()
+			}
+
+			if r.ResortAvailable() {
+				resortItem.Enable()
+			} else {
+				resortItem.Disable()
 			}
 
 			if drainSkipped {
@@ -458,6 +466,19 @@ func Run(
 			}
 		}()
 
+		// "Re-sort scratch to match server…" is a worker-goroutine flow like
+		// the ones above: picking the folder, planning and the question
+		// dialog all block, and the plan and the apply each take
+		// Runner.gate themselves (TriggerResort).
+		resortDoneCh := make(chan struct{}, 1)
+		resortRequestCh := make(chan struct{}, 1)
+		go func() {
+			for range resortRequestCh {
+				r.TriggerResort(ctx)
+				resortDoneCh <- struct{}{}
+			}
+		}()
+
 		applyDoneCh := make(chan applyResult, 1)
 		rollbackDoneCh := make(chan applyResult, 1)
 		var releaseGate func()
@@ -567,6 +588,14 @@ func Run(
 				if !ran {
 					pruneSkipped = true
 				}
+				refresh()
+			case <-resortItem.ClickedCh:
+				select {
+				case resortRequestCh <- struct{}{}:
+				default:
+					// a re-sort is already open; drop this click.
+				}
+			case <-resortDoneCh:
 				refresh()
 			case res := <-menuDoneCh:
 				res.report(res.err)

@@ -134,6 +134,32 @@ func trayLocalDeletePrompt(run dialogRunner) tray.LocalDeletePrompt {
 	}
 }
 
+// trayResortPrompt asks the re-sort question with Move / Show plan / Cancel.
+// Closing the dialog, or a render failure, is Cancel: nothing moves.
+func trayResortPrompt(run dialogRunner) tray.ResortPrompt {
+	return func(ctx context.Context, text string, allowShow bool) tray.ResortAnswer {
+		args := []string{"-kind", "question", "-icon", "warning",
+			"-title", "Re-sort scratch to match server",
+			"-message", text,
+			"-ok-label", "Move", "-cancel-label", "Cancel"}
+		if allowShow {
+			args = append(args, "-extra-button", "Show plan")
+		}
+		_, exitCode, err := run(ctx, args...)
+		if err != nil {
+			slog.Warn("re-sort: prompt failed to render; nothing moves", "err", err)
+			return tray.ResortCancel
+		}
+		switch exitCode {
+		case dialogExitOK:
+			return tray.ResortMove
+		case dialogExitExtraButton:
+			return tray.ResortShowPlan
+		}
+		return tray.ResortCancel
+	}
+}
+
 // trayIngestGate implements tray.IngestGate using dialogRunner (issue #79).
 type trayIngestGate struct {
 	dialog   dialogRunner
@@ -438,6 +464,22 @@ func trayPickDirectory(run dialogRunner) func(ctx context.Context, title string)
 		}
 		return strings.TrimSpace(out), nil
 	}
+}
+
+// trayPickDirectoryFrom is trayPickDirectory with the picker opened at start.
+func trayPickDirectoryFrom(ctx context.Context, run dialogRunner, title, start string) (string, error) {
+	args := []string{"-kind", "directory", "-title", title}
+	if start != "" {
+		args = append(args, "-default", start)
+	}
+	out, exitCode, err := run(ctx, args...)
+	if err != nil {
+		return "", err
+	}
+	if exitCode != dialogExitOK {
+		return "", errors.New("directory picker dismissed or failed")
+	}
+	return strings.TrimSpace(out), nil
 }
 
 // trayNotifyOS builds the OS notification callback the tray uses to show
@@ -782,6 +824,12 @@ func runTrayCmd(args []string) int {
 			}
 		}
 	}
+
+	// "Re-sort scratch to match server…": wired with or without a queue (a
+	// nil queueStore just means no upload rows to hold back or relocate).
+	runner.SetResorter(&trayResorter{settings: settings, store: queueStore, pick: func(ctx context.Context, title, start string) (string, error) {
+		return trayPickDirectoryFrom(ctx, dialog, title, start)
+	}}, trayResortPrompt(dialog), revealFile)
 
 	runner.SetDetectorInterval(time.Duration(cfg.Ingest.PollIntervalSecs) * time.Second)
 	runner.SetDetectorSettle(time.Duration(cfg.Ingest.EffectiveSettleSecs()) * time.Second)

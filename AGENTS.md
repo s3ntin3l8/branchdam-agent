@@ -57,9 +57,9 @@ make build-darwin-app# Assembles macOS .app bundle via tools/mkbundle
 
 | Package | Responsibility |
 |---|---|
-| `cmd/branchdam-agent` | Subcommand dispatch (`preflight`, `ingest`, `tray`, `update`, `prune`, `luminar-sync`, `applephotos-sync`, `init`, `mcp`, hidden `dialog`) |
+| `cmd/branchdam-agent` | Subcommand dispatch (`preflight`, `ingest`, `tray`, `update`, `prune`, `resort`, `luminar-sync`, `applephotos-sync`, `init`, `mcp`, hidden `dialog`) |
 | `internal/branchdam` | REST client for branchDAM `/api/v1/agent/*` contract (`hello`, `handshake`, `events`, `rebase`, `node-status`, `check-content`, `upload` (on its own HTTP client with no total timeout), `telemetry` (posted by the tray's own 15-minute timer via `Runner.TriggerTelemetry`, skipped while paused or config-incomplete), `imports` (`PUT /api/v1/agent/imports/{runId}`, posted asynchronously by the tray's per-run reporter, which latches off for that run on 404/405)) |
-| `internal/ingest` | DualWrite (streaming multi-writer), cache-defeating Verify, EXIF/SRT metadata extraction, naming engine |
+| `internal/ingest` | DualWrite (streaming multi-writer), cache-defeating Verify, EXIF/SRT metadata extraction, naming engine, and the manual re-sort of local edit copies to the server's current paths (`resort.go`: read-only plan by BLAKE3 + `check-content`, then a never-overwrite, never-copy apply confined to `localEditRoot`) |
 | `internal/queue` | Local SQLite queue (`queue.db`) persisting ingest records and retry states for offline field operation |
 | `internal/tray` | Menu bar / system tray companion (Windows/macOS) with loopback HTTP status server (`127.0.0.1:38080`, `config.DefaultStatusAddr`; rejects any `Host` that isn't a loopback name/IP on its port, against DNS rebinding) |
 | `internal/selfupdate` | Checksum-validated self-update (`go-selfupdate`) with multi-target apply that is all-or-nothing for any failure the process survives (a failed target restores the ones already swapped; the rollback sidecar is written only after every target swaps; a crash mid-apply is not covered -- see `docs/platform-support.md`) and instant rollback |

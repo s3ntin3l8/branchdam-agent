@@ -605,6 +605,7 @@ type Runner struct {
 	drainer       Drainer
 	pruner        Pruner
 	localDelete   localDeleteState
+	resort        resortState
 	lastDrain     *DrainSummary
 	lastPrune     *PruneSummary
 	inFlightDrain bool

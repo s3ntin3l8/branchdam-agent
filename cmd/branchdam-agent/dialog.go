@@ -30,7 +30,9 @@ const (
 type dialogFuncs struct {
 	showError func(title, message string) error
 	entry     func(title, message, defaultText string, hidden bool) (string, error)
-	directory func(title string) (string, error)
+	// directory selects a folder; defaultPath (may be empty) is where the
+	// picker starts.
+	directory func(title, defaultPath string) (string, error)
 	// file selects an existing FILE (never a directory -- that's what
 	// makes this distinct from directory above), optionally filtered to
 	// patterns (e.g. "*.lrcat", "*.json"). Needed for the integrations
@@ -77,8 +79,12 @@ var realDialogFuncs = dialogFuncs{
 		}
 		return zenity.Entry(message, opts...)
 	},
-	directory: func(title string) (string, error) {
-		return zenity.SelectFile(zenity.Title(title), zenity.Directory())
+	directory: func(title, defaultPath string) (string, error) {
+		opts := []zenity.Option{zenity.Title(title), zenity.Directory()}
+		if defaultPath != "" {
+			opts = append(opts, zenity.Filename(defaultPath))
+		}
+		return zenity.SelectFile(opts...)
 	},
 	file: func(title, defaultPath string, patterns []string) (string, error) {
 		opts := []zenity.Option{zenity.Title(title)}
@@ -140,7 +146,7 @@ func runDialogCmd(args []string, dlg dialogFuncs) int {
 	// -default is reused as file's pre-filled path -- unlike password,
 	// where a secret has no business appearing in a subprocess's argv, a
 	// filesystem path is not a secret.
-	defaultText := fs.String("default", "", "pre-filled text (entry/password only) or path (file only)")
+	defaultText := fs.String("default", "", "pre-filled text (entry/password), or the start path (file/directory)")
 	patterns := fs.String("patterns", "", "comma-separated filename patterns for -kind file (e.g. \"*.lrcat,*.json\"); empty means no filter")
 	okLabel := fs.String("ok-label", "", "custom OK button label (question only)")
 	cancelLabel := fs.String("cancel-label", "", "custom Cancel button label (question only)")
@@ -163,7 +169,7 @@ func runDialogCmd(args []string, dlg dialogFuncs) int {
 		return reportPromptResult(value, err)
 
 	case "directory":
-		value, err := dlg.directory(*title)
+		value, err := dlg.directory(*title, *defaultText)
 		return reportPromptResult(value, err)
 
 	case "file":
