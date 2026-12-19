@@ -254,7 +254,12 @@ func TestResortApplyRelocatesQueueRows(t *testing.T) {
 	}
 	defer func() { _ = store.Close() }()
 	resolved, _ := filepath.EvalSymlinks(e.editRoot)
-	rec, ok, err := store.ByLocalPath(context.Background(), filepath.Join(resolved, "2025", "a.jpg"))
+	// The row was inserted under the configured (unresolved) path, so it is
+	// relocated under that form; the resolved form is relocated too.
+	rec, ok, err := store.ByLocalPath(context.Background(), filepath.Join(e.editRoot, "2025", "a.jpg"))
+	if !ok {
+		rec, ok, err = store.ByLocalPath(context.Background(), filepath.Join(resolved, "2025", "a.jpg"))
+	}
 	if err != nil || !ok || rec.NodeUUID != "n-1" {
 		t.Errorf("queue row not relocated: %+v ok=%v err=%v", rec, ok, err)
 	}

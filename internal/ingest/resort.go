@@ -406,7 +406,7 @@ func (r *resortCtxReader) Read(b []byte) (int, error) {
 // Components that do not exist yet are fine (apply creates them).
 func resortTargetParentsProblem(editRoot, target string) string {
 	rel, err := filepath.Rel(editRoot, filepath.Dir(target))
-	if err != nil || !(rel == "." || filepath.IsLocal(rel)) {
+	if err != nil || (rel != "." && !filepath.IsLocal(rel)) {
 		return "the server's path leaves the local edit root"
 	}
 	if rel == "." {
@@ -691,7 +691,7 @@ func relocateResortRows(ctx context.Context, q ResortQueue, configuredRoot, edit
 // follows links, so it is not used.
 func ensureResortDirs(editRoot, dir string) error {
 	rel, err := filepath.Rel(editRoot, dir)
-	if err != nil || !(rel == "." || filepath.IsLocal(rel)) {
+	if err != nil || (rel != "." && !filepath.IsLocal(rel)) {
 		return errors.New("the target folder is not inside the local edit root")
 	}
 	if rel == "." {

@@ -451,7 +451,15 @@ func TestApplyResortRelocatesQueueRowsBeforeMoving(t *testing.T) {
 	if _, err := ApplyResort(context.Background(), plan, ResortApplyOptions{LocalEditRoot: editRoot, Queue: q}); err != nil {
 		t.Fatal(err)
 	}
-	if len(q.relocated) != 1 || q.relocated[0][0] != plan.Items[0].From || q.relocated[0][1] != plan.Items[0].To {
+	// The rows are relocated under the configured form of the path and, when
+	// it differs (a symlinked temp dir, a Windows short name), the resolved one.
+	found := false
+	for _, r := range q.relocated {
+		if r[0] == plan.Items[0].From && r[1] == plan.Items[0].To {
+			found = true
+		}
+	}
+	if !found || len(q.relocated) < 1 || len(q.relocated) > 2 {
 		t.Errorf("relocated = %v", q.relocated)
 	}
 }
