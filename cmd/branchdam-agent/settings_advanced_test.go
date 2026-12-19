@@ -28,8 +28,13 @@ var dedicatedSetterKeys = map[string]string{
 // does not edit yet, each with the reason. Keep it short: a key belongs
 // here only while a tracked issue owns its setter. A stale entry (a key
 // that has since gained a setter) is not an error, so sibling issues can
-// land in any order. Currently empty (#410 was the last entry).
-var settingsAllowlist = map[string]string{}
+// land in any order.
+var settingsAllowlist = map[string]string{
+	// Retired from the Settings window on purpose (#515): files resolve via
+	// the import queue and content hash. The key stays as a config-file-only
+	// fallback for existing setups, so it will never gain a setter.
+	"integrations.nodeIndexPath": "deprecated, config-file-only fallback; no UI field (#515)",
+}
 
 // yamlLeafKeys walks t's yaml-tagged fields, recursing into nested structs,
 // and returns every leaf key in dotted form with its Go type. A slice of

@@ -290,23 +290,22 @@ against a real deployment.
 ### 5. Sync a Luminar catalog
 
 ```sh
-# Dry run first -- resolves and logs what would be emitted, never contacts the server:
-go run ./cmd/branchdam-agent luminar-sync -catalog /path/to/catalog.luminarneo -node-index node-index.json -dry-run
+# Dry run first -- resolves and logs what would be emitted, never posts an edge:
+go run ./cmd/branchdam-agent luminar-sync -catalog /path/to/catalog.luminarneo -dry-run
 
 # Confirm a real catalog's schema still matches the built-in query (see docs/luminar-catalog.md
 # for the verification record before trusting it against a different Luminar Neo version):
 go run ./cmd/branchdam-agent luminar-sync -catalog /path/to/catalog.luminarneo -dump-schema
 
-go run ./cmd/branchdam-agent luminar-sync -config config.yaml -catalog /path/to/catalog.luminarneo -node-index node-index.json
+go run ./cmd/branchdam-agent luminar-sync -config config.yaml -catalog /path/to/catalog.luminarneo
 ```
 
-`node-index.json` (`integrations.nodeIndexPath`) is optional for tray
-integrations — the tray resolves paths automatically from `queue.db`,
-optional `nodeIndexPath`, and then BLAKE3 content hashing via
-`check-content`. (The standalone `luminar-sync` CLI still requires
-`-node-index` or `integrations.nodeIndexPath`.) See
-[`internal/nodeindex`](internal/nodeindex/nodeindex.go)'s doc comment
-and [`docs/luminar-catalog.md`](docs/luminar-catalog.md).
+No node index file is needed: `luminar-sync` and the tray resolve files from the import queue
+(`queue.db`), then BLAKE3 content hashing via `check-content`. A dry run with no server config
+can't hash-resolve and prints a one-line note that it skipped that step. `-node-index` /
+`integrations.nodeIndexPath` (a JSON file of path to `nodeUuid`) is deprecated but still read as an
+optional fallback between the two. See [`internal/nodeindex`](internal/nodeindex/nodeindex.go)'s
+doc comment and [`docs/luminar-catalog.md`](docs/luminar-catalog.md).
 
 **Config fallback.** `-catalog` and `-node-index` fall back to `integrations.luminar.catalogPath`
 and `integrations.nodeIndexPath` in config when the flag isn't passed at all, so a config the tray
@@ -314,7 +313,7 @@ also uses (once wired up) works for the CLI too -- an explicit flag always wins.
 **no** config fallback, deliberately: `integrations.luminar.dryRun` defaults to `true` even when
 `config.yaml` has no `integrations:` block at all, so falling back would silently turn every
 already-scripted `luminar-sync -catalog X -node-index Y` invocation (cron, CI, ...) into a no-op
-that still exits 0. `-dry-run` has always meant "preview, don't contact the server" here, and
+that still exits 0. `-dry-run` has always meant "preview, don't post edges" here, and
 omitting it has always meant "do it" -- that stays true regardless of config. The config key
 governs only the tray's own timer-driven sync, once that lands. `-query-file`/`-derivative-suffixes`
 are also CLI-only, on purpose -- see [`docs/luminar-catalog.md`](docs/luminar-catalog.md).
@@ -404,9 +403,9 @@ configured or can't be read.
 menu item (e.g. "Luminar Neo"), not nested under Settings: an Enabled checkbox, a Dry run checkbox
 (defaults **on** -- resolves and logs what a pass would emit without contacting the server, until an
 operator turns it off explicitly), a catalog file picker, a "Sync every" submenu (15 min / 60 min
-default / manual-only), and "Sync now". A shared "Node index…" item (the JSON file mapping
-workstation paths to `nodeUuid`s every catalog integration resolves against) sits alongside them.
-The tray also runs each enabled integration's sync on its own background timer
+default / manual-only), and "Sync now". Files resolve to branchDAM nodes through the import queue
+and a content-hash lookup, so there is no node index setting (an existing
+`integrations.nodeIndexPath` is still read as a silent fallback). The tray also runs each enabled integration's sync on its own background timer
 (`integrations.luminar.syncIntervalMinutes`), independent of the ingest/drain/prune timers so a sync
 pass never blocks a card ingest and vice versa -- see `config.example.yaml`'s `integrations:` block
 for every field. Every menu-driven change applies immediately, no restart required.

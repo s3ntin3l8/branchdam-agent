@@ -626,8 +626,8 @@ details.custom-mappings[open] > summary {
 }
 
 /* The adjacent-sibling combinator (not a bare .integration-block rule plus
-   a :first-of-type override) is deliberate: renderSettingsForm now
-   prepends a plain, unclassed <div> (the shared "Node index path" field)
+   a :first-of-type override) is deliberate: renderSettingsForm
+   prepends plain, unclassed <div>s (the shared "Resolve scripts folder" field)
    before the loop that appends one .integration-block per integration, so
    the first .integration-block is no longer the first `div` CHILD of its
    container -- :first-of-type matches by tag regardless of class, so it

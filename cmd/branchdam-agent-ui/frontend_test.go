@@ -592,3 +592,39 @@ func nodeScriptCmd(t *testing.T, node, script string) *exec.Cmd {
 	}
 	return exec.Command(node, f)
 }
+
+// TestIntegrationIssuesNeedNoNodeIndex runs app.js's real integrationIssues
+// under node: the node index setting is gone, so an enabled integration
+// with a catalog path and dry run off reports nothing, while a missing
+// catalog path and dry run on still report their issues.
+func TestIntegrationIssuesNeedNoNodeIndex(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not installed")
+	}
+	raw, err := os.ReadFile(filepath.Join("frontend", "dist", "app.js"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := strings.ReplaceAll(string(raw), "\r\n", "\n")
+	if strings.Contains(src, "NodeIndexPath") || strings.Contains(src, "nodeIndexPath") {
+		t.Error("app.js still mentions the node index path")
+	}
+	script := extractJSFunction(t, src, "integrationIssues") + `
+const assert = require("node:assert/strict");
+const settings = { ServerBaseURL: "https://x", ServerAPIKeySet: true, AgentID: "a" };
+const luminar = (over) => ({ ID: "luminar", Enabled: true, CatalogPath: "/c.db", CatalogPathSet: true, DryRun: false, ...over });
+
+assert.deepStrictEqual(integrationIssues(luminar({}), settings), []);
+assert.deepStrictEqual(integrationIssues(luminar({ CatalogPath: "", CatalogPathSet: false }), settings), ["needs a catalog path"]);
+assert.deepStrictEqual(
+  integrationIssues(luminar({ DryRun: true }), settings),
+  ["dry run is on, so nothing is being written to branchDAM yet"],
+);
+assert.deepStrictEqual(integrationIssues({ ID: "resolvedb", Enabled: true, DryRun: false }, settings), []);
+assert.deepStrictEqual(integrationIssues(luminar({ Enabled: false }), settings), []);
+`
+	if out, err := nodeScriptCmd(t, node, script).CombinedOutput(); err != nil {
+		t.Fatalf("node: %v\n%s", err, out)
+	}
+}

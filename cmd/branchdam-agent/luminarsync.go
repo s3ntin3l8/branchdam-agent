@@ -30,10 +30,10 @@ func runLuminarSyncCmd(args []string) int {
 	fs := flag.NewFlagSet("luminar-sync", flag.ContinueOnError)
 	configPath := fs.String("config", "", "path to branchdam-agent config file (default: ./config.yaml if present, else the per-user config directory)")
 	catalogPath := fs.String("catalog", "", "path to Luminar's catalog file (falls back to integrations.luminar.catalogPath in config; required from one source or the other, unless -dump-schema)")
-	nodeIndexPath := fs.String("node-index", "", "path to the node-index JSON file mapping file paths to nodeUuids (falls back to integrations.nodeIndexPath in config; required from one source or the other, unless -dump-schema)")
+	nodeIndexPath := fs.String("node-index", "", "optional, deprecated: path to a node-index JSON file mapping file paths to nodeUuids (falls back to integrations.nodeIndexPath in config). Files resolve via the import queue and content hash without it")
 	queryFile := fs.String("query-file", "", "path to a SQL file overriding the built-in catalog row-extraction query -- CLI-only, deliberately not config-driven (see docs/luminar-catalog.md)")
 	derivativeSuffixes := fs.String("derivative-suffixes", "", "comma-separated derivative-filename suffixes overriding the built-in default (_upscale,_panorama); empty means use the default, not match nothing -- CLI-only, deliberately not config-driven")
-	dryRun := fs.Bool("dry-run", false, "resolve and log what would be emitted without contacting the server")
+	dryRun := fs.Bool("dry-run", false, "resolve and log what would be emitted without posting any edge (content-hash lookup still asks the server when server.apiKey is configured)")
 	dumpSchema := fs.Bool("dump-schema", false, "print the catalog's sqlite_master schema and exit, instead of syncing")
 	timeout := fs.Duration("timeout", 30*time.Second, "overall command timeout")
 	if err := fs.Parse(args); err != nil {
@@ -91,11 +91,6 @@ func runLuminarSyncCmd(args []string) int {
 		return runDumpSchema(ctx, os.Stdout, catalog)
 	}
 
-	if *nodeIndexPath == "" {
-		fmt.Fprintln(os.Stderr, "branchdam-agent luminar-sync: -node-index is required (or integrations.nodeIndexPath in config, unless -dump-schema)")
-		return 2
-	}
-
 	query := ""
 	if *queryFile != "" {
 		q, err := luminar.LoadQueryFile(*queryFile)
@@ -104,12 +99,6 @@ func runLuminarSyncCmd(args []string) int {
 			return 1
 		}
 		query = q
-	}
-
-	index, err := nodeindex.Load(*nodeIndexPath)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "branchdam-agent luminar-sync: %v\n", err)
-		return 1
 	}
 
 	if cfgErr != nil {
@@ -150,10 +139,29 @@ func runLuminarSyncCmd(args []string) int {
 		return 2
 	}
 
+	// The server client serves two roles: posting edges (live only) and the
+	// check-content lookup behind content-hash resolution (live, and a dry
+	// run that has server config -- the tray does the same). A dry run with
+	// no server config skips the content-hash step.
 	var client luminar.EdgeAttacher
-	if !*dryRun {
-		client = branchdam.New(cfg.Server.BaseURL, cfg.Server.APIKey)
+	var checker nodeindex.ContentChecker
+	if cfg.Server.APIKey != "" && cfgErr == nil {
+		bd := branchdam.New(cfg.Server.BaseURL, cfg.Server.APIKey)
+		checker = bd
+		if !*dryRun {
+			client = bd
+		}
 	}
+	if checker == nil {
+		fmt.Fprintln(os.Stderr, "luminar-sync: note: content-hash lookup skipped (no server config); resolving through the import queue and node index only")
+	}
+
+	fastIdx, _, contentIdx, closeResolver, err := buildNodeResolver(ctx, cfg.QueueDBPath(), *nodeIndexPath, checker)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "branchdam-agent luminar-sync: %v\n", err)
+		return 1
+	}
+	defer closeResolver()
 
 	var suffixes []string
 	if *derivativeSuffixes != "" {
@@ -166,7 +174,7 @@ func runLuminarSyncCmd(args []string) int {
 
 	syncer := &luminar.Syncer{
 		Catalog:            catalog,
-		Index:              index,
+		Index:              nodeindex.Chain{fastIdx, contentIdx},
 		Client:             client,
 		AgentID:            cfg.AgentID,
 		CatalogPath:        *catalogPath,

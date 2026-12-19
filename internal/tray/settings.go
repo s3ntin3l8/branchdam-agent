@@ -77,14 +77,6 @@ type SettingsView struct {
 	// engine under a card mid-copy, and never makes the save wait for it.
 	ApplyPending bool
 
-	// NodeIndexPath/NodeIndexPathSet mirror ServerBaseURL/ServerAPIKeySet's
-	// own pattern -- the path itself is not a secret (unlike the API key),
-	// but a bool-plus-value pair keeps this field's rendering symmetric
-	// with every other free-text field the menu shows a "(configured)" /
-	// "(not set)" title for.
-	NodeIndexPath    string
-	NodeIndexPathSet bool
-
 	// UploadStream is ingest.uploadStream's effective value
 	// (config.IngestConfig.EffectiveUploadStream: an explicit key wins;
 	// absent, an install with an archiveRoot keeps NAS mode and every

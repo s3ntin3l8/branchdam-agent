@@ -592,10 +592,6 @@ func TestConfigSettingsSnapshotIncludesIntegrations(t *testing.T) {
 	s := newConfigSettings(path, reloaded, runner)
 
 	sv := s.Snapshot()
-	if sv.NodeIndexPath != "/data/node-index.json" || !sv.NodeIndexPathSet {
-		t.Errorf("NodeIndexPath = %q, NodeIndexPathSet = %v", sv.NodeIndexPath, sv.NodeIndexPathSet)
-	}
-
 	iv, ok := sv.Integration(tray.IntegrationLuminar)
 	if !ok {
 		t.Fatal("expected an IntegrationView for IntegrationLuminar")

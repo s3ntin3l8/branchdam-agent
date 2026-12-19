@@ -16,6 +16,7 @@ import (
 	_ "modernc.org/sqlite"
 
 	"github.com/s3ntin3l8/branchdam-agent/internal/branchdam"
+	"github.com/s3ntin3l8/branchdam-agent/internal/hashing"
 	"github.com/s3ntin3l8/branchdam-agent/internal/luminar"
 )
 
@@ -24,6 +25,17 @@ import (
 // exactly one image pair: a source and its _upscale derivative.
 func createTestCatalog(t *testing.T, dir string) string {
 	t.Helper()
+	return createTestCatalogAt(t, dir, "/masters")
+}
+
+// createTestCatalogAt is createTestCatalog with the volume's mount point
+// chosen by the caller, so a test can point catalog paths at real files.
+func createTestCatalogAt(t *testing.T, dir, mount string) string {
+	t.Helper()
+	mountJSON, err := json.Marshal(map[string]string{"kMountPointSerializationKey": mount})
+	if err != nil {
+		t.Fatal(err)
+	}
 	path := filepath.Join(dir, "catalog.db")
 	db, err := sql.Open("sqlite", "file:"+path)
 	if err != nil {
@@ -39,7 +51,7 @@ func createTestCatalog(t *testing.T, dir string) string {
 		`CREATE TABLE image_user_attributes (_id_int_64 INTEGER PRIMARY KEY, _out_id_int_64 INTEGER NOT NULL UNIQUE, trash_bool INTEGER NOT NULL DEFAULT 0)`,
 		`CREATE TABLE image_exiv_attributes (_id_int_64 INTEGER PRIMARY KEY, _out_id_int_64 INTEGER NOT NULL UNIQUE, camera_model_wide_ch TEXT, date_time_int_64 INTEGER NOT NULL DEFAULT 0)`,
 
-		`INSERT INTO volumes (_id_int_64, guid_wide_ch, info_wide_ch) VALUES (1, 'v1', '{"kMountPointSerializationKey":"/masters"}')`,
+		`INSERT INTO volumes (_id_int_64, guid_wide_ch, info_wide_ch) VALUES (1, 'v1', '` + strings.ReplaceAll(string(mountJSON), "'", "''") + `')`,
 		`INSERT INTO paths (_id_int_64, volume_id_int_64, path_wide_ch) VALUES (10, 1, '')`,
 		`INSERT INTO images (_id_int_64, guid_wide_ch, path_wide_ch) VALUES (1, 'g1', 'DSC_0001.NEF')`,
 		`INSERT INTO images (_id_int_64, guid_wide_ch, path_wide_ch) VALUES (2, 'g2', 'DSC_0001_upscale.jpg')`,
@@ -441,13 +453,21 @@ func TestRunLuminarSyncDerivativeSuffixesAddsSuffix(t *testing.T) {
 	}
 }
 
-func TestRunLuminarSyncMissingNodeIndexFlag(t *testing.T) {
+// -node-index is optional now: a dry run with no node index and no server
+// config resolves through whatever is available (here nothing, so the
+// pairs are simply skipped as unresolved) and still exits 0.
+func TestRunLuminarSyncDryRunWithoutNodeIndexOrServer(t *testing.T) {
 	dir := t.TempDir()
 	catalogPath := createTestCatalog(t, dir)
+	cfgPath := filepath.Join(dir, "config.yaml")
+	cfgContent := "offline:\n  queueDbPath: " + yamlQuote(filepath.Join(dir, "absent-queue.db")) + "\n"
+	if err := os.WriteFile(cfgPath, []byte(cfgContent), 0o600); err != nil {
+		t.Fatal(err)
+	}
 
-	got := run([]string{"luminar-sync", "-catalog", catalogPath})
-	if got != 2 {
-		t.Errorf("run([luminar-sync]) with no -node-index = %d, want 2", got)
+	got := run([]string{"luminar-sync", "-config", cfgPath, "-catalog", catalogPath, "-dry-run"})
+	if got != 0 {
+		t.Errorf("run([luminar-sync -dry-run]) with no -node-index = %d, want 0", got)
 	}
 }
 
@@ -494,5 +514,81 @@ func TestRunDumpSchemaWriteError(t *testing.T) {
 	got := runDumpSchema(context.Background(), failingWriter{}, cat)
 	if got != 1 {
 		t.Errorf("runDumpSchema with a failing writer = %d, want 1", got)
+	}
+}
+
+// TestRunLuminarSyncResolvesWithoutNodeIndex proves the CLI needs no
+// node-index file: with neither -node-index nor integrations.nodeIndexPath,
+// both ends of the pair resolve by BLAKE3 content hash through a fake
+// check-content endpoint, and the edge is emitted.
+func TestRunLuminarSyncResolvesWithoutNodeIndex(t *testing.T) {
+	dir := t.TempDir()
+	masters := filepath.Join(dir, "masters")
+	if err := os.MkdirAll(masters, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const srcUUID = "0198f2c1-2e3a-7c9e-8b1a-0000000000a1"
+	const editUUID = "0198f2c1-2e3a-7c9e-8b1a-0000000000a2"
+	byHash := map[string]string{}
+	for name, c := range map[string]struct{ body, uuid string }{
+		"DSC_0001.NEF":         {"original bytes", srcUUID},
+		"DSC_0001_upscale.jpg": {"edited bytes", editUUID},
+	} {
+		if err := os.WriteFile(filepath.Join(masters, name), []byte(c.body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		h, err := hashing.FullHash(strings.NewReader(c.body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		byHash[h] = c.uuid
+	}
+	catalogPath := createTestCatalogAt(t, dir, masters)
+
+	var gotPayload branchdam.EdgeAttachedPayload
+	emitted := 0
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1/agent/check-content", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if u, ok := byHash[r.URL.Query().Get("fullHash")]; ok {
+			_ = json.NewEncoder(w).Encode(branchdam.ContentCheckResult{Found: true, PossibleMatch: true, NodeUUID: u})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(branchdam.ContentCheckResult{})
+	})
+	mux.HandleFunc("/api/v1/agent/events", func(w http.ResponseWriter, r *http.Request) {
+		var env branchdam.EventEnvelope
+		if err := json.NewDecoder(r.Body).Decode(&env); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		if err := json.Unmarshal([]byte(env.Payload), &gotPayload); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		emitted++
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusAccepted)
+		_, _ = w.Write([]byte(`{"eventId":"evt-test"}`))
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	cfgPath := filepath.Join(dir, "config.yaml")
+	cfgContent := "server:\n  baseUrl: " + yamlQuote(srv.URL) + "\n  apiKey: \"0123456789abcdef0123456789abcdef\"\nagentId: \"test-agent\"\n" +
+		"offline:\n  queueDbPath: " + yamlQuote(filepath.Join(dir, "absent-queue.db")) + "\n"
+	if err := os.WriteFile(cfgPath, []byte(cfgContent), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	got := run([]string{"luminar-sync", "-config", cfgPath, "-catalog", catalogPath})
+	if got != 0 {
+		t.Fatalf("run([luminar-sync]) with no node index = %d, want 0", got)
+	}
+	if emitted != 1 {
+		t.Fatalf("emitted %d edge(s), want 1", emitted)
+	}
+	if gotPayload.SourceNodeUUID != srcUUID || gotPayload.TargetNodeUUID != editUUID {
+		t.Errorf("edge = %q -> %q, want %q -> %q", gotPayload.SourceNodeUUID, gotPayload.TargetNodeUUID, srcUUID, editUUID)
 	}
 }

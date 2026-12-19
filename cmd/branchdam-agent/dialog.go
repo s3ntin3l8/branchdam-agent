@@ -34,7 +34,7 @@ type dialogFuncs struct {
 	// file selects an existing FILE (never a directory -- that's what
 	// makes this distinct from directory above), optionally filtered to
 	// patterns (e.g. "*.lrcat", "*.json"). Needed for the integrations
-	// menu's catalog and node-index pickers (issue #58) -- neither is a
+	// menu's catalog picker (issue #58) -- a catalog is not a
 	// directory, which directory's zenity.Directory() option structurally
 	// cannot return.
 	file func(title, defaultPath string, patterns []string) (string, error)

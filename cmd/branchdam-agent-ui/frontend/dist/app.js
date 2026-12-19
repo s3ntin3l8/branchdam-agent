@@ -1313,9 +1313,9 @@ function integrationIssues(iv, settings) {
   // local Resolve database, not "not configured" (see its own field
   // descriptor's note in renderIntegrationBlock).
   const isResolveAutoDetect = iv.ID === "resolvedb" && !iv.CatalogPathSet;
-  // applephotos needs neither: an empty library path means the default
-  // library, and both ends resolve by content hash through branchDAM, not
-  // through the node index (its builder's Ready checks Enabled only).
+  // applephotos needs no path: an empty library path means the default
+  // library (its builder's Ready checks Enabled only). No integration needs
+  // a node index: files resolve via the import queue and content hash.
   if (iv.Unsupported) return ["isn't available on this computer, so it never syncs"];
   if (iv.ID === "applephotos") {
     // Its builder's Ready also waits for the server config: even a dry run
@@ -1330,14 +1330,6 @@ function integrationIssues(iv, settings) {
   }
   if (iv.DryRun) {
     issues.push("dry run is on, so nothing is being written to branchDAM yet");
-  } else if (!settings.NodeIndexPathSet && !isResolveAutoDetect) {
-    // Mirrors cmd/branchdam-agent/integrations.go's own Ready func: a real
-    // (non-dry-run) sync needs the node index only when there's an
-    // explicit catalog/database path to resolve against. resolvedb's
-    // auto-detect mode (no database URL set) handles a missing node index
-    // gracefully via emptyNodeIndex{} instead of failing, so it must not
-    // be flagged here as "will fail".
-    issues.push("dry run is off but no node index path is set, so a real sync will fail");
   }
   return issues;
 }
@@ -3770,22 +3762,6 @@ function renderSettingsForm(sv) {
 
   const integrationsContainer = byId("settings-integrations-config");
   integrationsContainer.innerHTML = "";
-  // Shared by every integration, so it lives once at the top of this
-  // container rather than inside renderIntegrationBlock -- and it must
-  // render BEFORE the empty-integrations early return below, since a real
-  // (non-dry-run) sync needs it regardless of which integrations exist.
-  integrationsContainer.appendChild(
-    renderTextField(
-      {
-        key: "integrations.nodeIndexPath",
-        label: "Node index path",
-        get: (s) => s.NodeIndexPath,
-        browseFile: ["*.json"],
-        note: "JSON file mapping local files to branchDAM nodes. Needed before any integration below can do a real (non-dry-run) sync.",
-      },
-      sv,
-    ),
-  );
   integrationsContainer.appendChild(
     renderTextField(
       {
