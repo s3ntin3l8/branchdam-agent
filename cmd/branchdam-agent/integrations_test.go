@@ -759,3 +759,47 @@ func TestBuildNodeResolverDegradesGracefullyWhenQueueDBUnavailable(t *testing.T)
 		})
 	}
 }
+
+// fakeEdgeAttacher records the edges luminarSyncer emits, so a test can
+// inspect the evidence without an HTTP server.
+type fakeEdgeAttacher struct {
+	payloads []branchdam.EdgeAttachedPayload
+}
+
+func (f *fakeEdgeAttacher) PostEdgeAttached(_ context.Context, _ string, p branchdam.EdgeAttachedPayload) (*branchdam.EventResponse, error) {
+	f.payloads = append(f.payloads, p)
+	return &branchdam.EventResponse{}, nil
+}
+
+// TestLuminarSyncerEvidenceCarriesCatalogPath guards against the tray's
+// luminar.Syncer being built without CatalogPath, which left every edge's
+// evidenceJson.catalogPath empty (the CLI luminar-sync fills it in).
+func TestLuminarSyncerEvidenceCarriesCatalogPath(t *testing.T) {
+	dir := t.TempDir()
+	catalogPath := createTestCatalog(t, dir)
+	nodeIndexPath := writeNodeIndexFile(t, dir)
+
+	fake := &fakeEdgeAttacher{}
+	s := &luminarSyncer{
+		client:        fake,
+		agentID:       "test-agent",
+		catalogPath:   catalogPath,
+		nodeIndexPath: nodeIndexPath,
+		timeout:       10 * time.Second,
+	}
+	if _, err := s.Sync(context.Background()); err != nil {
+		t.Fatalf("Sync: %v", err)
+	}
+	if len(fake.payloads) != 1 {
+		t.Fatalf("emitted %d edges, want 1", len(fake.payloads))
+	}
+	var ev struct {
+		CatalogPath string `json:"catalogPath"`
+	}
+	if err := json.Unmarshal(fake.payloads[0].EvidenceJSON, &ev); err != nil {
+		t.Fatalf("unmarshal evidenceJson: %v", err)
+	}
+	if ev.CatalogPath != catalogPath {
+		t.Errorf("evidence catalogPath = %q, want %q", ev.CatalogPath, catalogPath)
+	}
+}

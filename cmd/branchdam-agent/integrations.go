@@ -480,11 +480,12 @@ func (s *luminarSyncer) Sync(ctx context.Context) (tray.SyncSummary, error) {
 	defer closeResolver()
 
 	syncer := &luminar.Syncer{
-		Catalog: catalog,
-		Index:   nodeindex.Chain{fastIdx, contentIdx},
-		Client:  s.client,
-		AgentID: s.agentID,
-		DryRun:  s.dryRun,
+		Catalog:     catalog,
+		Index:       nodeindex.Chain{fastIdx, contentIdx},
+		Client:      s.client,
+		CatalogPath: s.catalogPath,
+		AgentID:     s.agentID,
+		DryRun:      s.dryRun,
 	}
 
 	stats, err := syncer.Sync(ctx)
