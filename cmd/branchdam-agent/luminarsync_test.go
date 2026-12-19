@@ -486,7 +486,8 @@ func TestRunLuminarSyncDryRunWithoutNodeIndexOrServer(t *testing.T) {
 }
 
 // A configured server.baseUrl that fails ValidateServerURL (cleartext http to
-// a non-loopback host) must not panic the dry run: the checker is skipped.
+// a non-loopback host) must not panic the dry run (the checker is skipped) and
+// makes a live run exit 2.
 func TestRunLuminarSyncDryRunInvalidServerURL(t *testing.T) {
 	dir := t.TempDir()
 	catalogPath := createTestCatalog(t, dir)
@@ -496,8 +497,27 @@ func TestRunLuminarSyncDryRunInvalidServerURL(t *testing.T) {
 	if err := os.WriteFile(cfgPath, []byte(cfgContent), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if got := run([]string{"luminar-sync", "-config", cfgPath, "-catalog", catalogPath, "-dry-run"}); got != 0 {
+	oldStderr := os.Stderr
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Stderr = w
+	got := run([]string{"luminar-sync", "-config", cfgPath, "-catalog", catalogPath, "-dry-run"})
+	os.Stderr = oldStderr
+	_ = w.Close()
+	out, _ := io.ReadAll(r)
+	_ = r.Close()
+	if got != 0 {
 		t.Errorf("run = %d, want 0", got)
+	}
+	if !strings.Contains(string(out), "content-hash lookup skipped") {
+		t.Errorf("stderr missing the skipped-content-hash note: %q", out)
+	}
+
+	// Live mode must refuse rather than run with a nil EdgeAttacher.
+	if got := run([]string{"luminar-sync", "-config", cfgPath, "-catalog", catalogPath}); got != 2 {
+		t.Errorf("live run with invalid server URL = %d, want 2", got)
 	}
 }
 

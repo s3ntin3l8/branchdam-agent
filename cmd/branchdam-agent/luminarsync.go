@@ -149,6 +149,17 @@ func runLuminarSyncCmd(args []string) int {
 	// no server config skips the content-hash step.
 	var client luminar.EdgeAttacher
 	var checker nodeindex.ContentChecker
+	if cfg.Server.APIKey != "" && cfgErr == nil {
+		if err := branchdam.ValidateServerURL(cfg.Server.BaseURL); err != nil {
+			// A live run needs the client to post edges, so an unusable
+			// server URL is fatal there (never run with a nil EdgeAttacher);
+			// a dry run just skips the content-hash lookup below.
+			if !*dryRun {
+				fmt.Fprintf(os.Stderr, "branchdam-agent luminar-sync: server.baseUrl: %v\n", err)
+				return 2
+			}
+		}
+	}
 	if cfg.Server.APIKey != "" && cfgErr == nil && branchdam.ValidateServerURL(cfg.Server.BaseURL) == nil {
 		bd := branchdam.New(cfg.Server.BaseURL, cfg.Server.APIKey)
 		checker = bd
