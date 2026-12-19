@@ -267,6 +267,23 @@ func TestSweepNoDefaultSkipsAndLetsGCCollect(t *testing.T) {
 	}
 }
 
+func TestSweepUnknownDefaultKeepsDeletionsPending(t *testing.T) {
+	f := newFixture(t, "a.jpg")
+	f.del(t, "a.jpg")
+	ctx := context.Background()
+	p := &fakePoster{}
+	res, err := Sweep(ctx, p, f.store, "agent", f.root, "future-policy")
+	if err != nil || len(p.sent) != 0 || len(res.Awaiting) != 1 {
+		t.Fatalf("Sweep = %+v, %v, sent %d; want 1 awaiting, nothing sent", res, err, len(p.sent))
+	}
+	if pend, err := Pending(ctx, f.store); err != nil || len(pend) != 1 {
+		t.Fatalf("Pending = %v, %v; want the deletion kept", pend, err)
+	}
+	if res, err = Sweep(ctx, p, f.store, "agent", f.root, branchdam.DeleteDefaultTrash); err != nil || res.Sent != 1 {
+		t.Fatalf("later Sweep = %+v, %v; want it reported", res, err)
+	}
+}
+
 func TestOutOfRootGoneCopyIsNeverReportedButCollectable(t *testing.T) {
 	f := newFixture(t, "a.jpg")
 	f.del(t, "a.jpg")

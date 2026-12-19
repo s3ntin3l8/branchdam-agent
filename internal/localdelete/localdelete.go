@@ -152,6 +152,11 @@ func Sweep(ctx context.Context, client Poster, store *queue.Store, agentID, root
 		return res, err
 	case deleteDefault == branchdam.DeleteDefaultAsk:
 		res.Awaiting = pending
+	case deleteDefault != "":
+		if len(pending) > 0 {
+			slog.Warn("local deletions: unrecognised deleteDefault; keeping deletions pending", "deleteDefault", deleteDefault, "deleted", len(pending))
+			res.Awaiting = pending
+		}
 	case len(pending) > 0:
 		slog.Info("local deletions: the server sent no deleteDefault (older server); reporting nothing", "deleted", len(pending))
 		for _, it := range pending {
