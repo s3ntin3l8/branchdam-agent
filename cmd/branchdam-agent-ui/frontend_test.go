@@ -93,7 +93,7 @@ const t3 = locationOption(sv.ServerLocations[1]);
 assert.strictEqual(t3.disabled, true);
 assert.ok(t3.textContent.includes("(read-only)"), t3.textContent);
 `)
-	cmd := exec.Command(node, "-e", b.String())
+	cmd := nodeScriptCmd(t, node, b.String())
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("node: %v\n%s", err, out)
 	}
@@ -223,7 +223,7 @@ assert.strictEqual(zeroBytesTile.main, "Importing…");
 assert.strictEqual(zeroBytesTile.sub, "/Volumes/CARD_A");
 assert.deepStrictEqual(zeroBytesTile.progress, { value: 512, max: 1024 });
 `)
-	cmd := exec.Command(node, "-e", b.String())
+	cmd := nodeScriptCmd(t, node, b.String())
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("node: %v\n%s", err, out)
 	}
@@ -446,7 +446,7 @@ assert.ok(pauseBtn && cancelBtn, "expected Pause and Cancel ingest buttons on Ov
   assert.equal(pollCalls, 2);
 })().catch((e) => { console.error(e); process.exit(1); });
 `)
-	cmd := exec.Command(node, "-e", b.String())
+	cmd := nodeScriptCmd(t, node, b.String())
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("node: %v\n%s", err, out)
 	}
@@ -562,4 +562,15 @@ func TestTrashedOnServerSurfacesPinned(t *testing.T) {
 			t.Errorf("app.js lost %q", want)
 		}
 	}
+}
+
+// nodeScriptCmd writes script to a temp file and returns a node command that
+// runs it. Passing it via `node -e` can exceed Windows' ~32K command-line limit.
+func nodeScriptCmd(t *testing.T, node, script string) *exec.Cmd {
+	t.Helper()
+	f := filepath.Join(t.TempDir(), "script.js")
+	if err := os.WriteFile(f, []byte(script), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return exec.Command(node, f)
 }
