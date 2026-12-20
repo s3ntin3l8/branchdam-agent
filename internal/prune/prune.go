@@ -85,7 +85,8 @@ type Stats struct {
 // registration is retried), but its local edit copies have never been
 // prune's to delete, and still aren't. A file is deleted only when
 // node-status reports its node found, live (ACTIVE/HIDDEN), a
-// TIER3_MASTER_ARCHIVE and verified, AND the fullHash it returns equals
+// TIER3_MASTER_ARCHIVE and verified, AND the fullHash it returns (or its
+// ingestFullHash, once the server rewrote the file in place) equals
 // the BLAKE3 hash queue.db recorded for this file at ingest: "verified"
 // alone only says the server holds *a* 64-hex hash for the node, not that
 // it is this file's. The comparison proves only that the server's record
@@ -214,7 +215,7 @@ func Pass(ctx context.Context, w io.Writer, client *branchdam.Client, store *que
 			stats.SkippedNotVerified++
 			continue
 		}
-		if s.FullHash == "" {
+		if s.FullHash == "" && s.IngestFullHash == "" {
 			stats.SkippedNoServerHash++
 			_, _ = fmt.Fprintf(w, "[SKIP] %s: server did not return the archived master's fullHash (branchDAM older than #538?), cannot compare hashes, keeping it\n", c.rec.LocalPath)
 			continue
@@ -224,9 +225,12 @@ func Pass(ctx context.Context, w io.Writer, client *branchdam.Client, store *que
 			_, _ = fmt.Fprintf(w, "[SKIP] %s: queue.db recorded no hash for this file at ingest, cannot compare it with the archived master's, keeping it\n", c.rec.LocalPath)
 			continue
 		}
-		if !strings.EqualFold(s.FullHash, c.rec.FullHash) {
+		// Either server hash qualifies: fullHash is the node's current hash,
+		// ingestFullHash the bytes as ingested (the only one left to match
+		// once the server rewrote the file in place).
+		if !strings.EqualFold(s.FullHash, c.rec.FullHash) && !strings.EqualFold(s.IngestFullHash, c.rec.FullHash) {
 			stats.SkippedHashMismatch++
-			_, _ = fmt.Fprintf(w, "[SKIP] %s: archived master's fullHash %q does not match the hash recorded at ingest %q, keeping it\n", c.rec.LocalPath, s.FullHash, c.rec.FullHash)
+			_, _ = fmt.Fprintf(w, "[SKIP] %s: archived master's fullHash %q (ingestFullHash %q) does not match the hash recorded at ingest %q, keeping it\n", c.rec.LocalPath, s.FullHash, s.IngestFullHash, c.rec.FullHash)
 			continue
 		}
 
