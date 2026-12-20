@@ -338,6 +338,74 @@ func TestLuminarSyncerLiveEmitsToRealServer(t *testing.T) {
 	}
 }
 
+func TestLuminarSyncerReportsAnnotationCounts(t *testing.T) {
+	dir := t.TempDir()
+	catalogPath := createTestCatalog(t, dir)
+	nodeIndexPath := writeNodeIndexFile(t, dir)
+
+	db, err := sql.Open("sqlite", "file:"+catalogPath)
+	if err != nil {
+		t.Fatalf("open catalog: %v", err)
+	}
+	for _, stmt := range []string{
+		// DSC_0001.NEF (in node index): rated 5, pick, edited.
+		`INSERT INTO image_user_attributes (_id_int_64, _out_id_int_64, marker, rating, edit_date_int_64) VALUES (201, 1, 1, 5, 1700000000)`,
+		// DSC_0001_upscale.jpg (in node index): reject.
+		`INSERT INTO image_user_attributes (_id_int_64, _out_id_int_64, marker, rating, edit_date_int_64) VALUES (202, 2, 2, 0, 0)`,
+		// DSC_0002.NEF (not in node index): rated 3, reject, edited -> unresolved.
+		`INSERT INTO image_user_attributes (_id_int_64, _out_id_int_64, marker, rating, edit_date_int_64) VALUES (203, 3, 2, 3, 1700000001)`,
+	} {
+		if _, err := db.Exec(stmt); err != nil {
+			_ = db.Close()
+			t.Fatalf("exec %q: %v", stmt, err)
+		}
+	}
+	if err := db.Close(); err != nil {
+		t.Fatalf("close catalog: %v", err)
+	}
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1/agent/events", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusAccepted)
+		_, _ = w.Write([]byte(`{"eventId":"evt-edge"}`))
+	})
+	mux.HandleFunc("/api/v1/agent/catalog-snapshot", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"applied":2,"skippedUnknownNode":1,"skippedInvalid":2,"removed":0}`))
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	s := &luminarSyncer{
+		client:        branchdam.New(srv.URL, "0123456789abcdef0123456789abcdef"),
+		agentID:       "test-agent",
+		catalogPath:   catalogPath,
+		nodeIndexPath: nodeIndexPath,
+		dryRun:        false,
+		timeout:       10 * time.Second,
+	}
+
+	summary, err := s.Sync(context.Background())
+	if err != nil {
+		t.Fatalf("Sync: %v", err)
+	}
+	want := tray.SyncSummary{
+		PairsFound:            1,
+		Emitted:               1,
+		AnnotationsSent:       2,
+		AnnotationsRated:      2,
+		AnnotationsPicks:      1,
+		AnnotationsRejects:    2,
+		AnnotationsEdited:     2,
+		AnnotationsUnresolved: 1,
+		AnnotationsSkipped:    3,
+	}
+	if summary != want {
+		t.Errorf("summary = %+v, want %+v", summary, want)
+	}
+}
+
 func TestLuminarSyncerClosesCatalogHandle(t *testing.T) {
 	// Regression guard for the "never hold a handle across the tray's
 	// lifetime" invariant (tray.IntegrationSyncer's own doc comment):

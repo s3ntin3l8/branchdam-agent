@@ -202,7 +202,7 @@ func runLuminarSyncCmd(args []string) int {
 
 	stats, err := syncer.Sync(ctx)
 	fmt.Printf(
-		"luminar-sync: %d pair(s) found (%d ambiguous, %d no source, %d unresolvable path), %d emitted, %d skipped (source unresolved), %d skipped (edit unresolved), %d error(s)\n",
+		"luminar-sync: %d pair(s) found (%d ambiguous, %d no source, %d unresolvable path), %d edge(s) posted, %d skipped (source unresolved), %d skipped (edit unresolved), %d error(s)\n",
 		stats.PairsFound, stats.Ambiguous, stats.NoSourceInCatalog, stats.PathUnresolvable,
 		stats.Emitted, stats.SourceUnresolved, stats.EditUnresolved, stats.Errors,
 	)

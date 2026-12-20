@@ -469,8 +469,8 @@ func TestRunLuminarSyncDerivativeSuffixesAddsSuffix(t *testing.T) {
 		t.Fatalf("run([luminar-sync -derivative-suffixes]) = %d, want 0", got)
 	}
 
-	if !strings.Contains(stdout, "1 pair(s) found") || !strings.Contains(stdout, "1 emitted") {
-		t.Errorf("stdout = %q, want 1 pair found and 1 emitted -- -derivative-suffixes did not add _hdr", stdout)
+	if !strings.Contains(stdout, "1 pair(s) found") || !strings.Contains(stdout, "1 edge(s) posted") {
+		t.Errorf("stdout = %q, want 1 pair found and 1 edge(s) posted -- -derivative-suffixes did not add _hdr", stdout)
 	}
 }
 
