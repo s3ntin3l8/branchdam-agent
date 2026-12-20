@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -773,5 +774,52 @@ func TestPruneKeepsDeduplicatedUploadWithDifferentServerHash(t *testing.T) {
 	}
 	if got, err := os.ReadFile(localPath); err != nil || string(got) != content {
 		t.Errorf("local file = %q, %v; want %q", got, err, content)
+	}
+}
+
+// TestPassIngestFullHash: after the server rewrote a file in place its
+// fullHash no longer equals the hash recorded at ingest; node-status's
+// ingestFullHash then carries it. Either hash matching qualifies, a mismatch
+// of both keeps the file, and verified is always required.
+func TestPassIngestFullHash(t *testing.T) {
+	other := strings.Repeat("cd", 32)
+	cases := []struct {
+		name         string
+		fullHash     string
+		ingestHash   string
+		verified     bool
+		wantPruned   int
+		wantMismatch int
+		wantNoServer int
+		wantNotVer   int
+	}{
+		{"cleared fullHash, ingest matches", "", testFullHash, true, 1, 0, 0, 0},
+		{"replaced fullHash, ingest matches", other, strings.ToUpper(testFullHash), true, 1, 0, 0, 0},
+		{"fullHash matches, ingest differs", testFullHash, other, true, 1, 0, 0, 0},
+		{"both differ", other, other, true, 0, 1, 0, 0},
+		{"only ingest, differs", "", other, true, 0, 1, 0, 0},
+		{"ingest matches but not verified", "", testFullHash, false, 0, 0, 0, 1},
+	}
+	for i, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, store, root := pruneTestFixture(t)
+			cfg.Prune = config.PruneConfig{Enabled: true, MinAgeHours: 24}
+			uuid := fmt.Sprintf("0190f1a2-0000-7000-8000-0000000001%02d", i)
+			path := filepath.Join(root, "rewritten.mov")
+			insertDoneRow(t, store, uuid, path, "rewritten-content", 48, queue.KindMedia)
+
+			entry := verifiedEntry(uuid)
+			entry.FullHash, entry.IngestFullHash, entry.Verified = tc.fullHash, tc.ingestHash, tc.verified
+			stats, _ := runPass(t, cfg, store, map[string]branchdam.NodeStatusEntry{uuid: entry})
+
+			if stats.Pruned != tc.wantPruned || stats.SkippedHashMismatch != tc.wantMismatch ||
+				stats.SkippedNoServerHash != tc.wantNoServer || stats.SkippedNotVerified != tc.wantNotVer {
+				t.Errorf("stats = %+v", stats)
+			}
+			_, err := os.Stat(path)
+			if gone := os.IsNotExist(err); gone != (tc.wantPruned == 1) {
+				t.Errorf("file gone = %v, want %v", gone, tc.wantPruned == 1)
+			}
+		})
 	}
 }
