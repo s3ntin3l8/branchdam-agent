@@ -239,3 +239,35 @@ table` — it doesn't see the WAL-only schema/data at all), which is the same "s
 newest data" failure mode issue #6 flags, just manifesting as a harder error rather than a quiet
 stale read in this specific case. Either way, the conclusion holds: never use `?immutable=1` against
 a catalog file that might be open elsewhere.
+
+## Catalog snapshot: ratings, picks, colour labels, edit state
+
+After the edges, `luminar-sync` (and the tray's Luminar sync) posts one `POST
+/api/v1/agent/catalog-snapshot` per catalog (`internal/luminar/snapshot.go`,
+`AnnotationQuery` in `annotations.go`), with `catalog.app = "luminar-neo"` and `catalog.key` = the
+first 32 hex characters of the SHA-256 of the catalog's absolute path (`luminar.CatalogKey`).
+
+| Wire field | Source column (`image_user_attributes`) | Mapping |
+|---|---|---|
+| `rating` | `rating` | 1 to 5; 0 or out of range is omitted |
+| `pick` | `marker` | 1 → `pick`, 2 → `reject`, else omitted |
+| `colorLabel` | `color` | 1 → Red, 2 → Yellow, 3 → Green, 4 → Blue, 5 → Purple, else omitted |
+| `edit.editedAt` | `edit_date_int_64` | unix seconds; 0 omitted |
+
+Unverified, so check them against your own catalog before trusting a label or flag:
+
+- `marker`: 0/1/2 occur in the verified catalog (181/232/582 of 995). 1 = pick and 2 = reject is
+  inferred: 98 of the 99 trashed images carry 2, and the newest imports sit at the default 0.
+- `color`: 0 on every row of the verified catalog, so the 1 to 5 order is Luminar's label order,
+  not an observation.
+- `edit.tools` is never sent. The catalog has no tool list: `img_history_states.data_wide_ch` is
+  empty and the edit instructions live in the `.arc`/`.tid` sidecar files.
+
+Only images with something set are sent. Trashed images are not sent and do not count against
+completeness. `complete` is `true` only when every non-trashed image resolved to a node UUID (the
+same chain the edges use); otherwise it is `false` and the server only upserts, never removing an
+annotation. A catalog over the server's 50 000-item cap is sent as incomplete chunks. The response
+counts (`applied`, `skippedUnknownNode`, `skippedInvalid`, `removed`) land in the run summary; a
+`400` or `413` is logged and counted as an error, and a `404`/`405` (a server without the endpoint)
+is skipped quietly. Moving the catalog file changes its key, so the server treats it as a new
+catalog.
