@@ -1,6 +1,7 @@
 package tray
 
 import (
+	"context"
 	"encoding/json"
 	"net/http/httptest"
 	"strings"
@@ -157,6 +158,55 @@ func TestMuxRootReturnsJSON(t *testing.T) {
 	}
 	if data.Version != "1.2.3" {
 		t.Errorf("got Version=%q, want 1.2.3", data.Version)
+	}
+}
+
+func TestStatusJSONListsDeletedCopiesUntilAnswered(t *testing.T) {
+	runner := NewRunner(&fakeIngester{}, nil, "")
+	want := []DeletedCopy{
+		{NodeUUID: "u1", FileName: "first.jpg", LocalPath: "/edits/first.jpg"},
+		{NodeUUID: "u2", FileName: "second.jpg", LocalPath: "/edits/second.jpg"},
+	}
+	reporter := &fakeLocalDeleteReporter{ask: true, awaiting: want}
+	s := &StatusServer{StatusFunc: func() Status { return runner.Status(UpdateStatus{}) }}
+	mux := s.mux()
+	deletedCopiesJSON := func() json.RawMessage {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest("GET", "/status.json", nil))
+		if rec.Code != 200 {
+			t.Fatalf("GET /status.json returned %d, want 200", rec.Code)
+		}
+		var view struct {
+			Status map[string]json.RawMessage `json:"status"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &view); err != nil {
+			t.Fatalf("decode status JSON: %v", err)
+		}
+		return view.Status["deletedCopies"]
+	}
+	runner.SetLocalDeleteReporter(reporter, func(context.Context, int) LocalDeleteAnswer {
+		var got []map[string]string
+		if err := json.Unmarshal(deletedCopiesJSON(), &got); err != nil {
+			t.Fatalf("decode deletedCopies while awaiting answer: %v", err)
+		}
+		if len(got) != len(want) {
+			t.Fatalf("got %d deleted copies, want %d", len(got), len(want))
+		}
+		for i, copy := range want {
+			if got[i]["fileName"] != copy.FileName || got[i]["localPath"] != copy.LocalPath {
+				t.Errorf("deletedCopies[%d] = %v, want name %q and path %q", i, got[i], copy.FileName, copy.LocalPath)
+			}
+		}
+		return LocalDeleteKeep
+	})
+
+	runner.TriggerLocalDeleteSweep(context.Background())
+	if len(reporter.answers) != 1 || reporter.answers[0] {
+		t.Fatalf("answers = %v, want one keep", reporter.answers)
+	}
+	if got := deletedCopiesJSON(); got != nil {
+		t.Errorf("deletedCopies still present after answering: %s", got)
 	}
 }
 
