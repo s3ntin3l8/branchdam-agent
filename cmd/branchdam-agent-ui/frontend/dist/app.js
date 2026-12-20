@@ -992,6 +992,7 @@ function formatSyncSummary(s) {
   const rejects = s.AnnotationsRejects ?? s.annotationsRejects ?? 0;
   const edited = s.AnnotationsEdited ?? s.annotationsEdited ?? 0;
   const unresolved = s.AnnotationsUnresolved ?? s.annotationsUnresolved ?? 0;
+  const skipped = s.AnnotationsSkipped ?? s.annotationsSkipped ?? 0;
 
   const parts = [
     dryRun ? `would link ${emitted}` : `${emitted} ${emitted === 1 ? "link" : "links"}`,
@@ -1009,6 +1010,9 @@ function formatSyncSummary(s) {
   }
   if (unresolved > 0) {
     parts.push(`${unresolved} not on the server`);
+  }
+  if (skipped > 0) {
+    parts.push(`${skipped} skipped by the server`);
   }
   return parts.join(", ") + (dryRun ? " (dry run)" : "");
 }

@@ -1151,8 +1151,8 @@ to say "verified."
    moved to the Wails window's own per-integration block -- covered by item 13/15 instead). Set
    "Enabled" and "Catalog path" via the window, leave "Dry run" on, then click the tray's own
    "Sync now" -- confirm it reaches the configured `server.baseUrl` (check the audit queue for the
-   emitted edge; confirm the Wails window's own Integrations section shows the same emitted count
-   with no "(dry run — nothing was emitted)" marker once Dry run is off from the window). Also
+   emitted edge; confirm the Wails window's own Integrations section shows the same links/annotations
+   count with no "(dry run)" marker once Dry run is off from the window). Also
    confirm a Settings-menu click and an Integrations-menu click issued back-to-back never
    cross-contaminate each other's "last change failed" title, and that clicking "Sync now" from
    BOTH the tray and the Wails window (item 15) in quick succession shows "Skipped -- already
@@ -1209,7 +1209,7 @@ to say "verified."
     all gone, matching the existing two-binary cleanup.
 15. Native app UI integrations/hooks actions (Track 3e): in the same window as item 11, with a
     catalog integration configured and enabled, click "Sync now" in the Integrations section --
-    confirm the button disables and shows "Syncing…", the row updates with the real emitted count
+    confirm the button disables and shows "Syncing…", the row updates with the real links/annotations count
     once it completes, and the Wails window (if open) shows the identical result (both
     read the same `Runner` state). `actionButtonRow` disables its own button for the duration, so a
     second click on the SAME button can't race the first -- instead, start the tray's own

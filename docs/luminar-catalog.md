@@ -226,7 +226,7 @@ to `nodeUuid` strings) and `ContentHashResolver`. `luminar-sync -dry-run` with n
 can't hash-resolve; it prints a one-line note that content-hash lookup was skipped and uses the
 queue and index file only. A pair with either endpoint unresolved is skipped, not silently dropped:
 `luminar-sync` logs every skip and reports skip counts (plus ambiguous/no-source/unresolvable-path
-candidate counts) in its summary line, so "0 edges emitted" is distinguishable from "N pairs found,
+candidate counts) in its summary line, so "0 edge(s) posted" is distinguishable from "N pairs found,
 all skipped."
 
 ## Why `?mode=ro`, never `?immutable=1`

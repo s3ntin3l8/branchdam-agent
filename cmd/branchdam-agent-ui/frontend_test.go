@@ -658,15 +658,16 @@ assert.strictEqual(
   "1 link, 466 ratings and flags sent (1 rated, 232 picks, 233 rejects, 24 edited), 12 not on the server",
 );
 
-// Same summary from "Sync now" (camelCase syncActionResult shape), zero links.
+// Same summary from "Sync now" (camelCase syncActionResult shape), zero links, with server-skipped count.
 assert.strictEqual(
   formatSyncSummary({
     emitted: 0,
     annotationsSent: 10,
     annotationsPicks: 1,
     annotationsRejects: 1,
+    annotationsSkipped: 3,
   }),
-  "0 links, 10 ratings and flags sent (1 pick, 1 reject)",
+  "0 links, 10 ratings and flags sent (1 pick, 1 reject), 3 skipped by the server",
 );
 
 // Dry run phrasing and suffix.
@@ -685,6 +686,7 @@ assert.strictEqual(
 assert.strictEqual(formatSyncSummary({ Emitted: 0 }), "0 links");
 assert.strictEqual(formatSyncSummary({ Emitted: 1 }), "1 link");
 assert.strictEqual(formatSyncSummary({ Emitted: 3 }), "3 links");
+assert.strictEqual(formatSyncSummary({ Emitted: 1, AnnotationsSkipped: 2 }), "1 link, 2 skipped by the server");
 assert.strictEqual(formatSyncSummary({ dryRun: true, emitted: 1 }), "would link 1 (dry run)");
 `
 	if out, err := nodeScriptCmd(t, node, script).CombinedOutput(); err != nil {
