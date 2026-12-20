@@ -1,1 +1,1 @@
-branchdam c4fce7b9a8a5e987c582090e921f7aeadac927fb feat(agent): accept catalog snapshots of ratings, picks, colour labels and edit state
+branchdam f152f38b3cb3594c6ae251e215dfca1177ee0d9d feat(graph): recognise editor suffixes like _panorama, _upscale, -Pano and -HDR in filename stem matching

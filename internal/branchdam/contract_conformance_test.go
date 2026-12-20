@@ -96,6 +96,7 @@ var contractNotUsed = map[string]string{
 	"asset_detail_response":  "the agent never reads an asset's details",
 	"collections_response":   "the agent never lists collections",
 	"frame_set_paths":        "path-rule cases, checked by internal/ingest's TestFrameSetContract",
+	"filename_stems":         "{fileName, stem} cases, checked by internal/naming's TestStemContractFixture",
 }
 
 func readContractFixture(t *testing.T, name string) []byte {

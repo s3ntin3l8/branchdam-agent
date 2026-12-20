@@ -1,7 +1,7 @@
 // Package naming is a byte-for-byte port of branchDAM's own
-// internal/naming/naming.go (pinned to branchDAM commit 4d8dc945,
-// "fix(graph): stem-match _edit_N and macOS duplicate suffixes", 2026-12-07,
-// branchdam#863). Nothing under branchdam's internal/ is importable
+// internal/naming/naming.go (pinned to branchDAM commit f152f38b,
+// "feat(graph): recognise editor suffixes like _panorama, _upscale, -Pano and -HDR in filename stem matching",
+// branchdam#1337). Nothing under branchdam's internal/ is importable
 // cross-module, so this is a copy of the stem/suffix algorithm, not the file
 // verbatim (comments trimmed/adapted for this repo). The server's splitBase
 // helper stays inline in Analyze, and SpaceIndexedBase/HasSpaceIndex serve
@@ -27,8 +27,10 @@ const (
 	// duplicate index (OS auto-rename, including macOS Finder's space-number
 	// suffix, or an unpadded camera/human counter).
 	SuffixIndex
-	// SuffixRole means the stripped suffix was a "_edit"/"_edit_N"/"_proxy"/
-	// "_vN"/" copy" derivation-role marker.
+	// SuffixRole means the stripped suffix was a derivation-role marker:
+	// "_edit", "_edit_N", "-edit", "_proxy", "_vN", " copy", an editor's
+	// "_panorama"/"_pano"/"-pano", "_upscale"/"_upscaled", "_hdr"/"-hdr", or
+	// Lightroom's "-enhanced", "-enhanced-nr", "-enhanced-sr", "-enhanced-rd".
 	SuffixRole
 )
 
@@ -39,9 +41,14 @@ const (
 // "(N)" (any digit count).
 var indexSuffixRe = regexp.MustCompile(`(?i)(-\d{1,2}|\(\d+\)| \d{1,2})$`)
 
-// roleSuffixRe matches a single trailing derivation-role marker ("_edit",
-// "_edit_N", "_proxy", "_vN", or " copy").
-var roleSuffixRe = regexp.MustCompile(`(?i)(_edit(_\d+)?|_proxy|_v\d+| copy)$`)
+// roleSuffixRe matches a single trailing derivation-role marker: "_edit",
+// "_edit_N", "-edit", "_proxy", "_vN", " copy", plus the names editors give a
+// new file made from a source (Luminar Neo "_panorama"/"_upscale", Lightroom
+// "-Pano"/"-HDR"/"-Enhanced-NR"/"-Enhanced-SR"/"-Enhanced-RD", "_pano",
+// "_hdr", "_upscaled"). Stacked markers ("-HDR-Pano") are stripped one at a
+// time by Analyze. A marker is only a marker after other characters, so a
+// bare "pano.jpg" or "hdr.jpg" keeps its name.
+var roleSuffixRe = regexp.MustCompile(`(?i)(_edit(_\d+)?|-edit|_proxy|_v\d+| copy|_panorama|[_-]pano|_upscaled?|[_-]hdr|-enhanced(-(nr|sr|rd))?)$`)
 
 // Analyze normalizes fileName (strip the extension at the last '.',
 // lowercase, trim whitespace) and repeatedly strips one trailing
@@ -63,8 +70,10 @@ func Analyze(fileName string) (string, SuffixKind) {
 			kind = SuffixIndex
 			continue
 		}
-		if stripped := roleSuffixRe.ReplaceAllString(stem, ""); stripped != stem {
-			stem = stripped
+		// A marker is only a marker after other characters: a name that is
+		// nothing but "_edit" or "-pano" keeps it (match start > 0).
+		if match := roleSuffixRe.FindStringIndex(stem); match != nil && match[0] > 0 {
+			stem = stem[:match[0]]
 			if kind == SuffixNone {
 				kind = SuffixRole
 			}
