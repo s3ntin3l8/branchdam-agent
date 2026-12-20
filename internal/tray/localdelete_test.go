@@ -88,3 +88,30 @@ func TestRemovalSummaryOnStatus(t *testing.T) {
 		t.Fatalf("singular text = %q", one)
 	}
 }
+
+func TestRunnerAnswerDeletedCopies(t *testing.T) {
+	r := NewRunner(&fakeIngester{}, nil, "")
+	if _, err := r.AnswerDeletedCopies(context.Background(), true); err == nil {
+		t.Error("no reporter: want an error")
+	}
+	rep := &fakeLocalDeleteReporter{awaiting: []DeletedCopy{{NodeUUID: "u1", FileName: "a.jpg"}}}
+	r.SetLocalDeleteReporter(rep, nil)
+	r.paused.Store(true)
+	if _, err := r.AnswerDeletedCopies(context.Background(), true); err == nil {
+		t.Error("paused: want an error, and no send")
+	}
+	r.paused.Store(false)
+	if len(rep.answers) != 0 {
+		t.Errorf("paused answer reached the reporter: %v", rep.answers)
+	}
+	n, err := r.AnswerDeletedCopies(context.Background(), false)
+	if err != nil || n != 1 {
+		t.Fatalf("AnswerDeletedCopies = %d, %v; want 1, nil", n, err)
+	}
+	if len(rep.answers) != 1 || rep.answers[0] {
+		t.Errorf("answers = %v, want [false] (keep on server)", rep.answers)
+	}
+	if got := r.DeletedCopies(); len(got) != 0 {
+		t.Errorf("DeletedCopies after answer = %v, want empty", got)
+	}
+}

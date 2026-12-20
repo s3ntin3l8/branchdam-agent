@@ -2,6 +2,7 @@ package tray
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -229,4 +230,39 @@ func (r *Runner) TriggerLocalDeleteSweep(ctx context.Context) {
 
 func logLocalDelete(what string, err error) {
 	slog.Warn("local deletions: "+what+" failed; unreported copies are retried", "err", err)
+}
+
+// ErrLocalDeleteNotConfigured means no deleted-copy reporter is wired, so
+// there is nothing to answer.
+var ErrLocalDeleteNotConfigured = errors.New("local deletion reporting is not configured")
+
+var errLocalDeletePaused = errors.New("tray: paused -- resume before answering")
+
+// AnswerDeletedCopies reports every pending deleted local copy to the
+// server -- scope everywhere when trash, else here -- the same call the
+// "Also trash on server?" prompt makes, and returns how many were sent.
+// The pending list is then re-read, so one that failed part-way stays
+// listed. Nothing happens while paused or with an incomplete config (the
+// server cannot be told).
+func (r *Runner) AnswerDeletedCopies(ctx context.Context, trash bool) (int, error) {
+	if r.paused.Load() {
+		return 0, errLocalDeletePaused
+	}
+	if r.ConfigIncomplete() {
+		return 0, ErrConfigIncomplete
+	}
+	st := &r.localDelete
+	st.mu.Lock()
+	rep := st.reporter
+	st.mu.Unlock()
+	if rep == nil {
+		return 0, ErrLocalDeleteNotConfigured
+	}
+	n, err := rep.Answer(ctx, trash)
+	if after, serr := rep.Sweep(ctx); serr == nil {
+		st.mu.Lock()
+		st.pending = after.Awaiting
+		st.mu.Unlock()
+	}
+	return n, err
 }

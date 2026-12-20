@@ -1488,6 +1488,8 @@ func TestWindowActionBindingsHitTheirRoutes(t *testing.T) {
 		{"rollback", (*App).RollbackUpdate, http.MethodPost, "/api/actions/rollback-update", ""},
 		{"failed rows", (*App).FailedQueueJSON, http.MethodGet, "/api/queue/failed", ""},
 		{"retry row", func(a *App) (string, error) { return a.RetryFailedRow("n1") }, http.MethodPost, "/api/actions/queue-retry", `{"nodeUuid":"n1"}`},
+		{"trash deleted copies", func(a *App) (string, error) { return a.AnswerDeletedCopies(true) }, http.MethodPost, "/api/actions/deleted-copies-answer", `{"trash":true}`},
+		{"keep deleted copies", func(a *App) (string, error) { return a.AnswerDeletedCopies(false) }, http.MethodPost, "/api/actions/deleted-copies-answer", `{"trash":false}`},
 		{"retry all", (*App).RetryAllFailed, http.MethodPost, "/api/actions/queue-retry", `{"all":true}`},
 	}
 	for _, tc := range tests {
@@ -1575,7 +1577,7 @@ func TestWindowWiresTrayActions(t *testing.T) {
 	for _, call := range []string{
 		"app.StartIngest(", "app.CancelIngest()", "app.TriggerDrain()", "app.TriggerPrune()",
 		"app.SetPaused(", "app.RollbackUpdate()", "app.FailedQueueJSON()", "app.RetryFailedRow(",
-		"app.RetryAllFailed()", "app.ConfirmAction(",
+		"app.RetryAllFailed()", "app.ConfirmAction(", "app.AnswerDeletedCopies(",
 	} {
 		if !strings.Contains(body, call) {
 			t.Errorf("app.js never calls %s", call)

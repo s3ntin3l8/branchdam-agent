@@ -610,6 +610,24 @@ func (a *App) queueRetry(req any) (string, error) {
 	return string(body), nil
 }
 
+// AnswerDeletedCopies answers "Also trash on server?" for every pending
+// deleted local copy -- POST /api/actions/deleted-copies-answer. trash true
+// sends scope everywhere (Trash on server), false scope here (Keep on
+// server). Returns the raw {"sent", "err"} JSON.
+func (a *App) AnswerDeletedCopies(trash bool) (string, error) {
+	reqBody, err := json.Marshal(struct {
+		Trash bool `json:"trash"`
+	}{Trash: trash})
+	if err != nil {
+		return "", err
+	}
+	body, err := a.agentRequest(http.MethodPost, "/api/actions/deleted-copies-answer", reqBody)
+	if err != nil {
+		return "", err
+	}
+	return string(body), nil
+}
+
 // ConfirmAction asks the operator to confirm a destructive window action
 // (drain, prune, roll back) with a native question dialog
 // -- ConfirmApplyUpdate's generalization, for the same WKWebView reason
