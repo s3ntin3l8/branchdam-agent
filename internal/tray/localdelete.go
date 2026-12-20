@@ -2,6 +2,7 @@ package tray
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -37,6 +38,9 @@ type LocalDeleteReporter interface {
 	// Answer reports every pending deletion with scope everywhere (trash)
 	// or here (keep), returning how many were sent.
 	Answer(ctx context.Context, trash bool) (int, error)
+	// Pending lists the deletions not yet reported, without sending
+	// anything (unlike Sweep, which applies the device's delete default).
+	Pending(ctx context.Context) ([]DeletedCopy, error)
 }
 
 // LocalDeleteAnswer is the operator's reply to LocalDeletePrompt.
@@ -220,13 +224,73 @@ func (r *Runner) TriggerLocalDeleteSweep(ctx context.Context) {
 		logLocalDelete("answer", err)
 	}
 	// Re-read what is still unreported (an answer that failed part-way).
-	if after, err := rep.Sweep(ctx); err == nil {
+	// Read-only: a Sweep here would re-apply the device default to the
+	// leftovers, with a scope the operator did not choose.
+	if left, err := pendingFresh(ctx, rep); err == nil {
 		st.mu.Lock()
-		st.pending = after.Awaiting
+		st.pending = left
 		st.mu.Unlock()
 	}
 }
 
 func logLocalDelete(what string, err error) {
 	slog.Warn("local deletions: "+what+" failed; unreported copies are retried", "err", err)
+}
+
+var errLocalDeleteNotConfigured = errors.New("local deletion reporting is not configured")
+
+var errLocalDeletePaused = errors.New("tray: paused -- resume before answering")
+
+var errLocalDeleteBusy = errors.New("tray: a deleted-copy pass is running -- try again shortly")
+
+// AnswerDeletedCopies reports every pending deleted local copy to the
+// server -- scope everywhere when trash, else here -- the same call the
+// "Also trash on server?" prompt makes, and returns how many were sent.
+// The pending list is then re-read (read-only), so one that failed
+// part-way stays listed. Nothing happens while paused or with an
+// incomplete config (the server cannot be told). It shares the sweep's
+// running flag, so it never overlaps a sweep (or its prompt) and the same
+// row is never posted twice with different scopes.
+func (r *Runner) AnswerDeletedCopies(ctx context.Context, trash bool) (int, error) {
+	if r.paused.Load() {
+		return 0, errLocalDeletePaused
+	}
+	if r.ConfigIncomplete() {
+		return 0, ErrConfigIncomplete
+	}
+	st := &r.localDelete
+	st.mu.Lock()
+	rep := st.reporter
+	if rep == nil {
+		st.mu.Unlock()
+		return 0, errLocalDeleteNotConfigured
+	}
+	if st.running {
+		st.mu.Unlock()
+		return 0, errLocalDeleteBusy
+	}
+	st.running = true
+	st.mu.Unlock()
+	defer func() {
+		st.mu.Lock()
+		st.running = false
+		st.mu.Unlock()
+	}()
+
+	n, err := rep.Answer(ctx, trash)
+	if left, perr := pendingFresh(ctx, rep); perr == nil {
+		st.mu.Lock()
+		st.pending = left
+		st.mu.Unlock()
+	}
+	return n, err
+}
+
+// pendingFresh re-reads the unreported copies under its own short deadline:
+// the ctx that just ran Answer may already be spent, and a refresh skipped for
+// that would leave answered copies listed until the next sweep.
+func pendingFresh(ctx context.Context, rep LocalDeleteReporter) ([]DeletedCopy, error) {
+	pctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), statusQueueReadTimeout)
+	defer cancel()
+	return rep.Pending(pctx)
 }

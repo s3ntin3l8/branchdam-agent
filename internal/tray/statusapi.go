@@ -62,6 +62,7 @@ type ActionRunner interface {
 	UploadMode() bool
 	FailedQueueRows(ctx context.Context, limit int) ([]FailedQueueRow, error)
 	RetryFailedQueueRows(ctx context.Context, nodeUUID string) (QueueRetryCounts, error)
+	AnswerDeletedCopies(ctx context.Context, trash bool) (int, error)
 }
 
 // UpdateChecker is the one-method subset of the self-update subsystem the
@@ -283,6 +284,7 @@ func (s *StatusServer) registerAPIRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/actions/cancel-ingest", s.withAPIAuth(s.handleActionCancelIngest))
 	mux.HandleFunc("GET /api/queue/failed", s.withAPIAuth(s.handleQueueFailed))
 	mux.HandleFunc("POST /api/actions/queue-retry", s.withAPIAuth(s.handleActionQueueRetry))
+	mux.HandleFunc("POST /api/actions/deleted-copies-answer", s.withAPIAuth(s.handleActionDeletedCopiesAnswer))
 	mux.HandleFunc("POST /api/actions/rollback-update", s.withAPIAuth(s.handleActionRollbackUpdate))
 }
 
@@ -1311,6 +1313,51 @@ func (s *StatusServer) handleActionQueueRetry(w http.ResponseWriter, r *http.Req
 		return
 	}
 	s.writeJSON(w, http.StatusOK, counts)
+}
+
+type deletedCopiesAnswerRequest struct {
+	// Trash true sends scope "everywhere" (Trash on server); false sends
+	// "here" (Keep on server). A pointer so a body without it is rejected
+	// rather than read as Keep.
+	Trash *bool `json:"trash"`
+}
+
+type deletedCopiesAnswerResult struct {
+	Sent int    `json:"sent"`
+	Err  string `json:"err,omitempty"`
+}
+
+// handleActionDeletedCopiesAnswer answers the "Also trash on server?"
+// question for every pending deleted local copy through
+// Runner.AnswerDeletedCopies (the reporter's Answer). A refusal (paused,
+// config incomplete, no reporter) or a failed send comes back as 200 with
+// err, like ingest-start, so the window can show it inline; the
+// still-unreported copies stay listed in /api/status.
+func (s *StatusServer) handleActionDeletedCopiesAnswer(w http.ResponseWriter, r *http.Request) {
+	if s.Actions == nil {
+		http.Error(w, "actions not configured", http.StatusServiceUnavailable)
+		return
+	}
+	var req deletedCopiesAnswerRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "invalid request body: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	if req.Trash == nil {
+		http.Error(w, "trash (true or false) is required", http.StatusBadRequest)
+		return
+	}
+	// One POST per pending copy over the branchdam client's own timeouts:
+	// bound the whole answer, and keep a window that gave up waiting from
+	// aborting the send loop part-way (like a drain or prune click).
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), drainPruneClickTimeout)
+	defer cancel()
+	n, err := s.Actions.AnswerDeletedCopies(ctx, *req.Trash)
+	res := deletedCopiesAnswerResult{Sent: n}
+	if err != nil {
+		res.Err = err.Error()
+	}
+	s.writeJSON(w, http.StatusOK, res)
 }
 
 type rollbackUpdateActionResult struct {

@@ -1488,6 +1488,8 @@ func TestWindowActionBindingsHitTheirRoutes(t *testing.T) {
 		{"rollback", (*App).RollbackUpdate, http.MethodPost, "/api/actions/rollback-update", ""},
 		{"failed rows", (*App).FailedQueueJSON, http.MethodGet, "/api/queue/failed", ""},
 		{"retry row", func(a *App) (string, error) { return a.RetryFailedRow("n1") }, http.MethodPost, "/api/actions/queue-retry", `{"nodeUuid":"n1"}`},
+		{"trash deleted copies", func(a *App) (string, error) { return a.AnswerDeletedCopies(true) }, http.MethodPost, "/api/actions/deleted-copies-answer", `{"trash":true}`},
+		{"keep deleted copies", func(a *App) (string, error) { return a.AnswerDeletedCopies(false) }, http.MethodPost, "/api/actions/deleted-copies-answer", `{"trash":false}`},
 		{"retry all", (*App).RetryAllFailed, http.MethodPost, "/api/actions/queue-retry", `{"all":true}`},
 	}
 	for _, tc := range tests {
@@ -1575,7 +1577,7 @@ func TestWindowWiresTrayActions(t *testing.T) {
 	for _, call := range []string{
 		"app.StartIngest(", "app.CancelIngest()", "app.TriggerDrain()", "app.TriggerPrune()",
 		"app.SetPaused(", "app.RollbackUpdate()", "app.FailedQueueJSON()", "app.RetryFailedRow(",
-		"app.RetryAllFailed()", "app.ConfirmAction(",
+		"app.RetryAllFailed()", "app.ConfirmAction(", "app.AnswerDeletedCopies(",
 	} {
 		if !strings.Contains(body, call) {
 			t.Errorf("app.js never calls %s", call)
@@ -1610,6 +1612,25 @@ func TestIngestRendersQueuedCount(t *testing.T) {
 	for _, want := range []string{"last.queued", "li.queued", "queued for upload"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("frontend/dist/app.js no longer renders %q", want)
+		}
+	}
+}
+
+// TestWindowRendersDeletedCopies pins that app.js reads the deletedCopies
+// status field and its per-copy keys, and offers both answer buttons --
+// a renamed JSON field would otherwise leave the list silently empty.
+func TestWindowRendersDeletedCopies(t *testing.T) {
+	src, err := os.ReadFile("frontend/dist/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := string(src)
+	for _, want := range []string{
+		"status.deletedCopies", "c.fileName", "c.localPath", "c.nodeUuid",
+		"app.AnswerDeletedCopies(trash)", `"Trash on server"`, `"Keep on server"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("frontend/dist/app.js no longer contains %q", want)
 		}
 	}
 }

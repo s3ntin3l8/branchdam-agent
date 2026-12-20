@@ -465,6 +465,53 @@ func TestHandleActionQueueRetry(t *testing.T) {
 	}
 }
 
+func TestHandleActionDeletedCopiesAnswer(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		body      string
+		wantCode  int
+		wantTrash *bool
+	}{
+		{"trash", `{"trash":true}`, http.StatusOK, ptrBool(true)},
+		{"keep", `{"trash":false}`, http.StatusOK, ptrBool(false)},
+		{"missing is not keep", `{}`, http.StatusBadRequest, nil},
+		{"bad json", `x`, http.StatusBadRequest, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := &spyActions{answerSent: 2}
+			rec := httptest.NewRecorder()
+			newWindowActionServer(a).ServeHTTP(rec, newAuthedRequest(http.MethodPost, "/api/actions/deleted-copies-answer", []byte(tc.body)))
+			if rec.Code != tc.wantCode {
+				t.Fatalf("status = %d (%s), want %d", rec.Code, rec.Body.String(), tc.wantCode)
+			}
+			switch {
+			case tc.wantTrash == nil && a.answerTrash != nil:
+				t.Errorf("a rejected request reached AnswerDeletedCopies(%v)", *a.answerTrash)
+			case tc.wantTrash != nil && (a.answerTrash == nil || *a.answerTrash != *tc.wantTrash):
+				t.Errorf("AnswerDeletedCopies got %v, want %v", a.answerTrash, *tc.wantTrash)
+			}
+			if tc.wantTrash != nil {
+				var got deletedCopiesAnswerResult
+				_ = json.Unmarshal(rec.Body.Bytes(), &got)
+				if got.Sent != 2 || got.Err != "" {
+					t.Errorf("result = %+v, want sent 2", got)
+				}
+			}
+		})
+	}
+
+	a := &spyActions{answerErr: errors.New("server down")}
+	rec := httptest.NewRecorder()
+	newWindowActionServer(a).ServeHTTP(rec, newAuthedRequest(http.MethodPost, "/api/actions/deleted-copies-answer", []byte(`{"trash":true}`)))
+	var got deletedCopiesAnswerResult
+	_ = json.Unmarshal(rec.Body.Bytes(), &got)
+	if rec.Code != http.StatusOK || got.Err != "server down" {
+		t.Errorf("failed answer = %d %+v, want 200 with err", rec.Code, got)
+	}
+}
+
+func ptrBool(b bool) *bool { return &b }
+
 func ptr(s string) *string { return &s }
 
 type fakeRollbacker struct {

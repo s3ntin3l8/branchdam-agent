@@ -274,6 +274,7 @@ func TestAPIRoutesRequireToken(t *testing.T) {
 		{http.MethodPost, "/api/actions/cancel-ingest"},
 		{http.MethodGet, "/api/queue/failed"},
 		{http.MethodPost, "/api/actions/queue-retry"},
+		{http.MethodPost, "/api/actions/deleted-copies-answer"},
 		{http.MethodPost, "/api/actions/rollback-update"},
 		{http.MethodPost, "/api/actions/pair"},
 	}
@@ -339,6 +340,9 @@ type spyActions struct {
 	failedLimit      int
 	retryCounts      QueueRetryCounts
 	retryErr         error
+	answerTrash      *bool
+	answerSent       int
+	answerErr        error
 	retryNodeUUID    *string
 
 	lastCardPath string
@@ -383,6 +387,10 @@ func (a *spyActions) FailedQueueRows(_ context.Context, limit int) ([]FailedQueu
 func (a *spyActions) RetryFailedQueueRows(_ context.Context, nodeUUID string) (QueueRetryCounts, error) {
 	a.retryNodeUUID = &nodeUUID
 	return a.retryCounts, a.retryErr
+}
+func (a *spyActions) AnswerDeletedCopies(_ context.Context, trash bool) (int, error) {
+	a.answerTrash = &trash
+	return a.answerSent, a.answerErr
 }
 func (a *spyActions) TriggerDrain(_ context.Context) (DrainSummary, bool) {
 	return a.drainSummary, a.drainRan

@@ -266,7 +266,10 @@ additive and display-only (the tooltip reads it); the drain gate never does. `/a
 `totalBytes`, `lowSpace`, `full`), the server's ingest-disk free space from the last handshake. It is
 additive and display-only too: the gates that act on a full server disk read the handshake and the
 server's `507 STORAGE_FULL` answers directly. The handshake's `trashOnDeviceDeletion` flag is
-decoded for contract fidelity only; the agent does not act on it.
+decoded for contract fidelity only; the agent does not act on it. `/api/status` and `/status.json`
+also carry `deletedCopies` (array, omitted when empty; each `nodeUuid`, `fileName`, `localPath`):
+local edit copies deleted on this workstation that the server has not been told about, waiting on
+the "Also trash on server?" answer or a retry.
 
 **A separate, authenticated `/api/*` surface exists alongside the plain JSON routes above**
 (`internal/tray/statusapi.go`), built for the native app UI (Track 3 of the distribution/UX plan):
@@ -274,7 +277,7 @@ decoded for contract fidelity only; the agent does not act on it.
 `POST /api/settings/integration-rewrites`, `POST /api/settings/path-mappings`,
 `POST /api/settings/archive-mapping`, `POST /api/settings/tier0-location`, and
 `POST /api/actions/{ingest,drain,prune,sync,hook-install,hook-reveal,pause,test-connection,check-update,apply-update}`,
-plus the window-action routes `POST /api/actions/{ingest-start,cancel-ingest,queue-retry,rollback-update}`
+plus the window-action routes `POST /api/actions/{ingest-start,cancel-ingest,queue-retry,rollback-update,deleted-copies-answer}`
 and `GET /api/queue/failed` (see the window actions note below).
 `POST /api/settings`'s value
 selects the setter by JSON type -- boolean, number, string, or array of strings -- so a free-text
@@ -1078,7 +1081,13 @@ A live-refresh via TUF is the proper long-term answer but is out of scope here.
   `ResetFailedNode`/`ResetFailed` -- the same reset `queue-drain -retry-failed` runs; the rows
   drain on the next pass); the Self-update section has "Roll back to vX" (`POST
   /api/actions/rollback-update`, taking the same idle gate as the tray menu's rollback and
-  restarting through the same `restarting` phase as a window apply, with `RolledBack` set).
+  restarting through the same `restarting` phase as a window apply, with `RolledBack` set);
+  while `deletedCopies` is non-empty the Queue section lists those local edit copies (file name,
+  path) with "Trash on server" / "Keep on server" (`POST /api/actions/deleted-copies-answer`,
+  body `{"trash": bool}` -> `Runner.AnswerDeletedCopies` -> the reporter's `Answer`, scope
+  everywhere / here for every listed copy). The route is bounded server-side by
+  `drainPruneClickTimeout`, refuses while paused or while a deleted-copy sweep is running, and
+  the list is re-read read-only afterwards (a failed send stays listed).
   Drain, prune and roll back ask for confirmation through a native dialog (`App.ConfirmAction`)
   whenever `tray.confirmDestructive` is on, like their tray menu items. `POST
   /api/actions/ingest` itself is unused by the window and kept for scripted callers. None of it

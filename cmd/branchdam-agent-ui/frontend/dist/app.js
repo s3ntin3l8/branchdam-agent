@@ -712,6 +712,49 @@ function renderFailedRows(holder) {
   );
 }
 
+// renderDeletedCopies lists local edit copies deleted on this workstation
+// that the server has not been told about (status.deletedCopies), each by
+// file name and path, with "Trash on server" (scope everywhere) / "Keep on
+// server" (scope here) buttons. Both answer every listed copy, as the
+// tray's prompt does; the list clears when the next status poll no longer
+// carries them. Absent while the list is empty.
+function renderDeletedCopies(holder, copies) {
+  holder.innerHTML = "";
+  if (!copies || !copies.length) return;
+  const heading = document.createElement("h3");
+  heading.textContent = "Deleted local copies";
+  holder.appendChild(heading);
+  const intro = document.createElement("p");
+  intro.className = "section-intro";
+  intro.textContent = "You deleted these local edit copies. Also trash them on the server?";
+  holder.appendChild(intro);
+  for (const c of copies) {
+    holder.appendChild(actionButtonRow(c.fileName || c.nodeUuid, escapeHtml(c.localPath || ""), []));
+  }
+  const answer = (label, busyText, key, trash) => ({
+    label,
+    busyText,
+    busy: inFlightActions.has(key),
+    run: async (statusEl) => {
+      const app = getApp();
+      if (!app) return;
+      const result = await runTracked(key, () => app.AnswerDeletedCopies(trash));
+      if (result.err) {
+        setFieldStatus(statusEl, result.err, "error");
+      } else {
+        setFieldStatus(statusEl, `Sent ${result.sent ?? 0}`, "saved");
+      }
+      await poll();
+    },
+  });
+  holder.appendChild(
+    actionButtonRow("Deleted copy actions", "", [
+      answer("Trash on server", "Sending…", "deletedCopies:trash", true),
+      answer("Keep on server", "Sending…", "deletedCopies:keep", false),
+    ], true),
+  );
+}
+
 // renderQueue shows the offline queue -- an operator-facing name for what
 // AGENTS.md calls "Offline Queue Safety (queue.db)". offline.queueEnabled
 // and offline.queueDbPath are both editable in Settings -> Advanced
@@ -810,6 +853,11 @@ function renderQueue(status, settings) {
     });
   }
   container.appendChild(actionButtonRow("Queue actions", "", buttons, true));
+
+  const deleted = document.createElement("div");
+  deleted.id = "queue-deleted-copies";
+  container.appendChild(deleted);
+  renderDeletedCopies(deleted, status.deletedCopies);
 
   const holder = document.createElement("div");
   holder.id = "queue-failed";
