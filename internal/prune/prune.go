@@ -62,7 +62,7 @@ type Stats struct {
 	SkippedTooYoung     int
 	SkippedNotVerified  int
 	// SkippedNoServerHash: node-status reported the node verified but sent
-	// no fullHash (a branchDAM server older than #538), so the local copy's
+	// neither fullHash nor ingestFullHash (a branchDAM server older than #538), so the local copy's
 	// hash can't be compared and it is kept.
 	SkippedNoServerHash int
 	// SkippedHashMismatch: node-status's fullHash differs from the hash
@@ -95,7 +95,7 @@ type Stats struct {
 // bytes: for an offline-ingested node the server's full_hash is the one
 // this agent sent in EVENT_NODE_CREATED. That half rests on "verified",
 // which on branchDAM with full_hash provenance (#505) requires the server
-// to have hashed the master itself. A server that omits fullHash (older than branchDAM
+// to have hashed the master itself. A server that omits both fullHash and ingestFullHash (older than branchDAM
 // #538) gets nothing deleted; those files are counted
 // (SkippedNoServerHash) and reported. Two further local safety checks
 // then run before any deletion, neither of which trusts the server
@@ -217,7 +217,7 @@ func Pass(ctx context.Context, w io.Writer, client *branchdam.Client, store *que
 		}
 		if s.FullHash == "" && s.IngestFullHash == "" {
 			stats.SkippedNoServerHash++
-			_, _ = fmt.Fprintf(w, "[SKIP] %s: server did not return the archived master's fullHash (branchDAM older than #538?), cannot compare hashes, keeping it\n", c.rec.LocalPath)
+			_, _ = fmt.Fprintf(w, "[SKIP] %s: server returned neither fullHash nor ingestFullHash for the archived master (branchDAM older than #538?), cannot compare hashes, keeping it\n", c.rec.LocalPath)
 			continue
 		}
 		if c.rec.FullHash == "" {
@@ -291,7 +291,7 @@ func Pass(ctx context.Context, w io.Writer, client *branchdam.Client, store *que
 	// file (mismatch) or has no hash of its own to compare must be visible
 	// in agent.log too.
 	if stats.SkippedNoServerHash > 0 {
-		slog.Warn("prune: server returned no fullHash in node-status (branchDAM older than #538?); kept files whose hash could not be compared",
+		slog.Warn("prune: server returned neither fullHash nor ingestFullHash in node-status (branchDAM older than #538?); kept files whose hash could not be compared",
 			"count", stats.SkippedNoServerHash)
 	}
 	if stats.SkippedHashMismatch > 0 {
@@ -344,7 +344,7 @@ func PrintReport(w io.Writer, s Stats, dryRun bool) {
 	_, _ = fmt.Fprintf(w, "  skipped: sidecar=%d online-ingest=%d upload-ingest=%d already-gone=%d too-young=%d not-verified=%d no-server-hash=%d hash-mismatch=%d no-local-hash=%d file-changed=%d outside-root=%d unexpected-symlink=%d\n",
 		s.SkippedSidecar, s.SkippedOnlineIngest, s.SkippedUploadIngest, s.SkippedAlreadyGone, s.SkippedTooYoung, s.SkippedNotVerified, s.SkippedNoServerHash, s.SkippedHashMismatch, s.SkippedNoLocalHash, s.SkippedFileChanged, s.SkippedOutsideRoot, s.SkippedUnexpectedSymlink)
 	if s.SkippedNoServerHash > 0 {
-		_, _ = fmt.Fprintln(w, "  note: the server did not return fullHash in node-status, so nothing it reported could be hash-checked; upgrade branchDAM to prune these files")
+		_, _ = fmt.Fprintln(w, "  note: the server returned neither fullHash nor ingestFullHash in node-status, so nothing it reported could be hash-checked; upgrade branchDAM to prune these files")
 	}
 	if s.SkippedHashMismatch > 0 {
 		_, _ = fmt.Fprintln(w, "  note: hash-mismatch files differ from the archived master their node points at; check that node in branchDAM before removing them by hand")
