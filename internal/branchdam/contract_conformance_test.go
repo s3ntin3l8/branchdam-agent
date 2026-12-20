@@ -64,6 +64,8 @@ func contractCases() map[string]contractCase {
 		"check_content_response_trashed": {newDTO: func() any { return &ContentCheckResult{} }},
 		"resolve_snapshot_request":       {newDTO: func() any { return &ResolveSnapshot{} }},
 		"resolve_snapshot_response":      {newDTO: func() any { return &ResolveSnapshotResponse{} }},
+		"catalog_snapshot_request":       {newDTO: func() any { return &CatalogSnapshot{} }},
+		"catalog_snapshot_response":      {newDTO: func() any { return &CatalogSnapshotResponse{} }},
 		"imports_request":                {newDTO: func() any { return &ImportSnapshot{} }},
 		"telemetry_request": {
 			newDTO: func() any { return &AgentTelemetryInput{} },
@@ -94,6 +96,7 @@ var contractNotUsed = map[string]string{
 	"assets_response":        "the agent never calls GET /api/v1/agent/assets",
 	"asset_detail_response":  "the agent never reads an asset's details",
 	"collections_response":   "the agent never lists collections",
+	"event_node_restored":    "the agent does not send EVENT_NODE_RESTORED",
 	"frame_set_paths":        "path-rule cases, checked by internal/ingest's TestFrameSetContract",
 }
 

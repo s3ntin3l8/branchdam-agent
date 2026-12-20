@@ -24,7 +24,7 @@ import (
 // the fixtures call for; TestContractSourceMatchesContractVersion fails if
 // the two disagree, and conformance_test.go asserts it matches the committed
 // golden fixture.
-const ContractVersion = "branchdam@e33a2eabf8d96f3eaadd245a41999b1a216a6560"
+const ContractVersion = "branchdam@c4fce7b9a8a5e987c582090e921f7aeadac927fb"
 
 // Event type constants, matching the event_queue.event_type CHECK
 // constraint (internal/agent/types.go in branchdam).

@@ -204,6 +204,11 @@ func runLuminarSyncCmd(args []string) int {
 		stats.PairsFound, stats.Ambiguous, stats.NoSourceInCatalog, stats.PathUnresolvable,
 		stats.Emitted, stats.SourceUnresolved, stats.EditUnresolved, stats.Errors,
 	)
+	fmt.Printf(
+		"luminar-sync: catalog snapshot: %d image(s), %d unresolved, %d annotated, complete=%t; server applied %d, skipped %d unknown node, %d invalid, removed %d\n",
+		stats.SnapshotImages, stats.SnapshotUnresolved, stats.SnapshotItems, stats.SnapshotComplete,
+		stats.SnapshotApplied, stats.SnapshotSkippedUnknownNode, stats.SnapshotSkippedInvalid, stats.SnapshotRemoved,
+	)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "branchdam-agent luminar-sync: %v\n", err)
 		return 1

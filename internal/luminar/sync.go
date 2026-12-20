@@ -60,7 +60,17 @@ type Stats struct {
 	SourceUnresolved  int // pairs skipped because SourcePath had no index entry
 	EditUnresolved    int // pairs skipped because EditPath had no index entry
 	Emitted           int // edges actually posted (or, in a dry run, that would have been)
-	Errors            int // PostEdgeAttached calls that returned an error
+	Errors            int // PostEdgeAttached or catalog-snapshot calls that returned an error
+
+	// Catalog snapshot (ratings, picks, colour labels, edit state).
+	SnapshotImages             int  // non-trashed catalog images considered
+	SnapshotUnresolved         int  // of those, images with no node UUID
+	SnapshotItems              int  // annotated images sent (or, in a dry run, that would be)
+	SnapshotComplete           bool // every considered image resolved
+	SnapshotApplied            int  // the server's response counts, summed over requests
+	SnapshotSkippedUnknownNode int
+	SnapshotSkippedInvalid     int
+	SnapshotRemoved            int
 }
 
 // evidence is the evidenceJson object stamped onto every emitted edge.
@@ -247,6 +257,16 @@ func (s *Syncer) Sync(ctx context.Context) (Stats, error) {
 
 	if err := ctx.Err(); err != nil {
 		return stats, err
+	}
+
+	// The snapshot runs after the edges and independently of them: a failed
+	// snapshot is counted in Errors, never aborting the pass. A dry run
+	// needs no poster, only a resolver, so it always reports the counts.
+	poster, _ := s.Client.(SnapshotPoster)
+	if poster != nil || s.DryRun {
+		if err := s.syncSnapshot(ctx, poster, &stats); err != nil {
+			return stats, err
+		}
 	}
 	return stats, nil
 }
