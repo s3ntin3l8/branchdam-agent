@@ -265,7 +265,11 @@ func (s *Syncer) Sync(ctx context.Context) (Stats, error) {
 	poster, _ := s.Client.(SnapshotPoster)
 	if poster != nil || s.DryRun {
 		if err := s.syncSnapshot(ctx, poster, &stats); err != nil {
-			return stats, err
+			if cerr := ctx.Err(); cerr != nil {
+				return stats, cerr
+			}
+			stats.Errors++
+			s.logger().Error("luminar-sync: catalog snapshot skipped", "err", err)
 		}
 	}
 	return stats, nil

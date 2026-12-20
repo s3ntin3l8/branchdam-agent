@@ -149,6 +149,31 @@ func TestSnapshotDryRunPostsNothing(t *testing.T) {
 	}
 }
 
+func TestSnapshotOverCapGoesAsIncompleteChunks(t *testing.T) {
+	old := maxSnapshotItems
+	maxSnapshotItems = 2
+	t.Cleanup(func() { maxSnapshotItems = old })
+
+	cat := annotatedCatalog(t, true) // 3 items, all resolved
+	poster := &fakePoster{}
+	s := &Syncer{Catalog: cat, Index: allResolve{}, Client: poster, CatalogPath: "/c"}
+	stats, err := s.Sync(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(poster.snaps) != 2 || len(poster.snaps[0].Items) != 2 || len(poster.snaps[1].Items) != 1 {
+		t.Fatalf("chunks = %+v", poster.snaps)
+	}
+	for i, sn := range poster.snaps {
+		if sn.Complete {
+			t.Errorf("chunk %d complete = true", i)
+		}
+	}
+	if stats.SnapshotComplete {
+		t.Error("stats.SnapshotComplete = true for a chunked snapshot")
+	}
+}
+
 func TestSnapshotFailureCountsAsErrorAndKeepsEdges(t *testing.T) {
 	for _, sentinel := range []error{branchdam.ErrCatalogSnapshotInvalid, branchdam.ErrCatalogSnapshotTooLarge, errors.New("boom")} {
 		cat := annotatedCatalog(t, true)

@@ -11,6 +11,9 @@ import (
 	"github.com/s3ntin3l8/branchdam-agent/internal/branchdam"
 )
 
+// maxSnapshotItems is the per-request cap; a variable so a test can lower it.
+var maxSnapshotItems = branchdam.MaxCatalogSnapshotItems
+
 // SnapshotPoster is the part of *branchdam.Client a catalog snapshot needs.
 // Syncer posts snapshots only when its Client also implements it, so a test
 // fake that only attaches edges keeps working.
@@ -85,6 +88,12 @@ func (s *Syncer) syncSnapshot(ctx context.Context, poster SnapshotPoster, stats 
 		}
 		items = append(items, item)
 	}
+	// The server caps one request; a catalog over the cap goes as
+	// incomplete chunks, since a complete snapshot must be one request.
+	chunked := len(items) > maxSnapshotItems
+	if chunked {
+		complete = false
+	}
 	stats.SnapshotItems = len(items)
 	stats.SnapshotComplete = complete
 
@@ -99,14 +108,11 @@ func (s *Syncer) syncSnapshot(ctx context.Context, poster SnapshotPoster, stats 
 		return nil
 	}
 
-	// The server caps one request; a catalog over the cap goes as
-	// incomplete chunks, since a complete snapshot must be one request.
 	chunks := [][]branchdam.CatalogSnapshotItem{items}
-	if len(items) > branchdam.MaxCatalogSnapshotItems {
-		complete = false
+	if chunked {
 		chunks = chunks[:0]
 		for rest := items; len(rest) > 0; {
-			n := min(len(rest), branchdam.MaxCatalogSnapshotItems)
+			n := min(len(rest), maxSnapshotItems)
 			chunks = append(chunks, rest[:n])
 			rest = rest[n:]
 		}
