@@ -77,6 +77,8 @@ func annotatedCatalogMount(t *testing.T, dropUnmounted bool, mount string) (*Cat
 		`INSERT INTO image_user_attributes (_id_int_64, _out_id_int_64, edit_date_int_64) VALUES (203, 113, 42)`,
 		`INSERT INTO image_user_attributes (_id_int_64, _out_id_int_64, color, rating) VALUES (204, 103, 1, 4)`,
 		`UPDATE image_user_attributes SET marker = 1, rating = 3 WHERE _out_id_int_64 = 105`,
+		// 107's only non-default attribute is colour: not an annotation.
+		`INSERT INTO image_user_attributes (_id_int_64, _out_id_int_64, color) VALUES (206, 107, 1)`,
 		// 111 sits on the unmounted volume: a candidate with no path.
 		`INSERT INTO image_user_attributes (_id_int_64, _out_id_int_64, rating) VALUES (205, 111, 2)`,
 		// 101 has an older state and a current one; 113's current state

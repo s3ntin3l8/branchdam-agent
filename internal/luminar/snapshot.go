@@ -140,7 +140,9 @@ candidates:
 			if rerr != nil {
 				if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 					// The pass timeout cut the lookup short.
-					stats.SnapshotImages--
+					// Attempted but yielded no UUID: count it unresolved so
+					// resolved + unresolved still equals the images.
+					stats.SnapshotUnresolved++
 					truncated = true
 					break candidates
 				}
