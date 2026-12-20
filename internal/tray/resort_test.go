@@ -93,9 +93,6 @@ func TestResortMoveAppliesUnderGate(t *testing.T) {
 	if sum.Err != nil || sum.ResultPath == "" || !strings.Contains(sum.Text, "moved 3 files") {
 		t.Errorf("summary = %+v", sum)
 	}
-	if got := r.LastResort(); got == nil || got.ResultPath != sum.ResultPath {
-		t.Errorf("LastResort = %+v", got)
-	}
 }
 
 func TestResortShowPlanThenCancel(t *testing.T) {
@@ -177,6 +174,9 @@ func TestCancelIngestStopsAResortPlan(t *testing.T) {
 	done := make(chan ResortSummary, 1)
 	go func() { s, _ := r.TriggerResort(context.Background()); done <- s }()
 	<-b.started
+	if _, _, busy := r.Busy(); !busy {
+		t.Error("Status().Busy is false while a re-sort plan runs")
+	}
 	if !r.CancelIngest() {
 		t.Fatal("CancelIngest found nothing to stop")
 	}
@@ -185,5 +185,8 @@ func TestCancelIngestStopsAResortPlan(t *testing.T) {
 	}
 	if r.GateHeld() {
 		t.Error("the gate was left held")
+	}
+	if _, _, busy := r.Busy(); busy {
+		t.Error("Busy stayed set after the plan ended")
 	}
 }

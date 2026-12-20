@@ -34,6 +34,14 @@ func (q resortQueue) Relocate(ctx context.Context, from, to string) error {
 	return err
 }
 
+func (q resortQueue) Hold(ctx context.Context, path string) error {
+	return q.store.HoldLocalCopy(ctx, path)
+}
+
+func (q resortQueue) Release(ctx context.Context, path string) error {
+	return q.store.ReleaseLocalCopy(ctx, path)
+}
+
 // resortQueueFor opens queue.db for a re-sort, or returns (nil, nil, nil)
 // when the queue is off. The caller closes the store.
 func resortQueueFor(cfg config.Config) (ingest.ResortQueue, *queue.Store, error) {

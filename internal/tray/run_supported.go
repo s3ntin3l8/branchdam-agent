@@ -498,6 +498,9 @@ func Run(
 			select {
 			case <-ctxDone:
 				if trayQuitBlocked(up.Status(), applying, rollingBack, r.GateHeld()) {
+					// A re-sort plan can hold the gate for a long time;
+					// Quit stops it so the deferred quit can complete.
+					r.cancelResortPlan()
 					quitRequested = true
 					// A closed context channel is permanently ready. Disable
 					// this case while the protected operation finishes so the
@@ -509,6 +512,9 @@ func Run(
 				return
 			case <-quitItem.ClickedCh:
 				if trayQuitBlocked(up.Status(), applying, rollingBack, r.GateHeld()) {
+					// A re-sort plan can hold the gate for a long time;
+					// Quit stops it so the deferred quit can complete.
+					r.cancelResortPlan()
 					quitRequested = true
 					continue
 				}

@@ -92,9 +92,6 @@ type ResortPlan struct {
 	Items         []ResortItem   `json:"items"`
 }
 
-// Moves is the number of files the plan would move.
-func (p *ResortPlan) Moves() int { return p.Counts[ResortMove] }
-
 // ResortResult is the outcome of ApplyResort.
 type ResortResult struct {
 	Version   int            `json:"version"`
@@ -115,6 +112,11 @@ type ResortQueue interface {
 	// local-copy sweep reads a missing local_path as "the operator deleted
 	// the copy", so rows are updated BEFORE the file moves.
 	Relocate(ctx context.Context, from, to string) error
+	// Hold hides the rows whose local_path is path from the deleted-copy
+	// sweep (used while a file is renamed without hard links, when a row
+	// briefly names a path with no file); Release undoes it.
+	Hold(ctx context.Context, path string) error
+	Release(ctx context.Context, path string) error
 }
 
 // ResortPlanOptions configures PlanResort.
@@ -652,8 +654,8 @@ func applyResortItem(ctx context.Context, configuredRoot, editRoot, root string,
 	// the server. So the file is linked to its new name first (both names
 	// exist), the rows are then pointed at the new one, and only then is the
 	// old name removed. On a filesystem without hard links the order falls
-	// back to rows first (rolled back on failure), and the sweep's
-	// compare-and-set on local_path covers the remaining window.
+	// back to rows first (rolled back on failure), with the rows held out of
+	// the sweep (Hold/Release) while they name a path with no file.
 	if err := resortLinkRelocateUnlink(ctx, q, configuredRoot, editRoot, from, to); err != nil {
 		switch {
 		case errors.Is(err, fs.ErrExist):
@@ -760,13 +762,36 @@ func resortLinkRelocateUnlink(ctx context.Context, q ResortQueue, configuredRoot
 		return errResortCrossDevice
 	default:
 		slog.Debug("resort: hard link unavailable, renaming instead", "src", src, "err", err)
+		release := func(path string) {
+			if q == nil {
+				return
+			}
+			for _, form := range resortQueueForms(configuredRoot, editRoot, path) {
+				if herr := q.Release(undoCtx, form); herr != nil {
+					slog.Warn("resort: queue release failed", "path", form, "err", herr)
+				}
+			}
+		}
+		if q != nil {
+			// Hide the rows from the deleted-copy sweep while they name a
+			// path with no file. If that fails, do not move the file.
+			for _, form := range resortQueueForms(configuredRoot, editRoot, src) {
+				if herr := q.Hold(ctx, form); herr != nil {
+					release(src)
+					return fmt.Errorf("queue hold failed, file not moved: %w", herr)
+				}
+			}
+		}
 		if rerr := relocate(ctx, src, dst); rerr != nil {
+			release(src)
 			return fmt.Errorf("queue update failed, file not moved: %w", rerr)
 		}
 		if rerr := renameNoClobber(src, dst); rerr != nil {
 			if uerr := relocate(undoCtx, dst, src); uerr != nil {
 				slog.Warn("resort: could not restore the queue path after a failed move", "path", src, "err", uerr)
 			}
+			release(src)
+			release(dst)
 			switch {
 			case isCrossDevice(rerr):
 				return errResortCrossDevice
@@ -775,6 +800,7 @@ func resortLinkRelocateUnlink(ctx context.Context, q ResortQueue, configuredRoot
 			}
 			return rerr
 		}
+		release(dst)
 	}
 	for _, dir := range []string{filepath.Dir(dst), filepath.Dir(src)} {
 		if err := syncParentDirFn(dir); err != nil {

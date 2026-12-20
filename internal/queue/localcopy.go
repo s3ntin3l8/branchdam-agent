@@ -20,6 +20,12 @@ const (
 	// deleteDefault (an older server): it is never reported, and unlike
 	// DELETED it does not hold the row back from garbage collection.
 	LocalCopySkipped = "SKIPPED"
+	// LocalCopyMoving marks a copy the agent is renaming (re-sort) on a
+	// filesystem without hard links: for a moment its row names a path that
+	// does not exist yet. The marker hides the row from the deleted-copy
+	// sweep, which only looks at rows with no state. A crash mid-move leaves
+	// it set, which is safe (the row is never reported) and never reported.
+	LocalCopyMoving = "MOVING"
 )
 
 // reportableSQL selects rows whose local edit copy is the Tier-1 scratch
@@ -176,4 +182,22 @@ func (s *Store) ByServerKnownUUID(ctx context.Context, uuid string) (Record, boo
 		return Record{}, false, err
 	}
 	return recs[0], true, nil
+}
+
+// HoldLocalCopy marks every row whose local_path is path as being moved by
+// the agent (LocalCopyMoving), so the local-copy sweep ignores it while the
+// row and the file disagree. Only rows with no state are marked.
+func (s *Store) HoldLocalCopy(ctx context.Context, path string) error {
+	if _, err := s.db.ExecContext(ctx, `UPDATE queue_nodes SET local_copy_state = ? WHERE local_path = ? AND local_copy_state = ''`, LocalCopyMoving, path); err != nil {
+		return fmt.Errorf("queue: hold local copy %s: %w", path, err)
+	}
+	return nil
+}
+
+// ReleaseLocalCopy undoes HoldLocalCopy for the rows whose local_path is path.
+func (s *Store) ReleaseLocalCopy(ctx context.Context, path string) error {
+	if _, err := s.db.ExecContext(ctx, `UPDATE queue_nodes SET local_copy_state = '' WHERE local_path = ? AND local_copy_state = ?`, path, LocalCopyMoving); err != nil {
+		return fmt.Errorf("queue: release local copy %s: %w", path, err)
+	}
+	return nil
 }

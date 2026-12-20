@@ -61,8 +61,8 @@ const (
 // Show plan (only when allowShow) and Cancel.
 type ResortPrompt func(ctx context.Context, text string, allowShow bool) ResortAnswer
 
-// ResortSummary is the outcome of the last re-sort flow that got past the
-// folder picker.
+// ResortSummary is the outcome of a re-sort flow that got past the folder
+// picker.
 type ResortSummary struct {
 	// PlanPath is the plan file ("" when planning failed).
 	PlanPath string
@@ -82,7 +82,6 @@ type resortState struct {
 	// cancelPlan stops an in-flight plan (CancelIngest calls it): a plan
 	// holds the gate while it hashes, which can take long on a big tree.
 	cancelPlan context.CancelFunc
-	last       *ResortSummary
 }
 
 // SetResorter wires the re-sort (nil rs disables the menu item). reveal
@@ -100,17 +99,6 @@ func (r *Runner) ResortAvailable() bool {
 	ok := r.resort.resorter != nil
 	r.resort.mu.Unlock()
 	return ok && !r.ConfigIncomplete()
-}
-
-// LastResort returns the last re-sort flow's outcome, or nil.
-func (r *Runner) LastResort() *ResortSummary {
-	r.resort.mu.Lock()
-	defer r.resort.mu.Unlock()
-	if r.resort.last == nil {
-		return nil
-	}
-	c := *r.resort.last
-	return &c
 }
 
 // resortLabels names each non-move status in the prompt, in display order.
@@ -180,10 +168,6 @@ func (r *Runner) TriggerResort(ctx context.Context) (summary ResortSummary, ran 
 	defer func() {
 		r.resort.mu.Lock()
 		r.resort.running = false
-		if ran {
-			s := summary
-			r.resort.last = &s
-		}
 		r.resort.mu.Unlock()
 	}()
 
@@ -196,7 +180,13 @@ func (r *Runner) TriggerResort(ctx context.Context) (summary ResortSummary, ran 
 	r.resort.mu.Lock()
 	r.resort.cancelPlan = cancelPlan
 	r.resort.mu.Unlock()
-	info, err := resortUnderGate(r, func() (ResortPlanInfo, error) { return rs.Plan(planCtx, root) })
+	info, err := resortUnderGate(r, func() (ResortPlanInfo, error) {
+		// Show the plan as running work: Status().Busy is what the window's
+		// Cancel button keys on, and CancelIngest stops the plan.
+		r.setBusy(true, "")
+		defer r.setBusy(false, "")
+		return rs.Plan(planCtx, root)
+	})
 	r.resort.mu.Lock()
 	r.resort.cancelPlan = nil
 	r.resort.mu.Unlock()

@@ -133,3 +133,28 @@ func settleCopyState(t *testing.T, s *Store, ids ...string) {
 		}
 	}
 }
+
+func TestHoldLocalCopyHidesRowFromSweep(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "q.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	ctx := context.Background()
+	registeredRow(t, s, "a")
+	if err := s.HoldLocalCopy(ctx, "/l/a"); err != nil {
+		t.Fatal(err)
+	}
+	if c, _ := s.LocalCopyCandidates(ctx); len(c) != 0 {
+		t.Fatalf("held row is still a candidate: %+v", c)
+	}
+	if ok, _ := s.MarkLocalCopyDeleted(ctx, "a"); ok {
+		t.Fatal("a held row must not become DELETED")
+	}
+	if err := s.ReleaseLocalCopy(ctx, "/l/a"); err != nil {
+		t.Fatal(err)
+	}
+	if c, _ := s.LocalCopyCandidates(ctx); len(c) != 1 {
+		t.Fatalf("released row candidates = %d, want 1", len(c))
+	}
+}

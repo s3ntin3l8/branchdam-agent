@@ -380,7 +380,9 @@ copies of uploads still waiting in `queue.db` are skipped. If any `check-content
 
 Applying re-checks each file's size and modification time against the plan (a changed file is
 skipped as `changed`), creates the target folders without following symlinks, and moves with an
-exclusive rename: nothing is overwritten, nothing is copied across volumes (a move to another
+exclusive hard-link-then-unlink (on a filesystem without hard links, such as exFAT or some network
+shares, it checks the target and then renames, so a file another program creates at the target in
+that instant could be overwritten): nothing is otherwise overwritten, nothing is copied across volumes (a move to another
 volume is reported as `cross-device` and skipped), and the only deletions are folders the moves
 left empty, inside the folder you chose and never `localEditRoot` itself. A
 `resort-result-<timestamp>.json` is written beside the plan. A `-root` outside `localEditRoot`

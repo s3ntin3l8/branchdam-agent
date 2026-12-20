@@ -44,6 +44,9 @@ func (q *fakeResortQueue) Relocate(_ context.Context, from, to string) error {
 	return nil
 }
 
+func (q *fakeResortQueue) Hold(context.Context, string) error    { return nil }
+func (q *fakeResortQueue) Release(context.Context, string) error { return nil }
+
 func resortWrite(t *testing.T, root, rel, content string) string {
 	t.Helper()
 	p := filepath.Join(root, filepath.FromSlash(rel))
@@ -529,6 +532,8 @@ func TestApplyResortQueueFailureLeavesFileAndNoStrayLink(t *testing.T) {
 type failingResortQueue struct{}
 
 func (failingResortQueue) HeldUpload(context.Context, string) (bool, error) { return false, nil }
+func (failingResortQueue) Hold(context.Context, string) error               { return nil }
+func (failingResortQueue) Release(context.Context, string) error            { return nil }
 func (failingResortQueue) Relocate(context.Context, string, string) error {
 	return errors.New("database is locked")
 }
