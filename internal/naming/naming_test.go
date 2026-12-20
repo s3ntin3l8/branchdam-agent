@@ -1,6 +1,11 @@
 package naming
 
-import "testing"
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+)
 
 // TestStem's cases mirror branchDAM's internal/naming/naming_test.go
 // (TestStem), originally transcribed from commit c570690 and updated to
@@ -90,6 +95,30 @@ func TestSuffixKind(t *testing.T) {
 	for in, want := range cases {
 		if got := Kind(in); got != want {
 			t.Errorf("Kind(%q) = %v, want %v", in, got, want)
+		}
+	}
+}
+
+// TestStemContractFixture runs every case of branchDAM's published
+// filename_stems.json fixture (synced by `make contract-sync`) through Stem.
+func TestStemContractFixture(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "branchdam", "testdata", "contract", "filename_stems.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases []struct {
+		FileName string `json:"fileName"`
+		Stem     string `json:"stem"`
+	}
+	if err := json.Unmarshal(raw, &cases); err != nil {
+		t.Fatal(err)
+	}
+	if len(cases) == 0 {
+		t.Fatal("filename_stems.json has no cases")
+	}
+	for _, c := range cases {
+		if got := Stem(c.FileName); got != c.Stem {
+			t.Errorf("Stem(%q) = %q, want %q", c.FileName, got, c.Stem)
 		}
 	}
 }
