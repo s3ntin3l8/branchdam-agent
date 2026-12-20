@@ -1,5 +1,25 @@
 # Changelog
 
+## [1.29.0](https://github.com/s3ntin3l8/branchdam-agent/compare/v1.28.0...v1.29.0) (2026-12-20)
+
+
+### Features
+
+* **ingest:** keep server-trashed files out of the offline ingest registration ([886200e](https://github.com/s3ntin3l8/branchdam-agent/commit/886200ed53739780b968245f8a552f7e834f1a17))
+* **ingest:** re-sort local scratch copies to match the server's current paths ([d34e7c1](https://github.com/s3ntin3l8/branchdam-agent/commit/d34e7c17b881df98e4712054bf503ddbf91f021c))
+* **ingest:** upload a folder in place, without a local copy, chosen per import ([4a7d4c5](https://github.com/s3ntin3l8/branchdam-agent/commit/4a7d4c5f0c095fa9bd4693da720df97779c74771))
+* **luminar-sync:** send catalog snapshots of ratings, picks, colour labels and edit state ([62871ad](https://github.com/s3ntin3l8/branchdam-agent/commit/62871ad54d6b6aadb568289ca6437e30b2d21802))
+* **luminar:** send ratings, picks, rejects and edit steps to branchDAM ([e4efb44](https://github.com/s3ntin3l8/branchdam-agent/commit/e4efb446b33f16d1ddf235d12ea4bd081328994f))
+* **tray:** list deleted local edit copies in the status window ([801cb0a](https://github.com/s3ntin3l8/branchdam-agent/commit/801cb0a29d356358a5b13641c5bf878c89509115))
+* **tray:** list pending deleted local copies on the tray status page ([4d2b0cd](https://github.com/s3ntin3l8/branchdam-agent/commit/4d2b0cddfdf8f3dc9f77da72fc7ba658372a9fea))
+* **ui:** drop the node index path setting; catalog syncs resolve files without it ([3d65bd1](https://github.com/s3ntin3l8/branchdam-agent/commit/3d65bd17d4f193188e2895bf7df42b8686f749b7))
+
+
+### Bug Fixes
+
+* **prune:** compare against node-status ingestFullHash when present ([69ee30b](https://github.com/s3ntin3l8/branchdam-agent/commit/69ee30ba8e1a3fd3108230c2621c5212e37f2f17))
+* **tray:** send the catalog path in Luminar sync edge evidence ([84207cf](https://github.com/s3ntin3l8/branchdam-agent/commit/84207cfea1e8478d4b3b0b301f772069f98e228d))
+
 ## [1.28.0](https://github.com/s3ntin3l8/branchdam-agent/compare/v1.27.0...v1.28.0) (2026-12-19)
 
 
