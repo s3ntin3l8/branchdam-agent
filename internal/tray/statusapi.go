@@ -1347,7 +1347,12 @@ func (s *StatusServer) handleActionDeletedCopiesAnswer(w http.ResponseWriter, r 
 		http.Error(w, "trash (true or false) is required", http.StatusBadRequest)
 		return
 	}
-	n, err := s.Actions.AnswerDeletedCopies(r.Context(), *req.Trash)
+	// One POST per pending copy over the branchdam client's own timeouts:
+	// bound the whole answer, and keep a window that gave up waiting from
+	// aborting the send loop part-way (like a drain or prune click).
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), drainPruneClickTimeout)
+	defer cancel()
+	n, err := s.Actions.AnswerDeletedCopies(ctx, *req.Trash)
 	res := deletedCopiesAnswerResult{Sent: n}
 	if err != nil {
 		res.Err = err.Error()

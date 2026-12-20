@@ -2,6 +2,7 @@ package tray
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 )
@@ -14,6 +15,10 @@ type fakeLocalDeleteReporter struct {
 
 func (f *fakeLocalDeleteReporter) Sweep(context.Context) (LocalDeleteSweep, error) {
 	return LocalDeleteSweep{Awaiting: f.awaiting, Ask: f.ask}, nil
+}
+
+func (f *fakeLocalDeleteReporter) Pending(context.Context) ([]DeletedCopy, error) {
+	return f.awaiting, nil
 }
 
 func (f *fakeLocalDeleteReporter) Answer(_ context.Context, trash bool) (int, error) {
@@ -113,5 +118,55 @@ func TestRunnerAnswerDeletedCopies(t *testing.T) {
 	}
 	if got := r.DeletedCopies(); len(got) != 0 {
 		t.Errorf("DeletedCopies after answer = %v, want empty", got)
+	}
+}
+
+// partialReporter fails its answer part-way and counts Sweep calls, so a
+// post-answer refresh that sweeps (re-applying the device default to the
+// leftovers) is caught.
+type partialReporter struct {
+	fakeLocalDeleteReporter
+	sweeps int
+	left   []DeletedCopy
+}
+
+func (p *partialReporter) Sweep(ctx context.Context) (LocalDeleteSweep, error) {
+	p.sweeps++
+	return p.fakeLocalDeleteReporter.Sweep(ctx)
+}
+
+func (p *partialReporter) Answer(context.Context, bool) (int, error) {
+	p.awaiting = p.left
+	return 1, context.DeadlineExceeded
+}
+
+func TestAnswerDeletedCopiesRefreshesWithoutSweeping(t *testing.T) {
+	r := NewRunner(&fakeIngester{}, nil, "")
+	left := []DeletedCopy{{NodeUUID: "u2", FileName: "b.jpg"}}
+	rep := &partialReporter{left: left}
+	rep.awaiting = []DeletedCopy{{NodeUUID: "u1"}, left[0]}
+	r.SetLocalDeleteReporter(rep, nil)
+	n, err := r.AnswerDeletedCopies(context.Background(), false)
+	if err == nil || n != 1 {
+		t.Fatalf("AnswerDeletedCopies = %d, %v; want 1 and the send error", n, err)
+	}
+	if rep.sweeps != 0 {
+		t.Errorf("answer refresh swept %d times; a sweep would send leftovers with the device default scope", rep.sweeps)
+	}
+	if got := r.DeletedCopies(); len(got) != 1 || got[0].NodeUUID != "u2" {
+		t.Errorf("DeletedCopies = %+v, want the unsent leftover", got)
+	}
+}
+
+func TestAnswerDeletedCopiesRefusesWhileSweepRuns(t *testing.T) {
+	r := NewRunner(&fakeIngester{}, nil, "")
+	rep := &fakeLocalDeleteReporter{awaiting: []DeletedCopy{{NodeUUID: "u1"}}}
+	r.SetLocalDeleteReporter(rep, nil)
+	r.localDelete.running = true
+	if _, err := r.AnswerDeletedCopies(context.Background(), true); !errors.Is(err, errLocalDeleteBusy) {
+		t.Fatalf("err = %v, want errLocalDeleteBusy", err)
+	}
+	if len(rep.answers) != 0 {
+		t.Errorf("busy answer reached the reporter: %v", rep.answers)
 	}
 }

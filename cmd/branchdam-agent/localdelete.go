@@ -81,6 +81,14 @@ func (l *localDeleteReporter) Answer(ctx context.Context, trash bool) (int, erro
 	return localdelete.Answer(ctx, l.client, l.store, l.agentID, trash)
 }
 
+func (l *localDeleteReporter) Pending(ctx context.Context) ([]tray.DeletedCopy, error) {
+	items, err := localdelete.Pending(ctx, l.store)
+	if err != nil {
+		return nil, err
+	}
+	return toTrayCopies(items), nil
+}
+
 // RemoveTrashed implements tray.RemovalPasser: when the last handshake
 // reported pending removals, it handles them over internal/localdelete.
 func (l *localDeleteReporter) RemoveTrashed(ctx context.Context) (tray.RemovalSummary, bool, error) {

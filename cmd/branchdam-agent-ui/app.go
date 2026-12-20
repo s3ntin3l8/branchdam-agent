@@ -613,7 +613,8 @@ func (a *App) queueRetry(req any) (string, error) {
 // AnswerDeletedCopies answers "Also trash on server?" for every pending
 // deleted local copy -- POST /api/actions/deleted-copies-answer. trash true
 // sends scope everywhere (Trash on server), false scope here (Keep on
-// server). Returns the raw {"sent", "err"} JSON.
+// server). Returns the raw {"sent", "err"} JSON. One POST per copy, so it
+// uses passClient like drain and prune.
 func (a *App) AnswerDeletedCopies(trash bool) (string, error) {
 	reqBody, err := json.Marshal(struct {
 		Trash bool `json:"trash"`
@@ -621,7 +622,7 @@ func (a *App) AnswerDeletedCopies(trash bool) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	body, err := a.agentRequest(http.MethodPost, "/api/actions/deleted-copies-answer", reqBody)
+	body, err := a.agentRequestWith(a.passClient, http.MethodPost, "/api/actions/deleted-copies-answer", reqBody)
 	if err != nil {
 		return "", err
 	}

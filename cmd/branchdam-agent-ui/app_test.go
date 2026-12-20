@@ -1616,6 +1616,25 @@ func TestIngestRendersQueuedCount(t *testing.T) {
 	}
 }
 
+// TestWindowRendersDeletedCopies pins that app.js reads the deletedCopies
+// status field and its per-copy keys, and offers both answer buttons --
+// a renamed JSON field would otherwise leave the list silently empty.
+func TestWindowRendersDeletedCopies(t *testing.T) {
+	src, err := os.ReadFile("frontend/dist/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := string(src)
+	for _, want := range []string{
+		"status.deletedCopies", "c.fileName", "c.localPath", "c.nodeUuid",
+		"app.AnswerDeletedCopies(trash)", `"Trash on server"`, `"Keep on server"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("frontend/dist/app.js no longer contains %q", want)
+		}
+	}
+}
+
 // TestPruneEnableRequiresConfirmation pins issue #408's rule for the
 // Advanced section: ticking "Prune verified local mirrors" (prune.enabled)
 // asks first, through the native dialog, stating the effective
