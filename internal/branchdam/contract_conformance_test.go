@@ -33,6 +33,11 @@ type contractCase struct {
 	notModelled map[string]string // JSON path -> why the client omits it
 }
 
+// nodeRestoredPayload models EVENT_NODE_RESTORED for conformance testing.
+type nodeRestoredPayload struct {
+	NodeUUID string `json:"nodeUuid"`
+}
+
 func contractCases() map[string]contractCase {
 	return map[string]contractCase{
 		"hello_response":     {newDTO: func() any { return &HelloResponse{} }},
@@ -45,6 +50,7 @@ func contractCases() map[string]contractCase {
 		"event_edge_attached":        {newDTO: func() any { return &EdgeAttachedPayload{} }},
 		"event_node_moved":           {newDTO: func() any { return &NodeMovedPayload{} }},
 		"event_node_deleted":         {newDTO: func() any { return &NodeDeletedPayload{} }},
+		"event_node_restored":        {newDTO: func() any { return &nodeRestoredPayload{} }},
 		"event_path_rebased":         {newDTO: func() any { return &PathRebasedPayload{} }},
 		"event_virtual_node_created": {newDTO: func() any { return &VirtualNodeCreated{} }},
 
@@ -96,7 +102,6 @@ var contractNotUsed = map[string]string{
 	"assets_response":        "the agent never calls GET /api/v1/agent/assets",
 	"asset_detail_response":  "the agent never reads an asset's details",
 	"collections_response":   "the agent never lists collections",
-	"event_node_restored":    "the agent does not send EVENT_NODE_RESTORED",
 	"frame_set_paths":        "path-rule cases, checked by internal/ingest's TestFrameSetContract",
 }
 
