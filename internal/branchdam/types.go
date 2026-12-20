@@ -438,6 +438,10 @@ type NodeStatusEntry struct {
 	// FullHash is the node's stored BLAKE3-256 full_hash (empty when it has
 	// none). prune compares it with the hash queue.db recorded at ingest.
 	FullHash string `json:"fullHash,omitempty"`
+	// IngestFullHash is the BLAKE3-256 of the bytes as ingested. The server
+	// sends it only once it rewrote the file in place (which clears and later
+	// replaces FullHash); empty otherwise and for servers predating the field.
+	IngestFullHash string `json:"ingestFullHash,omitempty"`
 }
 
 // NodeStatusResponse is the response body for POST /api/v1/agent/node-status

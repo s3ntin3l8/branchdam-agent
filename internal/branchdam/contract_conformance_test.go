@@ -56,8 +56,6 @@ func contractCases() map[string]contractCase {
 			notModelled: map[string]string{
 				"statuses[].canonicalNodeUuid": "prune keys on the queue row's own nodeUuid and compares fullHash; " +
 					"the alias target is informational for this client",
-				"statuses[].ingestFullHash": "prune compares the node's current fullHash with the BLAKE3 recorded at ingest; " +
-					"the server's pre-rewrite ingest hash is not an input to that check",
 			},
 		},
 		"check_content_response":         {newDTO: func() any { return &ContentCheckResult{} }},
