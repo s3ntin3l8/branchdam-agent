@@ -85,7 +85,9 @@ func Detect(ctx context.Context, store *queue.Store, root string) (int, error) {
 			}
 			continue
 		}
-		ok, err := store.MarkLocalCopyDeleted(ctx, r.NodeUUID)
+		// Compare-and-set on the path just found gone: a re-sort that moved
+		// the copy since then has already pointed the row at its new path.
+		ok, err := store.MarkLocalCopyDeletedAt(ctx, r.NodeUUID, r.LocalPath)
 		if err != nil {
 			return n, err
 		}

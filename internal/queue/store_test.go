@@ -1139,3 +1139,46 @@ func TestCollectGarbageIfDueRetriesAfterAFailedSweep(t *testing.T) {
 		t.Fatalf("sweep after a failed one: n=%d err=%v, want it to run and collect 1", n, err)
 	}
 }
+
+func TestRelocateLocalPath(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+	rec := sampleRecord("n-1", "/card/a.jpg")
+	rec.LocalPath = "/edit/old/a.jpg"
+	if err := s.InsertPending(ctx, rec); err != nil {
+		t.Fatal(err)
+	}
+	n, err := s.RelocateLocalPath(ctx, "/edit/old/a.jpg", "/edit/new/a.jpg")
+	if err != nil || n != 1 {
+		t.Fatalf("RelocateLocalPath = %d, %v", n, err)
+	}
+	if _, ok, _ := s.ByLocalPath(ctx, "/edit/old/a.jpg"); ok {
+		t.Error("the old path still matches")
+	}
+	if got, ok, _ := s.ByLocalPath(ctx, "/edit/new/a.jpg"); !ok || got.NodeUUID != "n-1" {
+		t.Errorf("new path: %+v ok=%v", got, ok)
+	}
+	if n, err := s.RelocateLocalPath(ctx, "/nope", "/x"); err != nil || n != 0 {
+		t.Errorf("unknown path = %d, %v", n, err)
+	}
+}
+
+func TestMarkLocalCopyDeletedAtIsCompareAndSet(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+	rec := sampleRecord("n-2", "/card/b.jpg")
+	rec.LocalPath = "/edit/old/b.jpg"
+	if err := s.InsertPending(ctx, rec); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.RelocateLocalPath(ctx, "/edit/old/b.jpg", "/edit/new/b.jpg"); err != nil {
+		t.Fatal(err)
+	}
+	// A sweep that found the OLD path gone must not mark the moved row.
+	if ok, err := s.MarkLocalCopyDeletedAt(ctx, "n-2", "/edit/old/b.jpg"); err != nil || ok {
+		t.Fatalf("stale path marked: ok=%v err=%v", ok, err)
+	}
+	if ok, err := s.MarkLocalCopyDeletedAt(ctx, "n-2", "/edit/new/b.jpg"); err != nil || !ok {
+		t.Fatalf("current path not marked: ok=%v err=%v", ok, err)
+	}
+}
