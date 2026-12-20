@@ -226,7 +226,7 @@ func (r *Runner) TriggerLocalDeleteSweep(ctx context.Context) {
 	// Re-read what is still unreported (an answer that failed part-way).
 	// Read-only: a Sweep here would re-apply the device default to the
 	// leftovers, with a scope the operator did not choose.
-	if left, err := rep.Pending(ctx); err == nil {
+	if left, err := pendingFresh(ctx, rep); err == nil {
 		st.mu.Lock()
 		st.pending = left
 		st.mu.Unlock()
@@ -278,10 +278,19 @@ func (r *Runner) AnswerDeletedCopies(ctx context.Context, trash bool) (int, erro
 	}()
 
 	n, err := rep.Answer(ctx, trash)
-	if left, perr := rep.Pending(ctx); perr == nil {
+	if left, perr := pendingFresh(ctx, rep); perr == nil {
 		st.mu.Lock()
 		st.pending = left
 		st.mu.Unlock()
 	}
 	return n, err
+}
+
+// pendingFresh re-reads the unreported copies under its own short deadline:
+// the ctx that just ran Answer may already be spent, and a refresh skipped for
+// that would leave answered copies listed until the next sweep.
+func pendingFresh(ctx context.Context, rep LocalDeleteReporter) ([]DeletedCopy, error) {
+	pctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), statusQueueReadTimeout)
+	defer cancel()
+	return rep.Pending(pctx)
 }
