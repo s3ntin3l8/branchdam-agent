@@ -2,6 +2,7 @@ package tray
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -183,7 +184,7 @@ func (r *Runner) TriggerResort(ctx context.Context) (summary ResortSummary, ran 
 	info, err := resortUnderGate(r, func() (ResortPlanInfo, error) {
 		// Show the plan as running work: Status().Busy is what the window's
 		// Cancel button keys on, and CancelIngest stops the plan.
-		r.setBusy(true, "")
+		r.setBusy(true, "re-sort")
 		defer r.setBusy(false, "")
 		return rs.Plan(planCtx, root)
 	})
@@ -191,6 +192,11 @@ func (r *Runner) TriggerResort(ctx context.Context) (summary ResortSummary, ran 
 	r.resort.cancelPlan = nil
 	r.resort.mu.Unlock()
 	cancelPlan()
+	if errors.Is(err, context.Canceled) {
+		summary.Text = "Re-sort: cancelled; nothing moved."
+		r.resortNotify(summary.Text)
+		return summary, true
+	}
 	if err != nil {
 		return r.resortFailed(ResortSummary{Text: "Re-sort: planning failed: " + err.Error(), Err: err}), true
 	}

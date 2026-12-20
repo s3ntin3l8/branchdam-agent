@@ -721,6 +721,10 @@ func ensureResortDirs(editRoot, dir string) error {
 	return nil
 }
 
+// resortLink is os.Link, a variable so a test can stand in for a volume
+// without hard links.
+var resortLink = os.Link
+
 // resortLinkRelocateUnlink moves src to dst without ever replacing dst and
 // without copying, and keeps q's rows pointing at a name that exists. A hard
 // link is exclusive in the kernel (it fails if dst exists). Where the
@@ -742,7 +746,7 @@ func resortLinkRelocateUnlink(ctx context.Context, q ResortQueue, configuredRoot
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	err := os.Link(src, dst)
+	err := resortLink(src, dst)
 	switch {
 	case err == nil:
 		if rerr := relocate(ctx, src, dst); rerr != nil {

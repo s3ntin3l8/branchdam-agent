@@ -180,7 +180,7 @@ func TestCancelIngestStopsAResortPlan(t *testing.T) {
 	if !r.CancelIngest() {
 		t.Fatal("CancelIngest found nothing to stop")
 	}
-	if s := <-done; !errors.Is(s.Err, context.Canceled) {
+	if s := <-done; s.Err != nil || !strings.Contains(s.Text, "cancelled") {
 		t.Errorf("summary = %+v", s)
 	}
 	if r.GateHeld() {

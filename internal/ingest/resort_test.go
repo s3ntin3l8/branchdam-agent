@@ -3,10 +3,12 @@ package ingest
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -544,5 +546,117 @@ func TestPlanResortCancelled(t *testing.T) {
 	cancel()
 	if plan, err := PlanResort(ctx, ResortPlanOptions{LocalEditRoot: editRoot, Checker: chk}); err == nil || plan != nil {
 		t.Errorf("plan = %v, err = %v; want a cancelled plan to fail", plan, err)
+	}
+}
+
+// orderedResortQueue records Hold/Relocate/Release in call order and, at each
+// Release, whether the source and target files exist then.
+type orderedResortQueue struct {
+	events []string
+	srcDst [2]string
+	state  map[string]string
+}
+
+func (q *orderedResortQueue) HeldUpload(context.Context, string) (bool, error) { return false, nil }
+func (q *orderedResortQueue) Hold(_ context.Context, p string) error {
+	q.events = append(q.events, "hold:"+filepath.Base(p))
+	return nil
+}
+func (q *orderedResortQueue) Relocate(_ context.Context, from, to string) error {
+	q.events = append(q.events, "relocate:"+filepath.Base(from)+">"+filepath.Base(to))
+	return nil
+}
+func (q *orderedResortQueue) Release(_ context.Context, p string) error {
+	_, serr := os.Lstat(q.srcDst[0])
+	_, derr := os.Lstat(q.srcDst[1])
+	q.events = append(q.events, "release:"+filepath.Base(p))
+	q.state[filepath.Base(p)] = fmt.Sprintf("src=%t dst=%t", serr == nil, derr == nil)
+	return nil
+}
+
+func TestApplyResortNoHardLinkHoldsRowsAroundRename(t *testing.T) {
+	old := resortLink
+	resortLink = func(string, string) error { return &os.LinkError{Op: "link", Err: syscall.EPERM} }
+	t.Cleanup(func() { resortLink = old })
+
+	editRoot := t.TempDir()
+	a := resortWrite(t, editRoot, "old/a.jpg", "AAAA")
+	chk := &fakeResortChecker{byHash: map[string]branchdam.ContentCheckResult{resortHash(t, "AAAA"): liveAt("new/a.jpg")}}
+	q := &orderedResortQueue{state: map[string]string{}}
+	plan, err := PlanResort(context.Background(), ResortPlanOptions{LocalEditRoot: editRoot, Checker: chk, Queue: q})
+	if err != nil || plan.Counts[ResortMove] != 1 {
+		t.Fatalf("plan: %v %v", plan, err)
+	}
+	q.srcDst = [2]string{plan.Items[0].From, plan.Items[0].To}
+	q.events = nil
+	res, err := ApplyResort(context.Background(), plan, ResortApplyOptions{LocalEditRoot: editRoot, Queue: q})
+	if err != nil || res.Counts[ResortMoved] != 1 {
+		t.Fatalf("apply: %v %v", res, err)
+	}
+	if _, err := os.Lstat(a); err == nil {
+		t.Error("source still present")
+	}
+	first, last := q.events[0], q.events[len(q.events)-1]
+	if !strings.HasPrefix(first, "hold:") || !strings.HasPrefix(last, "release:") {
+		t.Fatalf("events = %v; want hold first, release last", q.events)
+	}
+	for _, e := range q.events {
+		if strings.HasPrefix(e, "release:") && q.state[strings.TrimPrefix(e, "release:")] != "src=false dst=true" {
+			t.Errorf("released before the rename finished: %v", q.state)
+		}
+	}
+	holdIdx, relIdx := -1, -1
+	for i, e := range q.events {
+		if strings.HasPrefix(e, "relocate:") && relIdx < 0 {
+			relIdx = i
+		}
+		if strings.HasPrefix(e, "hold:") && holdIdx < 0 {
+			holdIdx = i
+		}
+	}
+	if holdIdx < 0 || relIdx < 0 || holdIdx > relIdx {
+		t.Errorf("events = %v; want hold before relocate", q.events)
+	}
+}
+
+type relocateFailQueue struct {
+	orderedResortQueue
+}
+
+func (q *relocateFailQueue) Relocate(context.Context, string, string) error {
+	return errors.New("database is locked")
+}
+
+func TestApplyResortNoHardLinkReleasesWhenMoveFails(t *testing.T) {
+	old := resortLink
+	resortLink = func(string, string) error { return &os.LinkError{Op: "link", Err: syscall.EPERM} }
+	t.Cleanup(func() { resortLink = old })
+
+	editRoot := t.TempDir()
+	a := resortWrite(t, editRoot, "old/a.jpg", "AAAA")
+	chk := &fakeResortChecker{byHash: map[string]branchdam.ContentCheckResult{resortHash(t, "AAAA"): liveAt("new/a.jpg")}}
+	plan, err := PlanResort(context.Background(), ResortPlanOptions{LocalEditRoot: editRoot, Checker: chk})
+	if err != nil || plan.Counts[ResortMove] != 1 {
+		t.Fatalf("plan: %v %v", plan, err)
+	}
+	q := &relocateFailQueue{orderedResortQueue{state: map[string]string{}, srcDst: [2]string{plan.Items[0].From, plan.Items[0].To}}}
+	res, _ := ApplyResort(context.Background(), plan, ResortApplyOptions{LocalEditRoot: editRoot, Queue: q})
+	if res.Counts[ResortFailed] != 1 {
+		t.Fatalf("counts = %v", res.Counts)
+	}
+	if _, err := os.Lstat(a); err != nil {
+		t.Errorf("source lost: %v", err)
+	}
+	holds, releases := 0, 0
+	for _, e := range q.events {
+		switch {
+		case strings.HasPrefix(e, "hold:"):
+			holds++
+		case strings.HasPrefix(e, "release:"):
+			releases++
+		}
+	}
+	if holds == 0 || releases < holds {
+		t.Errorf("events = %v; every hold needs a release", q.events)
 	}
 }

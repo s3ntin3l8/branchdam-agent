@@ -24,7 +24,7 @@ const (
 	// filesystem without hard links: for a moment its row names a path that
 	// does not exist yet. The marker hides the row from the deleted-copy
 	// sweep, which only looks at rows with no state. A crash mid-move leaves
-	// it set, which is safe (the row is never reported) and never reported.
+	// it set, which is safe: the row is never reported.
 	LocalCopyMoving = "MOVING"
 )
 
