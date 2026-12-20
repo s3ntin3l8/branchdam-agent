@@ -247,8 +247,10 @@ func printOfflineIngestReport(w io.Writer, cardPath string, result ingest.Offlin
 	_, _ = fmt.Fprintf(w, "card: %s\n\n", cardPath)
 
 	ok := true
+	hasQueueRows := false
 	queued, resumed, skipped, failed := 0, 0, 0, 0
 	for _, f := range result.Files {
+		hasQueueRows = hasQueueRows || f.Queued
 		source := ingestReportSource(f.SourcePath, f.Duplicate)
 		switch f.Outcome() {
 		case ingest.OfflineOutcomeFailed:
@@ -279,8 +281,10 @@ func printOfflineIngestReport(w io.Writer, cardPath string, result ingest.Offlin
 
 	_, _ = fmt.Fprintln(w)
 	_, _ = fmt.Fprintf(w, "%d queued, %d resumed, %d skipped, %d failed (%s)\n", queued, resumed, skipped, failed, elapsed.Round(time.Millisecond))
-	if ok {
+	if ok && hasQueueRows {
 		_, _ = fmt.Fprintln(w, "safe to eject -- archive copy and server rebase are pending; run `branchdam-agent queue-drain` on reconnect")
+	} else if ok {
+		_, _ = fmt.Fprintln(w, "safe to eject")
 	} else {
 		_, _ = fmt.Fprintln(w, "NOT safe to eject -- one or more files failed")
 	}

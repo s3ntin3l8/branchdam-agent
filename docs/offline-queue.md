@@ -29,7 +29,7 @@ production either.
 
 ## The three-step state machine
 
-One `queue_nodes` row per ingested file, three independent status columns:
+One `queue_nodes` row per file queued for archiving, with three independent status columns:
 
 | Step | Values | What it means |
 |---|---|---|
@@ -82,14 +82,17 @@ the copy, then `Store.InsertPending` -- the durability boundary -- *then* makes 
 opportunistic `PostNodeCreated` attempt. A crash between the POST succeeding and the row being written
 would leave a server-side node nothing local remembers, with no read endpoint to recover it; getting
 the order backwards was the first thing worth getting wrong here, so it isn't.
+When the full-hash response confirms a trashed match, offline ingest verifies and places the local
+copy and reports `trashed on server`. It creates no row or event for that file.
 
 **2. Nothing is ever written to, or deleted from, a final name except by renaming the agent's own
 complete copy into a free one.** Both offline copies -- the local edit copy at ingest and the archive
 copy at drain -- are written to a deterministically-named temp file next to their destination
 (`.<final-name>.branchdam-agent-tmp`, plus the extension again for the local copy) and renamed into
 place, refusing to replace anything already there, only once complete: the archive copy after a
-successful fsync+close *and* a BLAKE3 match against the queued hash, the local copy only after its
-queue row is committed. A crash mid-copy leaves only a temp file, which the next attempt removes before
+successful fsync+close *and* a BLAKE3 match against the queued hash. The local copy moves after
+verification and after its queue row commits when archive work is queued. A crash mid-copy leaves
+only a temp file, which the next attempt removes before
 redoing the copy -- the agent's temp names are the only files it deletes on its own initiative. In
 particular:
 

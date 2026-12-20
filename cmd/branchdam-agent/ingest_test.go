@@ -488,6 +488,20 @@ func TestPrintOfflineIngestReportBucketsResumes(t *testing.T) {
 	}
 }
 
+func TestPrintOfflineIngestReportTrashedOnly(t *testing.T) {
+	result := ingest.OfflineCardResult{Files: []ingest.OfflineFileResult{
+		{SourcePath: "/card/a.jpg", Skipped: true, TrashedOnServer: true, SkipReason: "trashed on server"},
+	}}
+	var buf bytes.Buffer
+	if code := printOfflineIngestReport(&buf, "/card", result, time.Second); code != 0 {
+		t.Fatalf("exit code = %d, want 0\n%s", code, buf.String())
+	}
+	if out := buf.String(); !strings.Contains(out, "[SKIP] /card/a.jpg: trashed on server") ||
+		!strings.Contains(out, "\nsafe to eject\n") || strings.Contains(out, "queue-drain") {
+		t.Errorf("expected a trashed skip with no drain guidance:\n%s", out)
+	}
+}
+
 // TestPrintIngestReportWithholdsEjectOnMeteredDeferral: a file whose
 // upload was deferred on a metered connection still lives only on the card
 // (and the edit SSD), so the report must not say "safe to eject" and must

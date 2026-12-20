@@ -826,8 +826,12 @@ func summarize(st Status) string {
 	if li.Err != nil {
 		return fmt.Sprintf("last ingest FAILED: %v", li.Err)
 	}
+	trashed := ""
+	if li.TrashedOnServer > 0 {
+		trashed = fmt.Sprintf(", %d trashed on server", li.TrashedOnServer)
+	}
 	if li.Offline {
-		if li.Failed == 0 && li.Skipped == 0 {
+		if li.Failed == 0 && li.Skipped == 0 && li.TrashedOnServer == 0 {
 			if li.Submitted == 1 {
 				return fmt.Sprintf("last ingest %s ago: 1 file queued offline, pending upload",
 					time.Since(li.StartedAt).Round(time.Second))
@@ -835,18 +839,15 @@ func summarize(st Status) string {
 			return fmt.Sprintf("last ingest %s ago: %d files queued offline, pending upload",
 				time.Since(li.StartedAt).Round(time.Second), li.Submitted)
 		}
-		return fmt.Sprintf("last ingest %s ago (offline): %d queued offline, %d skipped, %d failed",
-			time.Since(li.StartedAt).Round(time.Second), li.Submitted, li.Skipped, li.Failed)
+		return fmt.Sprintf("last ingest %s ago (offline): %d queued offline%s, %d skipped, %d failed",
+			time.Since(li.StartedAt).Round(time.Second), li.Submitted, trashed, li.Skipped, li.Failed)
 	}
 	queued := ""
 	if li.Queued > 0 {
 		queued = fmt.Sprintf(", %d queued", li.Queued)
 	}
-	if li.TrashedOnServer > 0 {
-		queued += fmt.Sprintf(", %d trashed on server", li.TrashedOnServer)
-	}
-	return fmt.Sprintf("last ingest %s ago: %d ok%s, %d skipped, %d failed",
-		time.Since(li.StartedAt).Round(time.Second), li.Submitted, queued, li.Skipped, li.Failed)
+	return fmt.Sprintf("last ingest %s ago: %d ok%s%s, %d skipped, %d failed",
+		time.Since(li.StartedAt).Round(time.Second), li.Submitted, queued, trashed, li.Skipped, li.Failed)
 }
 
 func plural(n int) string {

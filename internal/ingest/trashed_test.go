@@ -74,6 +74,60 @@ func TestIngestFileWithoutTheTrashedFieldIsUnchanged(t *testing.T) {
 	}
 }
 
+func TestIngestCardOfflineChecksForTrashedContent(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		check   func(context.Context, branchdam.ContentCheckQuery) (branchdam.ContentCheckResult, error)
+		trashed bool
+	}{
+		{"trashed", trashedCheck, true},
+		{"older server", prescreenServer(true, branchdam.ContentCheckResult{}), false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			cardRoot := filepath.Join(dir, "card")
+			const name, contents = "DSC0001.JPG", "image-bytes"
+			writeCard(t, cardRoot, map[string]string{name: contents})
+			client := &fakeCheckContentClient{checkFunc: tt.check}
+			store := openStoreT(t)
+			archiveRoot := filepath.Join(dir, "archive")
+			e := newOfflineTestEngine(t, client, archiveRoot, filepath.Join(dir, "local"), "/storage/staging/agent-1", store)
+
+			res, err := e.IngestCardOffline(context.Background(), cardRoot)
+			if err != nil || len(res.Files) != 1 {
+				t.Fatalf("IngestCardOffline returned %d files, err=%v", len(res.Files), err)
+			}
+			fr := res.Files[0]
+			if fr.Err != nil || !fr.LocalVerify.Verified {
+				t.Fatalf("expected a verified local copy: %+v", fr)
+			}
+			if data, err := os.ReadFile(fr.LocalPath); err != nil || string(data) != contents {
+				t.Errorf("local copy = %q, err=%v", data, err)
+			}
+			if _, err := os.Stat(filepath.Join(archiveRoot, name)); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("expected no archive copy, stat err=%v", err)
+			}
+
+			rows := allRows(t, store)
+			if tt.trashed {
+				if fr.Outcome() != OfflineOutcomeSkipped || !fr.TrashedOnServer || fr.SkipReason != "trashed on server" || fr.ExistingNodeUUID != trashedNode || fr.Queued || fr.SubmittedInline {
+					t.Errorf("expected a local-only trashed skip: %+v", fr)
+				}
+				if len(rows) != 0 || len(client.calls) != 0 {
+					t.Errorf("got %d queue rows and %d registration calls, want neither", len(rows), len(client.calls))
+				}
+			} else {
+				if fr.Outcome() != OfflineOutcomeQueued || fr.TrashedOnServer || !fr.SubmittedInline {
+					t.Errorf("expected normal offline ingest: %+v", fr)
+				}
+				if len(rows) != 1 || rows[0].ArchiveCopyStatus != queue.StatusPending || len(client.calls) != 1 {
+					t.Errorf("expected one queued archive copy and one registration, got %d rows and %d calls", len(rows), len(client.calls))
+				}
+			}
+		})
+	}
+}
+
 // The drain ends a queued upload the server answered DEDUPLICATED/TRASHED as
 // trashed_on_server: not retried, not failed, no verify of the copy, no move,
 // and a second pass never offers it again.
@@ -244,6 +298,55 @@ func TestReingestOfTrashedContentStaysSkipped(t *testing.T) {
 	}
 	if len(client.calls) != 0 {
 		t.Errorf("registered %d nodes, want none", len(client.calls))
+	}
+}
+
+func TestOfflineReingestOfTrashedContentStaysSkipped(t *testing.T) {
+	const name, contents = "DSC0001.JPG", "trashed-reingest-bytes"
+	for _, conflict := range []string{"none", "local", "archive"} {
+		t.Run(conflict, func(t *testing.T) {
+			dir := t.TempDir()
+			cardRoot := filepath.Join(dir, "card")
+			localRoot, archiveRoot := filepath.Join(dir, "local"), filepath.Join(dir, "archive")
+			writeCard(t, cardRoot, map[string]string{name: contents})
+			client := &fakeCheckContentClient{checkFunc: trashedCheck}
+			store := openStoreT(t)
+			e := newOfflineTestEngine(t, client, archiveRoot, localRoot, "/storage/staging/agent-1", store)
+
+			keptName, localCount := name, 1
+			switch conflict {
+			case "local":
+				writeCard(t, localRoot, map[string]string{name: strings.Repeat("x", len(contents))})
+				keptName, localCount = "DSC0001_2.JPG", 2
+			case "archive":
+				writeCard(t, archiveRoot, map[string]string{name: "another master"})
+				writeCard(t, localRoot, map[string]string{"DSC0001_2.JPG": strings.Repeat("x", len(contents))})
+				keptName, localCount = "DSC0001_3.JPG", 2
+			}
+			keptPath := filepath.Join(localRoot, keptName)
+			for pass := 1; pass <= 3; pass++ {
+				res, err := e.IngestCardOffline(context.Background(), cardRoot)
+				if err != nil || len(res.Files) != 1 {
+					t.Fatalf("pass %d returned %d files, err=%v", pass, len(res.Files), err)
+				}
+				fr := res.Files[0]
+				if fr.Outcome() != OfflineOutcomeSkipped || !fr.TrashedOnServer || fr.SkipReason != "trashed on server" || fr.ExistingNodeUUID != trashedNode || fr.Queued {
+					t.Fatalf("pass %d result = %+v", pass, fr)
+				}
+				if fr.LocalPath != keptPath || fr.LocalVerify.Path != keptPath || !fr.LocalVerify.Verified {
+					t.Fatalf("pass %d: want verified copy at %s, got %+v", pass, keptPath, fr)
+				}
+			}
+			if entries, err := os.ReadDir(localRoot); err != nil || len(entries) != localCount {
+				t.Errorf("local directory has %d entries, want %d, err=%v", len(entries), localCount, err)
+			}
+			if data, err := os.ReadFile(keptPath); err != nil || string(data) != contents {
+				t.Errorf("kept copy = %q, err=%v", data, err)
+			}
+			if rows := allRows(t, store); len(rows) != 0 || len(client.calls) != 0 {
+				t.Errorf("got %d queue rows and %d registration calls, want neither", len(rows), len(client.calls))
+			}
+		})
 	}
 }
 

@@ -68,7 +68,7 @@ type IngestSummary struct {
 	Resumed int `json:"resumed"`
 	Skipped int `json:"skipped"`
 	// TrashedOnServer counts files the server holds only in its trash
-	// (ingest.FileResult.TrashedOnServer): not offered, local copy kept.
+	// and whose local copy was kept without registering the file.
 	// Counted apart from Skipped, Submitted and Queued.
 	TrashedOnServer int `json:"trashedOnServer"`
 	Failed          int `json:"failed"`
@@ -1395,7 +1395,11 @@ func (r *Runner) triggerIngest(ctx context.Context, cardPath string, isDetection
 			case ingest.OfflineOutcomeResumed:
 				summary.Resumed++
 			case ingest.OfflineOutcomeSkipped:
-				summary.Skipped++
+				if f.TrashedOnServer {
+					summary.TrashedOnServer++
+				} else {
+					summary.Skipped++
+				}
 			case ingest.OfflineOutcomeQueued:
 				summary.Submitted++
 			}

@@ -50,6 +50,11 @@ func TestSummarizeShowsTrashedOnServer(t *testing.T) {
 	if got := summarize(st); !strings.Contains(got, "0 ok, 2 trashed on server, 0 skipped, 0 failed") {
 		t.Errorf("summarize() = %q, want the trashed segment on an all-trashed run", got)
 	}
+	st.LastIngest.Offline = true
+	if got := summarize(st); !strings.Contains(got, "0 queued offline, 2 trashed on server, 0 skipped, 0 failed") {
+		t.Errorf("summarize() = %q, want the trashed segment on an all-trashed offline run", got)
+	}
+	st.LastIngest.Offline = false
 	st.LastIngest.TrashedOnServer = 0
 	if got := summarize(st); strings.Contains(got, "trashed") {
 		t.Errorf("summarize() = %q, want no trashed part when none are trashed", got)
