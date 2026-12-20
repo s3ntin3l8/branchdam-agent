@@ -160,9 +160,10 @@ silently dropped a true pair.
 
 `PairDerivatives` deliberately does **not** call `internal/naming.Stem`. That package is a
 byte-for-byte port of branchDAM's own `naming.Stem` under an explicit invariant (see this repo's
-AGENTS.md); its role-suffix pattern has no `_upscale`/`_panorama` and must never gain
-Luminar-specific suffixes just because this package needs something similar-shaped. `derive.go`
-has its own small, local `stem` helper instead.
+AGENTS.md). The port follows branchDAM, whose role-suffix pattern now recognizes markers such as
+`_upscale`/`_panorama`, and it must never gain suffixes branchDAM lacks just because this package
+needs something similar-shaped. `derive.go` keeps its own small, local `stem` helper and
+pairing logic instead; the Luminar pairing stays corroborating evidence.
 
 Trashed images are **not** filtered out of pairing or emission: the real upscale pair's edit side
 (`IMG_1767_upscale.jpg`) is trashed in Luminar, and the underlying file may well still exist on
