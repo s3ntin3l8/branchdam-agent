@@ -33,11 +33,6 @@ type contractCase struct {
 	notModelled map[string]string // JSON path -> why the client omits it
 }
 
-// nodeRestoredPayload models EVENT_NODE_RESTORED for conformance testing.
-type nodeRestoredPayload struct {
-	NodeUUID string `json:"nodeUuid"`
-}
-
 func contractCases() map[string]contractCase {
 	return map[string]contractCase{
 		"hello_response":     {newDTO: func() any { return &HelloResponse{} }},
@@ -50,7 +45,7 @@ func contractCases() map[string]contractCase {
 		"event_edge_attached":        {newDTO: func() any { return &EdgeAttachedPayload{} }},
 		"event_node_moved":           {newDTO: func() any { return &NodeMovedPayload{} }},
 		"event_node_deleted":         {newDTO: func() any { return &NodeDeletedPayload{} }},
-		"event_node_restored":        {newDTO: func() any { return &nodeRestoredPayload{} }},
+		"event_node_restored":        {newDTO: func() any { return &NodeRestoredPayload{} }},
 		"event_path_rebased":         {newDTO: func() any { return &PathRebasedPayload{} }},
 		"event_virtual_node_created": {newDTO: func() any { return &VirtualNodeCreated{} }},
 

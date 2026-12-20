@@ -35,6 +35,7 @@ const (
 	EventNodeDeleted        = "EVENT_NODE_DELETED"
 	EventPathRebased        = "EVENT_PATH_REBASED"
 	EventVirtualNodeCreated = "EVENT_VIRTUAL_NODE_CREATED"
+	EventNodeRestored       = "EVENT_NODE_RESTORED"
 )
 
 // Relationship types accepted by EdgeAttachedPayload.RelationshipType. Not
@@ -136,6 +137,11 @@ type NodeDeletedPayload struct {
 	// another device uploaded it). Empty is omitted, which an older server
 	// reads as its own default.
 	Scope string `json:"scope,omitempty"`
+}
+
+// NodeRestoredPayload mirrors the server's payload for EVENT_NODE_RESTORED.
+type NodeRestoredPayload struct {
+	NodeUUID string `json:"nodeUuid"`
 }
 
 // Delete scopes of NodeDeletedPayload.Scope.
