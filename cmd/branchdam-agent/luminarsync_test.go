@@ -50,6 +50,8 @@ func createTestCatalogAt(t *testing.T, dir, mount string) string {
 		`CREATE TABLE images (_id_int_64 INTEGER PRIMARY KEY, guid_wide_ch TEXT NOT NULL UNIQUE, path_wide_ch TEXT NOT NULL, creation_date_int_64 INTEGER NOT NULL DEFAULT 0, marked_to_delete_bool INTEGER NOT NULL DEFAULT 0, deleted_at_int_64 INTEGER NOT NULL DEFAULT 0)`,
 		`CREATE TABLE paths_images (_key_id_int_64 INTEGER NOT NULL, _val_id_int_64 INTEGER NOT NULL, PRIMARY KEY (_key_id_int_64, _val_id_int_64))`,
 		`CREATE TABLE image_user_attributes (_id_int_64 INTEGER PRIMARY KEY, _out_id_int_64 INTEGER NOT NULL UNIQUE, trash_bool INTEGER NOT NULL DEFAULT 0, marker INTEGER NOT NULL DEFAULT 0, color INTEGER NOT NULL DEFAULT 0, rating INTEGER NOT NULL DEFAULT 0, edit_date_int_64 INTEGER NOT NULL DEFAULT 0)`,
+		`CREATE TABLE img_history_states (_id_int_64 INTEGER PRIMARY KEY, guid_wide_ch TEXT NOT NULL)`,
+		`CREATE TABLE image_history_state_proxy (_id_int_64 INTEGER PRIMARY KEY, _image_id_int_64 INTEGER, _state_id_int_64 INTEGER, current INTEGER NOT NULL DEFAULT 0)`,
 		`CREATE TABLE image_exiv_attributes (_id_int_64 INTEGER PRIMARY KEY, _out_id_int_64 INTEGER NOT NULL UNIQUE, camera_model_wide_ch TEXT, date_time_int_64 INTEGER NOT NULL DEFAULT 0)`,
 
 		`INSERT INTO volumes (_id_int_64, guid_wide_ch, info_wide_ch) VALUES (1, 'v1', '` + strings.ReplaceAll(string(mountJSON), "'", "''") + `')`,
@@ -117,6 +119,24 @@ func TestRunLuminarSyncDryRun(t *testing.T) {
 	})
 	if got != 0 {
 		t.Errorf("run([luminar-sync -dry-run]) = %d, want 0", got)
+	}
+}
+
+// A dry run prints the snapshot counts; -no-annotations drops the line.
+func TestRunLuminarSyncDryRunSnapshotCountsAndNoAnnotations(t *testing.T) {
+	dir := t.TempDir()
+	catalogPath := createTestCatalog(t, dir)
+	nodeIndexPath := writeNodeIndexFile(t, dir)
+	args := []string{"luminar-sync", "-catalog", catalogPath, "-node-index", nodeIndexPath, "-dry-run"}
+
+	var code int
+	out := captureStdout(t, func() { code = run(args) })
+	if code != 0 || !strings.Contains(out, "catalog snapshot: 0 image(s) with annotations (0 rated, 0 picked, 0 rejected, 0 edited)") {
+		t.Errorf("code = %d, output = %q", code, out)
+	}
+	out = captureStdout(t, func() { code = run(append(args, "-no-annotations")) })
+	if code != 0 || strings.Contains(out, "catalog snapshot") {
+		t.Errorf("-no-annotations: code = %d, output = %q", code, out)
 	}
 }
 

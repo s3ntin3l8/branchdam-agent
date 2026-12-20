@@ -173,6 +173,7 @@ var integrationBuilders = []IntegrationBuilder{
 				nodeIndexPath: cfg.Integrations.NodeIndexPath,
 				dryRun:        l.DryRun,
 				timeout:       time.Duration(l.TimeoutSecsOrDefault()) * time.Second,
+				resolved:      &luminar.ResolvedCache{},
 			}
 		},
 		Interval: func(cfg config.Config) time.Duration {
@@ -461,6 +462,9 @@ type luminarSyncer struct {
 	nodeIndexPath string
 	dryRun        bool
 	timeout       time.Duration
+	// resolved carries catalog-snapshot resolutions between passes, so a
+	// pass cut short by the hash budget or the timeout resumes next time.
+	resolved *luminar.ResolvedCache
 }
 
 func (s *luminarSyncer) Sync(ctx context.Context) (tray.SyncSummary, error) {
@@ -486,6 +490,7 @@ func (s *luminarSyncer) Sync(ctx context.Context) (tray.SyncSummary, error) {
 		CatalogPath: s.catalogPath,
 		AgentID:     s.agentID,
 		DryRun:      s.dryRun,
+		Resolved:    s.resolved,
 	}
 
 	stats, err := syncer.Sync(ctx)

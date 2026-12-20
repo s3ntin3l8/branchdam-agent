@@ -42,7 +42,7 @@ type CatalogSnapshotItem struct {
 // the tools applied (at most 50, each 1 to 64 printable characters).
 type CatalogSnapshotEdit struct {
 	EditedAt int64    `json:"editedAt,omitempty"`
-	Tools    []string `json:"tools,omitempty"`
+	Tools    []string `json:"tools"` // never null: an edit with no known tools sends []
 }
 
 // CatalogSnapshotResponse counts what the server did. SkippedUnknownNode and
@@ -87,6 +87,18 @@ func (c *Client) PostCatalogSnapshot(ctx context.Context, snapshot CatalogSnapsh
 	if len(snapshot.Items) > MaxCatalogSnapshotItems {
 		return nil, fmt.Errorf("%w: %d items, limit %d", ErrCatalogSnapshotTooLarge, len(snapshot.Items), MaxCatalogSnapshotItems)
 	}
+	// The server reads "tools": null as malformed. Work on a copy so the
+	// caller's items stay untouched.
+	items := make([]CatalogSnapshotItem, len(snapshot.Items))
+	copy(items, snapshot.Items)
+	for i := range items {
+		if e := items[i].Edit; e != nil && e.Tools == nil {
+			cp := *e
+			cp.Tools = []string{}
+			items[i].Edit = &cp
+		}
+	}
+	snapshot.Items = items
 	var out CatalogSnapshotResponse
 	if err := c.post(ctx, "/api/v1/agent/catalog-snapshot", snapshot, &out); err != nil {
 		var he *HTTPError

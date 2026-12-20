@@ -20,7 +20,7 @@ import (
 // could change which pairs get emitted -- it is what lets a future
 // data-correction migration (the same pattern as branchDAM's own #132/00006)
 // find every edge a particular schema-mapping version produced.
-const SchemaMappingVersion = "neo-db155"
+const SchemaMappingVersion = "neo-db155.2"
 
 // Tier and Confidence are the plan's deliberately-conservative,
 // already-decided values for a Luminar-sourced edge -- see issue #6 and the
@@ -62,11 +62,18 @@ type Stats struct {
 	Emitted           int // edges actually posted (or, in a dry run, that would have been)
 	Errors            int // PostEdgeAttached or catalog-snapshot calls that returned an error
 
-	// Catalog snapshot (ratings, picks, colour labels, edit state).
-	SnapshotImages             int  // non-trashed catalog images considered
-	SnapshotUnresolved         int  // of those, images with no node UUID
+	// Catalog snapshot (ratings, picks, rejects, edit state). The counts
+	// cover the candidates: non-trashed images with a rating, a pick or
+	// reject, or an edit date.
+	SnapshotImages             int  // candidate images considered
+	SnapshotRated              int  // of those, with a rating
+	SnapshotPicks              int  // ... marked pick
+	SnapshotRejects            int  // ... marked reject
+	SnapshotEdited             int  // ... with an edit date
+	SnapshotResolved           int  // candidates that resolved to a node UUID
+	SnapshotUnresolved         int  // candidates with no node UUID (or not looked at: budget)
 	SnapshotItems              int  // annotated images sent (or, in a dry run, that would be)
-	SnapshotComplete           bool // every considered image resolved
+	SnapshotComplete           bool // every candidate resolved, in one request
 	SnapshotApplied            int  // the server's response counts, summed over requests
 	SnapshotSkippedUnknownNode int
 	SnapshotSkippedInvalid     int
@@ -122,7 +129,13 @@ type Syncer struct {
 	Query              string   // defaults to DefaultCatalogQuery if empty
 	DerivativeSuffixes []string // defaults to DefaultDerivativeSuffixes if empty
 	DryRun             bool
-	Logger             *slog.Logger
+	// NoAnnotations skips the catalog snapshot (ratings, picks, rejects and
+	// edit steps) and syncs only the derivative edges.
+	NoAnnotations bool
+	// Resolved, when set, carries snapshot resolutions across passes so a
+	// pass cut short resumes where it stopped. Nil disables the carry-over.
+	Resolved *ResolvedCache
+	Logger   *slog.Logger
 }
 
 func (s *Syncer) logger() *slog.Logger {
@@ -263,7 +276,7 @@ func (s *Syncer) Sync(ctx context.Context) (Stats, error) {
 	// snapshot is counted in Errors, never aborting the pass. A dry run
 	// needs no poster, only a resolver, so it always reports the counts.
 	poster, _ := s.Client.(SnapshotPoster)
-	if poster != nil || s.DryRun {
+	if !s.NoAnnotations && (poster != nil || s.DryRun) {
 		if err := s.syncSnapshot(ctx, poster, &stats); err != nil {
 			if cerr := ctx.Err(); cerr != nil {
 				return stats, cerr
