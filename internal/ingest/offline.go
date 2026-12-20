@@ -34,6 +34,10 @@ type OfflineFileResult struct {
 	ExistingNodeUUID string
 	NodeUUID         string
 
+	// TrashedOnServer marks a verified local copy kept without queueing
+	// an archive copy or registration because the server holds it in trash.
+	TrashedOnServer bool
+
 	// Queued is true once this file has a durable queue.db row -- the
 	// crash-safety boundary. A restart after Queued=true is guaranteed to
 	// resume this file's remaining steps without re-copying the local file
@@ -83,7 +87,7 @@ const (
 	OfflineOutcomeResumed
 	// OfflineOutcomeSkipped: a deliberate skip (OS metadata, extension
 	// filter, identical copy already at the destination, server-side
-	// duplicate, or a freshly queued sidecar).
+	// duplicate, server-trashed content, or a freshly queued sidecar).
 	OfflineOutcomeSkipped
 )
 
@@ -108,8 +112,8 @@ func (f OfflineFileResult) Outcome() OfflineOutcome {
 // IngestCardOffline walks cardRoot exactly like IngestCard, but never
 // attempts to write the archive destination or submit EVENT_NODE_CREATED
 // synchronously as a required step: it writes the local edit copy only,
-// mints and persists a queue.db row per file, and makes one opportunistic
-// attempt at EVENT_NODE_CREATED (harmless if it fails -- Drain, run later on
+// persists a queue.db row for each file that needs archiving, and makes one
+// opportunistic attempt at EVENT_NODE_CREATED (harmless if it fails -- Drain, run later on
 // reconnect, is the source of truth for everything this call queues). See
 // the plan's M2 milestone and issue #4's "Offline ingest flow" for the
 // design this implements: local copy immediate/unconditional, archive copy
@@ -234,6 +238,8 @@ func (e *Engine) IngestCardOffline(ctx context.Context, cardRoot string) (Offlin
 //     step 3 with nothing to resume, which is correct: nothing was ever
 //     promised to branchDAM about this file, and no file sits at a final
 //     name for a later run to mistake for an ingested one.
+//     For a confirmed trashed match, place the verified copy at its final
+//     local name and return a skip before creating any queue row.
 //  5. Mint NodeUUID, build both container paths and the NodeCreatedPayload,
 //     and INSERT the queue.db row. This commit is the durability boundary:
 //     once it returns, the file's identity and intent are permanent, and
@@ -354,12 +360,10 @@ func (e *Engine) ingestFileOffline(ctx context.Context, srcPath string, master *
 		return fr, self
 	}
 
-	// The local copy is written under the agent's own temp name and only
-	// renamed to localPath after the queue row claiming it is committed
-	// (see placeLocal below). A leftover at this temp name is the agent's
-	// own, from a run that died before its row was inserted -- removing it
-	// is the only cleanup this path ever does. Until the row is in,
-	// every early return removes the temp again (rowInserted guards that).
+	// The local copy is written under the agent's own temp name. Queued
+	// copies move to localPath after the row claiming them is committed.
+	// A leftover at this temp name belongs to an interrupted run.
+	// On return, remove the temp unless a committed row needs it for recovery.
 	tmpLocal := localTempName(localPath)
 	_ = os.Remove(tmpLocal)
 	rowInserted := false
@@ -372,9 +376,8 @@ func (e *Engine) ingestFileOffline(ctx context.Context, srcPath string, master *
 	// rename: the row claims it, and a re-run completes the move.
 	placeLocal := func() bool {
 		if err := renameNoClobber(tmpLocal, localPath); err != nil {
-			// The row is in; keep the temp copy. A re-run over this card
-			// resumes the row and retries the rename
-			// (completeResumedLocalCopy).
+			// For queued copies the defer keeps the temp so a re-run can
+			// retry the rename (completeResumedLocalCopy).
 			fr.Err = fmt.Errorf("move local copy into place: %w", err)
 			return false
 		}
@@ -390,11 +393,11 @@ func (e *Engine) ingestFileOffline(ctx context.Context, srcPath string, master *
 	// is read once, invariant 1). A confirmed live duplicate returns here,
 	// before the queue row: the deferred cleanup removes the temp copy,
 	// the only file this path wrote, and nothing is queued.
+	var trashedUUID string
 	if !fr.IsSidecar {
-		// A trashed answer is ignored here (isTrashed): an offline ingest
-		// queues its archive copy and registration for the drain, so it
-		// proceeds as before.
-		if skip, existingUUID, skipReason, isTrashed := e.checkContentDedup(ctx, srcPath, writeRes, "", config.DefaultOfflinePreflightTimeoutSecs, dedup); skip && !isTrashed {
+		if skip, existingUUID, skipReason, isTrashed := e.checkContentDedup(ctx, srcPath, writeRes, "", config.DefaultOfflinePreflightTimeoutSecs, dedup); skip && isTrashed {
+			trashedUUID = existingUUID
+		} else if skip {
 			fr.Skipped = true
 			fr.SkipReason = skipReason
 			fr.ExistingNodeUUID = existingUUID
@@ -423,6 +426,16 @@ func (e *Engine) ingestFileOffline(ctx context.Context, srcPath string, master *
 
 	if e.Ingest.RequireUnbuffered && localVerify.Method == VerifyMethodBufferedFloor {
 		fr.Err = fmt.Errorf("ingest: unbuffered verify required by config, but local verify fell back to buffered floor (%s) -- safe-eject withheld", localVerify.Method)
+		return fr, self
+	}
+
+	if trashedUUID != "" {
+		if placeLocal() {
+			fr.Skipped = true
+			fr.SkipReason = trashedOnServerReason
+			fr.ExistingNodeUUID = trashedUUID
+			fr.TrashedOnServer = true
+		}
 		return fr, self
 	}
 
@@ -553,7 +566,7 @@ func (e *Engine) ingestFileOffline(ctx context.Context, srcPath string, master *
 	}
 
 	// This InsertPending call is the durability boundary described in this
-	// function's doc comment -- no network call happens before it.
+	// function's doc comment -- no registration is attempted before it.
 	if err := e.Queue.InsertPending(ctx, rec); err != nil {
 		fr.Err = err
 		return fr, self

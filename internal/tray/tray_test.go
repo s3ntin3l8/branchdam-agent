@@ -263,18 +263,19 @@ func TestTriggerIngestProberTrueButIngestFails(t *testing.T) {
 	}
 }
 
-// TestTriggerIngestOfflineCountsResumedSeparately pins the offline
+// TestTriggerIngestOfflineSummary pins the offline
 // summary's bucketing: a resume of an earlier run is reported as Resumed,
 // not as fresh work, and a result that is neither queued, resumed nor
 // deliberately skipped counts as Failed -- so OK() is false and the card
 // is never auto-ejected on its strength.
-func TestTriggerIngestOfflineCountsResumedSeparately(t *testing.T) {
+func TestTriggerIngestOfflineSummary(t *testing.T) {
 	fi := &fakeIngester{
 		offlineResult: ingest.OfflineCardResult{
 			Files: []ingest.OfflineFileResult{
 				{SourcePath: "a.jpg", Queued: true},
 				{SourcePath: "b.jpg", Queued: true, AlreadyQueued: true},
 				{SourcePath: "c.xmp", Queued: true, Skipped: true, IsSidecar: true},
+				{SourcePath: "trashed.jpg", Skipped: true, TrashedOnServer: true},
 			},
 		},
 	}
@@ -283,8 +284,8 @@ func TestTriggerIngestOfflineCountsResumedSeparately(t *testing.T) {
 	r.SetQueueDeps(&fakeQueueReader{}, nil, nil)
 
 	summary := r.TriggerIngest(context.Background(), "/media/card")
-	if summary.Submitted != 1 || summary.Resumed != 1 || summary.Skipped != 1 || summary.Failed != 0 {
-		t.Fatalf("got %+v, want 1 submitted, 1 resumed, 1 skipped, 0 failed", summary)
+	if summary.Submitted != 1 || summary.Resumed != 1 || summary.Skipped != 1 || summary.TrashedOnServer != 1 || summary.Failed != 0 {
+		t.Fatalf("got %+v, want 1 submitted, 1 resumed, 1 skipped, 1 trashed, 0 failed", summary)
 	}
 	if !summary.OK() {
 		t.Error("expected OK()=true: every file was queued, resumed or deliberately skipped")
