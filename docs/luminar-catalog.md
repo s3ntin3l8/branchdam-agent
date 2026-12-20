@@ -189,7 +189,7 @@ Two independent knobs now, not one, because pairing moved out of SQL:
 
 ## Evidence stamping and the tier-1 promotion path
 
-Every emitted edge's `evidenceJson` includes `schemaMapping: "neo-db155"` (`luminar.SchemaMappingVersion`
+Every emitted edge's `evidenceJson` includes `schemaMapping: "neo-db155.2"` (`luminar.SchemaMappingVersion`
 — **not** `"verified"` unqualified: lineage itself is inferred from filenames, not read from the
 catalog, and only one Luminar Neo version has been checked), the catalog path, both file paths,
 both catalog row IDs, `matchRule: "filename-suffix"`, the matched `suffix`, `cameraModelMatch`/
@@ -241,34 +241,65 @@ newest data" failure mode issue #6 flags, just manifesting as a harder error rat
 stale read in this specific case. Either way, the conclusion holds: never use `?immutable=1` against
 a catalog file that might be open elsewhere.
 
-## Catalog snapshot: ratings, picks, colour labels, edit state
+## Catalog snapshot: ratings, picks, rejects, edit steps
 
-After the edges, `luminar-sync` (and the tray's Luminar sync) posts one `POST
-/api/v1/agent/catalog-snapshot` per catalog (`internal/luminar/snapshot.go`,
-`AnnotationQuery` in `annotations.go`), with `catalog.app = "luminar-neo"` and `catalog.key` = the
-first 32 hex characters of the SHA-256 of the catalog's absolute path (`luminar.CatalogKey`).
+After the edges, `luminar-sync` (and the tray's Luminar sync) posts `POST
+/api/v1/agent/catalog-snapshot` for the catalog (`internal/luminar/snapshot.go`, `AnnotationQuery` in
+`annotations.go`, edit steps in `history.go`), with `catalog.app = "luminar-neo"` and `catalog.key` =
+the first 32 hex characters of the SHA-256 of the catalog's absolute path (`luminar.CatalogKey`).
+`luminar-sync -no-annotations` skips it.
 
-| Wire field | Source column (`image_user_attributes`) | Mapping |
+| Wire field | Source | Mapping |
 |---|---|---|
-| `rating` | `rating` | 1 to 5; 0 or out of range is omitted |
-| `pick` | `marker` | 1 → `pick`, 2 → `reject`, else omitted |
-| `colorLabel` | `color` | 1 → Red, 2 → Yellow, 3 → Green, 4 → Blue, 5 → Purple, else omitted |
-| `edit.editedAt` | `edit_date_int_64` | unix seconds; 0 omitted |
+| `rating` | `image_user_attributes.rating` | 1 to 5; 0 or out of range is omitted |
+| `pick` | `image_user_attributes.marker` | 1 → `pick`, 2 → `reject`, else omitted |
+| `edit.editedAt` | `image_user_attributes.edit_date_int_64` | unix seconds; 0 omits `edit` |
+| `edit.tools` | `History/<state guid>` file | distinct `tool_name` values, see below |
 
-Unverified, so check them against your own catalog before trusting a label or flag:
+`colorLabel` is never sent. `image_user_attributes.color` exists in the schema (0 on every image of
+the verified catalog) but Luminar Neo's UI has no colour labels; it looks like a leftover of older
+Luminar versions, so the agent does not read it. Albums (`filters`/`filters_images` hold only the
+root) are not read either.
 
-- `marker`: 0/1/2 occur in the verified catalog (181/232/582 of 995). 1 = pick and 2 = reject is
-  inferred: 98 of the 99 trashed images carry 2, and the newest imports sit at the default 0.
-- `color`: 0 on every row of the verified catalog, so the 1 to 5 order is Luminar's label order,
-  not an observation.
-- `edit.tools` is never sent. The catalog has no tool list: `img_history_states.data_wide_ch` is
-  empty and the edit instructions live in the `.arc`/`.tid` sidecar files.
+**Current history state's guid.** `image_history_state_proxy` (`_image_id_int_64`, `_state_id_int_64`,
+`current`) links an image to its history states; the row with `current = 1` is the current one
+(the highest proxy `_id_int_64` wins if there were ever two). `img_history_states._id_int_64 =
+_state_id_int_64` gives the state, and **`img_history_states.guid_wide_ch`** is the state's guid
+(visible with `luminar-sync -dump-schema`). `img_history_states.data_wide_ch` is empty and
+`name_wide_ch` holds no step names.
 
-Only images with something set are sent. Trashed images are not sent and do not count against
-completeness. `complete` is `true` only when every non-trashed image resolved to a node UUID (the
-same chain the edges use); otherwise it is `false` and the server only upserts, never removing an
-annotation. A catalog over the server's 50 000-item cap is sent as incomplete chunks. The response
-counts (`applied`, `skippedUnknownNode`, `skippedInvalid`, `removed`) land in the run summary; a
-`400` or `413` is logged and counted as an error, and a `404`/`405` (a server without the endpoint)
-is skipped quietly. Moving the catalog file changes its key, so the server treats it as a new
-catalog.
+**Edit steps.** The steps live in the JSON file `History/<guid>` in the folder holding the catalog
+file. `layers_array[].edits_array[].tool_name` is read in document order; `edit.tools` is the
+distinct names in order of first appearance, at most 50 names of 64 characters (the server's
+limits). Observed names include `AIEnhanceAdjustmentLayer`, `AIStructureEffect`, `DenoiseAIRaw`,
+`DefaultEffectsRAW` and `WaterAIEffect`. A missing or unparsable file (or a guid that is not a
+plain file name) is an edit with `tools: []`, never a failure. Only images with an edit date read a
+history file.
+
+Unverified: `marker` 0/1/2 occur in the verified catalog (181/232/582 of 995); 1 = pick and 2 =
+reject comes from the conditions stored in `smart_filters`.
+
+**Which images go in.** Candidates are non-trashed images with a rating above 0, a pick or reject, or
+an edit date. Other images are neither resolved (no hashing is spent on them) nor sent, and a trashed
+image is not sent either (a complete snapshot removes its annotation). Each candidate resolves
+through the same chain as the edges (`buildNodeResolver`: `queue.db`, the optional node-index file,
+then BLAKE3 through `check-content`).
+
+**`complete`.** `true` only when every candidate resolved, so a pass cut short by the content-hash
+budget (`nodeindex.DefaultHashBudget`), a failed lookup or the pass timeout sends `complete: false`
+and the server only upserts. A candidate that is simply not on the server also keeps `complete`
+false (the agent cannot tell that from a budget cut); removals then wait until it is. The
+tray keeps the resolutions of finished passes (`luminar.ResolvedCache`, keyed on path, size and
+mtime), so the next pass spends its budget on the images the previous pass missed; the CLI is one
+shot and starts afresh. A pass cut by the timeout still posts what it resolved, as `complete: false`.
+
+**Batching.** Up to 50 000 items go in one request. More go in batches of at most 50 000, all with
+`complete: false`, and the log says removals are skipped for this catalog.
+
+The response counts (`applied`, `skippedUnknownNode`, `skippedInvalid`, `removed`) land in the run
+summary; a `400` or `413` is logged and counted as an error, and a `404`/`405` (a server without the
+endpoint) is skipped quietly. `-dry-run` logs and prints the counts (candidates with a rating, pick,
+reject, edit; resolved and unresolved) and posts nothing. Moving the catalog file changes its key, so
+the server treats it as a new catalog.
+
+`SchemaMappingVersion` is `neo-db155.2` since the query gained the history guid.

@@ -38,6 +38,7 @@ func runLuminarSyncCmd(args []string) int {
 	queryFile := fs.String("query-file", "", "path to a SQL file overriding the built-in catalog row-extraction query -- CLI-only, deliberately not config-driven (see docs/luminar-catalog.md)")
 	derivativeSuffixes := fs.String("derivative-suffixes", "", "comma-separated derivative-filename suffixes overriding the built-in default (_upscale,_panorama); empty means use the default, not match nothing -- CLI-only, deliberately not config-driven")
 	dryRun := fs.Bool("dry-run", false, "resolve and log what would be emitted without posting any edge (content-hash lookup still asks the server when server.apiKey is configured)")
+	noAnnotations := fs.Bool("no-annotations", false, "skip the catalog snapshot (ratings, picks, rejects and edit steps) and sync only the derivative edges")
 	dumpSchema := fs.Bool("dump-schema", false, "print the catalog's sqlite_master schema and exit, instead of syncing")
 	timeout := fs.Duration("timeout", 30*time.Second, "overall command timeout")
 	if err := fs.Parse(args); err != nil {
@@ -196,6 +197,7 @@ func runLuminarSyncCmd(args []string) int {
 		Query:              query,
 		DerivativeSuffixes: suffixes,
 		DryRun:             *dryRun,
+		NoAnnotations:      *noAnnotations,
 	}
 
 	stats, err := syncer.Sync(ctx)
@@ -204,11 +206,14 @@ func runLuminarSyncCmd(args []string) int {
 		stats.PairsFound, stats.Ambiguous, stats.NoSourceInCatalog, stats.PathUnresolvable,
 		stats.Emitted, stats.SourceUnresolved, stats.EditUnresolved, stats.Errors,
 	)
-	fmt.Printf(
-		"luminar-sync: catalog snapshot: %d image(s), %d unresolved, %d annotated, complete=%t; server applied %d, skipped %d unknown node, %d invalid, removed %d\n",
-		stats.SnapshotImages, stats.SnapshotUnresolved, stats.SnapshotItems, stats.SnapshotComplete,
-		stats.SnapshotApplied, stats.SnapshotSkippedUnknownNode, stats.SnapshotSkippedInvalid, stats.SnapshotRemoved,
-	)
+	if !*noAnnotations {
+		fmt.Printf(
+			"luminar-sync: catalog snapshot: %d image(s) with annotations (%d rated, %d picked, %d rejected, %d edited), %d resolved, %d unresolved, %d item(s), complete=%t; server applied %d, skipped %d unknown node, %d invalid, removed %d\n",
+			stats.SnapshotImages, stats.SnapshotRated, stats.SnapshotPicks, stats.SnapshotRejects, stats.SnapshotEdited,
+			stats.SnapshotResolved, stats.SnapshotUnresolved, stats.SnapshotItems, stats.SnapshotComplete,
+			stats.SnapshotApplied, stats.SnapshotSkippedUnknownNode, stats.SnapshotSkippedInvalid, stats.SnapshotRemoved,
+		)
+	}
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "branchdam-agent luminar-sync: %v\n", err)
 		return 1
