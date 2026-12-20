@@ -301,6 +301,55 @@ func TestReingestOfTrashedContentStaysSkipped(t *testing.T) {
 	}
 }
 
+func TestOfflineReingestOfTrashedContentStaysSkipped(t *testing.T) {
+	const name, contents = "DSC0001.JPG", "trashed-reingest-bytes"
+	for _, conflict := range []string{"none", "local", "archive"} {
+		t.Run(conflict, func(t *testing.T) {
+			dir := t.TempDir()
+			cardRoot := filepath.Join(dir, "card")
+			localRoot, archiveRoot := filepath.Join(dir, "local"), filepath.Join(dir, "archive")
+			writeCard(t, cardRoot, map[string]string{name: contents})
+			client := &fakeCheckContentClient{checkFunc: trashedCheck}
+			store := openStoreT(t)
+			e := newOfflineTestEngine(t, client, archiveRoot, localRoot, "/storage/staging/agent-1", store)
+
+			keptName, localCount := name, 1
+			switch conflict {
+			case "local":
+				writeCard(t, localRoot, map[string]string{name: strings.Repeat("x", len(contents))})
+				keptName, localCount = "DSC0001_2.JPG", 2
+			case "archive":
+				writeCard(t, archiveRoot, map[string]string{name: "another master"})
+				writeCard(t, localRoot, map[string]string{"DSC0001_2.JPG": strings.Repeat("x", len(contents))})
+				keptName, localCount = "DSC0001_3.JPG", 2
+			}
+			keptPath := filepath.Join(localRoot, keptName)
+			for pass := 1; pass <= 3; pass++ {
+				res, err := e.IngestCardOffline(context.Background(), cardRoot)
+				if err != nil || len(res.Files) != 1 {
+					t.Fatalf("pass %d returned %d files, err=%v", pass, len(res.Files), err)
+				}
+				fr := res.Files[0]
+				if fr.Outcome() != OfflineOutcomeSkipped || !fr.TrashedOnServer || fr.SkipReason != "trashed on server" || fr.ExistingNodeUUID != trashedNode || fr.Queued {
+					t.Fatalf("pass %d result = %+v", pass, fr)
+				}
+				if fr.LocalPath != keptPath || fr.LocalVerify.Path != keptPath || !fr.LocalVerify.Verified {
+					t.Fatalf("pass %d: want verified copy at %s, got %+v", pass, keptPath, fr)
+				}
+			}
+			if entries, err := os.ReadDir(localRoot); err != nil || len(entries) != localCount {
+				t.Errorf("local directory has %d entries, want %d, err=%v", len(entries), localCount, err)
+			}
+			if data, err := os.ReadFile(keptPath); err != nil || string(data) != contents {
+				t.Errorf("kept copy = %q, err=%v", data, err)
+			}
+			if rows := allRows(t, store); len(rows) != 0 || len(client.calls) != 0 {
+				t.Errorf("got %d queue rows and %d registration calls, want neither", len(rows), len(client.calls))
+			}
+		})
+	}
+}
+
 // A queued sidecar of a master the server holds only in its trash is held
 // back with it, never uploaded alone.
 func TestDrainHoldsSidecarOfTrashedMaster(t *testing.T) {

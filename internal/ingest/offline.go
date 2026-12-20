@@ -14,6 +14,7 @@ import (
 
 	"github.com/s3ntin3l8/branchdam-agent/internal/branchdam"
 	"github.com/s3ntin3l8/branchdam-agent/internal/config"
+	"github.com/s3ntin3l8/branchdam-agent/internal/hashing"
 	"github.com/s3ntin3l8/branchdam-agent/internal/naming"
 	"github.com/s3ntin3l8/branchdam-agent/internal/phash"
 	"github.com/s3ntin3l8/branchdam-agent/internal/queue"
@@ -238,8 +239,9 @@ func (e *Engine) IngestCardOffline(ctx context.Context, cardRoot string) (Offlin
 //     step 3 with nothing to resume, which is correct: nothing was ever
 //     promised to branchDAM about this file, and no file sits at a final
 //     name for a later run to mistake for an ingested one.
-//     For a confirmed trashed match, place the verified copy at its final
-//     local name and return a skip before creating any queue row.
+//     For a confirmed trashed match, keep a verified copy locally and return
+//     a skip before creating any queue row. Reuse an occupied local name only
+//     if its copy verifies against the full hash of the temp copy.
 //  5. Mint NodeUUID, build both container paths and the NodeCreatedPayload,
 //     and INSERT the queue.db row. This commit is the durability boundary:
 //     once it returns, the file's identity and intent are permanent, and
@@ -337,7 +339,7 @@ func (e *Engine) ingestFileOffline(ctx context.Context, srcPath string, master *
 		knownSuffix = stemSuffix[stemKey]
 	}
 
-	resolution, err := e.resolveOfflineDestination(ctx, vars, srcPath, knownSuffix, archiveReachable)
+	resolution, occupied, err := e.resolveOfflineDestination(ctx, vars, srcPath, knownSuffix, archiveReachable)
 	if err != nil {
 		fr.Err = fmt.Errorf("resolve destination: %w", err)
 		return fr, self
@@ -430,12 +432,51 @@ func (e *Engine) ingestFileOffline(ctx context.Context, srcPath string, master *
 	}
 
 	if trashedUUID != "" {
-		if placeLocal() {
-			fr.Skipped = true
-			fr.SkipReason = trashedOnServerReason
-			fr.ExistingNodeUUID = trashedUUID
-			fr.TrashedOnServer = true
+		// The server has confirmed there is no archive work to queue. A
+		// read-back of a matching local copy lets us discard just our temp.
+		reused := false
+		remaining := hashBudget
+		for _, candidate := range occupied {
+			if remaining <= 0 {
+				break
+			}
+			path := filepath.Join(e.Ingest.LocalEditRoot, candidate.RelPath)
+			info, err := os.Lstat(path)
+			if err != nil || !info.Mode().IsRegular() || info.Size() != writeRes.SizeBytes {
+				continue
+			}
+			// A candidate from the suffix walk has only passed Lstat.
+			// Screen it using the in-flight fast hash before a full read.
+			if !candidate.AlreadyIngested {
+				remaining -= 3 * min(info.Size(), int64(hashing.FastHashSampleSize))
+				fastHash, err := fastHashFile(path, info.Size())
+				if err != nil || fastHash != writeRes.FastHash {
+					continue
+				}
+			}
+			// Allow a matching candidate of any size to finish verification.
+			remaining -= min(info.Size(), hashBudget)
+			verified, err := Verify(path, writeRes.FullHash, WithContext(ctx))
+			if err != nil || !verified.Verified || !e.verifyMethodAllowed(verified.Method) {
+				continue
+			}
+			fr.LocalPath, fr.LocalVerify = path, verified
+			if stemSuffix != nil {
+				stemSuffix[stemKey] = candidate.Suffix
+			}
+			if self != nil {
+				self.vars.destinationDir = filepath.Dir(candidate.RelPath)
+			}
+			reused = true
+			break
 		}
+		if !reused && !placeLocal() {
+			return fr, self
+		}
+		fr.Skipped = true
+		fr.SkipReason = trashedOnServerReason
+		fr.ExistingNodeUUID = trashedUUID
+		fr.TrashedOnServer = true
 		return fr, self
 	}
 
@@ -665,19 +706,23 @@ func (e *Engine) archiveReachable(ctx context.Context) bool {
 // ingest. It starts from ResolveDestination over the local edit root (the
 // root every offline copy is written to), then vets the answer with
 // offlineSlotUsable; if the slot isn't usable it walks the suffix space for
-// one that is. Nothing found at a candidate name is ever deleted -- an
-// occupied name is simply not used.
-func (e *Engine) resolveOfflineDestination(ctx context.Context, vars TemplateVars, srcPath, knownSuffix string, archiveReachable bool) (DestinationResolution, error) {
+// one that is. It also returns occupied local candidates for a confirmed
+// trashed match to verify and reuse.
+func (e *Engine) resolveOfflineDestination(ctx context.Context, vars TemplateVars, srcPath, knownSuffix string, archiveReachable bool) (DestinationResolution, []DestinationResolution, error) {
 	tpl := e.Ingest.PathTemplate
 	res := ResolveDestination([]string{e.Ingest.LocalEditRoot}, tpl, vars, srcPath, knownSuffix)
 	ok, err := e.offlineSlotUsable(ctx, res, srcPath, archiveReachable)
 	if err != nil {
-		return DestinationResolution{}, err
+		return DestinationResolution{}, nil, err
 	}
 	if ok {
-		return res, nil
+		return res, nil, nil
 	}
 
+	var occupied []DestinationResolution
+	if res.AlreadyIngested {
+		occupied = append(occupied, res)
+	}
 	for counter := 1; counter <= maxCollisionSuffix; counter++ {
 		suffix := ""
 		if counter > 1 {
@@ -686,23 +731,25 @@ func (e *Engine) resolveOfflineDestination(ctx context.Context, vars TemplateVar
 		cv := vars
 		cv.OriginalName = SuffixedFilename(vars.OriginalName, suffix)
 		cand := DestinationResolution{RelPath: RenderPath(tpl, cv), Suffix: suffix}
-		// Anything already at the local name -- a regular file, a
-		// directory, a symlink -- makes it unusable; only "nothing there"
-		// is a candidate.
-		if _, err := os.Lstat(filepath.Join(e.Ingest.LocalEditRoot, cand.RelPath)); err == nil {
+		// Only a vacant local name can be used for a fresh copy. Keep
+		// occupied regular files for the trashed-copy check.
+		if info, err := os.Lstat(filepath.Join(e.Ingest.LocalEditRoot, cand.RelPath)); err == nil {
+			if info.Mode().IsRegular() && (!res.AlreadyIngested || cand.RelPath != res.RelPath) {
+				occupied = append(occupied, cand)
+			}
 			continue
 		} else if !errors.Is(err, fs.ErrNotExist) {
-			return DestinationResolution{}, fmt.Errorf("stat local destination candidate: %w", err)
+			return DestinationResolution{}, nil, fmt.Errorf("stat local destination candidate: %w", err)
 		}
 		ok, err := e.offlineSlotUsable(ctx, cand, srcPath, archiveReachable)
 		if err != nil {
-			return DestinationResolution{}, err
+			return DestinationResolution{}, nil, err
 		}
 		if ok {
-			return cand, nil
+			return cand, occupied, nil
 		}
 	}
-	return DestinationResolution{}, fmt.Errorf("no free destination name for %s after %d suffixes", srcPath, maxCollisionSuffix)
+	return DestinationResolution{}, nil, fmt.Errorf("no free destination name for %s after %d suffixes", srcPath, maxCollisionSuffix)
 }
 
 // offlineSlotUsable vets one ResolveDestination answer for the offline path:
