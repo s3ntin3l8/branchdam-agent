@@ -628,3 +628,66 @@ assert.deepStrictEqual(integrationIssues(luminar({ Enabled: false }), settings),
 		t.Fatalf("node: %v\n%s", err, out)
 	}
 }
+
+// TestFormatSyncSummary runs app.js's shared formatSyncSummary under node for
+// both PascalCase LastSync payloads and camelCase syncActionResult payloads.
+func TestFormatSyncSummary(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not installed")
+	}
+	raw, err := os.ReadFile(filepath.Join("frontend", "dist", "app.js"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := strings.ReplaceAll(string(raw), "\r\n", "\n")
+	script := extractJSFunction(t, src, "formatSyncSummary") + `
+const assert = require("node:assert/strict");
+
+// Full Luminar live summary (PascalCase LastSync shape).
+assert.strictEqual(
+  formatSyncSummary({
+    Emitted: 1,
+    AnnotationsSent: 466,
+    AnnotationsRated: 1,
+    AnnotationsPicks: 232,
+    AnnotationsRejects: 233,
+    AnnotationsEdited: 24,
+    AnnotationsUnresolved: 12,
+  }),
+  "1 link, 466 ratings and flags sent (1 rated, 232 picks, 233 rejects, 24 edited), 12 not on the server",
+);
+
+// Same summary from "Sync now" (camelCase syncActionResult shape), zero links.
+assert.strictEqual(
+  formatSyncSummary({
+    emitted: 0,
+    annotationsSent: 10,
+    annotationsPicks: 1,
+    annotationsRejects: 1,
+  }),
+  "0 links, 10 ratings and flags sent (1 pick, 1 reject)",
+);
+
+// Dry run phrasing and suffix.
+assert.strictEqual(
+  formatSyncSummary({
+    DryRun: true,
+    Emitted: 2,
+    AnnotationsSent: 5,
+    AnnotationsRated: 5,
+    AnnotationsUnresolved: 1,
+  }),
+  "would link 2, would send 5 ratings and flags (5 rated), 1 not on the server (dry run)",
+);
+
+// Resolve / Apple Photos (no annotation fields): links only.
+assert.strictEqual(formatSyncSummary({ Emitted: 0 }), "0 links");
+assert.strictEqual(formatSyncSummary({ Emitted: 1 }), "1 link");
+assert.strictEqual(formatSyncSummary({ Emitted: 3 }), "3 links");
+assert.strictEqual(formatSyncSummary({ dryRun: true, emitted: 1 }), "would link 1 (dry run)");
+`
+	if out, err := nodeScriptCmd(t, node, script).CombinedOutput(); err != nil {
+		t.Fatalf("node: %v\n%s", err, out)
+	}
+}

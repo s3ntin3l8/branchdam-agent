@@ -495,11 +495,18 @@ func (s *luminarSyncer) Sync(ctx context.Context) (tray.SyncSummary, error) {
 
 	stats, err := syncer.Sync(ctx)
 	summary := tray.SyncSummary{
-		DryRun:     s.dryRun,
-		PairsFound: stats.PairsFound,
-		Emitted:    stats.Emitted,
-		Skipped:    stats.SourceUnresolved + stats.EditUnresolved,
-		Errors:     stats.Errors,
+		DryRun:                s.dryRun,
+		PairsFound:            stats.PairsFound,
+		Emitted:               stats.Emitted,
+		Skipped:               stats.SourceUnresolved + stats.EditUnresolved,
+		Errors:                stats.Errors,
+		AnnotationsSent:       stats.SnapshotItems,
+		AnnotationsRated:      stats.SnapshotRated,
+		AnnotationsPicks:      stats.SnapshotPicks,
+		AnnotationsRejects:    stats.SnapshotRejects,
+		AnnotationsEdited:     stats.SnapshotEdited,
+		AnnotationsUnresolved: stats.SnapshotUnresolved,
+		AnnotationsSkipped:    stats.SnapshotSkippedUnknownNode + stats.SnapshotSkippedInvalid,
 	}
 	return summary, err
 }

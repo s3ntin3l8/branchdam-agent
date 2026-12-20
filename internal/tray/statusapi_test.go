@@ -835,6 +835,64 @@ func TestHandleActionSyncPassesID(t *testing.T) {
 	}
 }
 
+func TestNewSyncActionResultAnnotations(t *testing.T) {
+	keys := []string{
+		"annotationsSent",
+		"annotationsRated",
+		"annotationsPicks",
+		"annotationsRejects",
+		"annotationsEdited",
+		"annotationsUnresolved",
+		"annotationsSkipped",
+	}
+
+	zeroRaw, err := json.Marshal(newSyncActionResult(SyncSummary{Emitted: 1}, true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var zeroMap map[string]any
+	if err := json.Unmarshal(zeroRaw, &zeroMap); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range keys {
+		if _, ok := zeroMap[k]; ok {
+			t.Errorf("zero summary included JSON key %q: %s", k, zeroRaw)
+		}
+	}
+
+	fullRaw, err := json.Marshal(newSyncActionResult(SyncSummary{
+		Emitted:               1,
+		AnnotationsSent:       466,
+		AnnotationsRated:      1,
+		AnnotationsPicks:      232,
+		AnnotationsRejects:    233,
+		AnnotationsEdited:     24,
+		AnnotationsUnresolved: 12,
+		AnnotationsSkipped:    3,
+	}, true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fullMap map[string]any
+	if err := json.Unmarshal(fullRaw, &fullMap); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]float64{
+		"annotationsSent":       466,
+		"annotationsRated":      1,
+		"annotationsPicks":      232,
+		"annotationsRejects":    233,
+		"annotationsEdited":     24,
+		"annotationsUnresolved": 12,
+		"annotationsSkipped":    3,
+	}
+	for k, w := range want {
+		if got, ok := fullMap[k]; !ok || got != w {
+			t.Errorf("key %q = %v (present=%v), want %v", k, got, ok, w)
+		}
+	}
+}
+
 func TestHandleActionHookInstallPassesID(t *testing.T) {
 	actions := &spyActions{hookState: HookState{Installed: true}}
 	s := &StatusServer{Addr: "127.0.0.1:38080", Token: "tok", Actions: actions}

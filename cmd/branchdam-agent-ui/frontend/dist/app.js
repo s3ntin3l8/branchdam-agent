@@ -980,6 +980,39 @@ function actionButtonRow(id, detailHtml, buttons, hideLabel) {
   return row;
 }
 
+// formatSyncSummary formats a sync pass summary for both the Integrations
+// status row (PascalCase SyncSummary) and the "Sync now" action result
+// (camelCase syncActionResult) so the two surfaces never drift apart.
+function formatSyncSummary(s) {
+  const dryRun = Boolean(s.DryRun ?? s.dryRun);
+  const emitted = s.Emitted ?? s.emitted ?? 0;
+  const sent = s.AnnotationsSent ?? s.annotationsSent ?? 0;
+  const rated = s.AnnotationsRated ?? s.annotationsRated ?? 0;
+  const picks = s.AnnotationsPicks ?? s.annotationsPicks ?? 0;
+  const rejects = s.AnnotationsRejects ?? s.annotationsRejects ?? 0;
+  const edited = s.AnnotationsEdited ?? s.annotationsEdited ?? 0;
+  const unresolved = s.AnnotationsUnresolved ?? s.annotationsUnresolved ?? 0;
+
+  const parts = [
+    dryRun ? `would link ${emitted}` : `${emitted} ${emitted === 1 ? "link" : "links"}`,
+  ];
+  if (sent > 0 || rated > 0 || picks > 0 || rejects > 0 || edited > 0) {
+    const breakdown = [];
+    if (rated > 0) breakdown.push(`${rated} rated`);
+    if (picks > 0) breakdown.push(`${picks} ${picks === 1 ? "pick" : "picks"}`);
+    if (rejects > 0) breakdown.push(`${rejects} ${rejects === 1 ? "reject" : "rejects"}`);
+    if (edited > 0) breakdown.push(`${edited} edited`);
+    const ann = dryRun
+      ? `would send ${sent} ratings and flags`
+      : `${sent} ratings and flags sent`;
+    parts.push(breakdown.length ? `${ann} (${breakdown.join(", ")})` : ann);
+  }
+  if (unresolved > 0) {
+    parts.push(`${unresolved} not on the server`);
+  }
+  return parts.join(", ") + (dryRun ? " (dry run)" : "");
+}
+
 // renderIntegrations renders live sync status plus a "Sync now" button per
 // Integrations() registry entry -- the config fields live in the Settings
 // section's renderIntegrationBlock instead. This window is now the ONLY
@@ -1005,8 +1038,8 @@ function renderIntegrations(status) {
     const label = i.Registered ? pill("registered", "ok") : pill("not configured", "neutral");
     let detail = "no sync run yet";
     if (sync) {
-      const emitted = `${fmtTime(sync.At) ?? ""} — emitted ${sync.Emitted ?? 0}${sync.DryRun ? " (dry run)" : ""}`;
-      detail = escapeHtml(emitted);
+      const summary = `${fmtTime(sync.At) ?? ""} — ${formatSyncSummary(sync)}`;
+      detail = escapeHtml(summary);
       if (sync.Err) detail += " — " + pill(sync.Err, "bad");
     } else {
       detail = escapeHtml(detail);
@@ -1052,7 +1085,7 @@ function renderIntegrations(status) {
               setFieldStatus(statusEl, result.err, "error");
               return;
             }
-            setFieldStatus(statusEl, `Emitted ${result.emitted ?? 0}`, "saved");
+            setFieldStatus(statusEl, formatSyncSummary(result), "saved");
             await poll(); // refresh this row (and everything else) from the new status immediately, rather than waiting up to POLL_INTERVAL_MS
           },
         },

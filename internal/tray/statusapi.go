@@ -806,34 +806,48 @@ type idActionRequest struct {
 }
 
 type syncActionResult struct {
-	Ran           bool      `json:"ran"`
-	At            time.Time `json:"at,omitempty"`
-	DryRun        bool      `json:"dryRun,omitempty"`
-	PairsFound    int       `json:"pairsFound,omitempty"`
-	Emitted       int       `json:"emitted,omitempty"`
-	Skipped       int       `json:"skipped,omitempty"`
-	Errors        int       `json:"errors,omitempty"`
-	VirtualNodes  int       `json:"virtualNodes,omitempty"`
-	EdgesAttached int       `json:"edgesAttached,omitempty"`
-	Removed       int       `json:"removed,omitempty"`
-	FileMissing   int       `json:"fileMissing,omitempty"`
-	Err           string    `json:"err,omitempty"`
+	Ran                   bool      `json:"ran"`
+	At                    time.Time `json:"at,omitempty"`
+	DryRun                bool      `json:"dryRun,omitempty"`
+	PairsFound            int       `json:"pairsFound,omitempty"`
+	Emitted               int       `json:"emitted,omitempty"`
+	Skipped               int       `json:"skipped,omitempty"`
+	Errors                int       `json:"errors,omitempty"`
+	VirtualNodes          int       `json:"virtualNodes,omitempty"`
+	EdgesAttached         int       `json:"edgesAttached,omitempty"`
+	Removed               int       `json:"removed,omitempty"`
+	FileMissing           int       `json:"fileMissing,omitempty"`
+	AnnotationsSent       int       `json:"annotationsSent,omitempty"`
+	AnnotationsRated      int       `json:"annotationsRated,omitempty"`
+	AnnotationsPicks      int       `json:"annotationsPicks,omitempty"`
+	AnnotationsRejects    int       `json:"annotationsRejects,omitempty"`
+	AnnotationsEdited     int       `json:"annotationsEdited,omitempty"`
+	AnnotationsUnresolved int       `json:"annotationsUnresolved,omitempty"`
+	AnnotationsSkipped    int       `json:"annotationsSkipped,omitempty"`
+	Err                   string    `json:"err,omitempty"`
 }
 
 func newSyncActionResult(sum SyncSummary, ran bool) syncActionResult {
 	return syncActionResult{
-		Ran:           ran,
-		At:            sum.At,
-		DryRun:        sum.DryRun,
-		PairsFound:    sum.PairsFound,
-		Emitted:       sum.Emitted,
-		Skipped:       sum.Skipped,
-		Errors:        sum.Errors,
-		VirtualNodes:  sum.VirtualNodes,
-		EdgesAttached: sum.EdgesAttached,
-		Removed:       sum.Removed,
-		FileMissing:   sum.FileMissing,
-		Err:           errString(sum.Err),
+		Ran:                   ran,
+		At:                    sum.At,
+		DryRun:                sum.DryRun,
+		PairsFound:            sum.PairsFound,
+		Emitted:               sum.Emitted,
+		Skipped:               sum.Skipped,
+		Errors:                sum.Errors,
+		VirtualNodes:          sum.VirtualNodes,
+		EdgesAttached:         sum.EdgesAttached,
+		Removed:               sum.Removed,
+		FileMissing:           sum.FileMissing,
+		AnnotationsSent:       sum.AnnotationsSent,
+		AnnotationsRated:      sum.AnnotationsRated,
+		AnnotationsPicks:      sum.AnnotationsPicks,
+		AnnotationsRejects:    sum.AnnotationsRejects,
+		AnnotationsEdited:     sum.AnnotationsEdited,
+		AnnotationsUnresolved: sum.AnnotationsUnresolved,
+		AnnotationsSkipped:    sum.AnnotationsSkipped,
+		Err:                   errString(sum.Err),
 	}
 }
 
