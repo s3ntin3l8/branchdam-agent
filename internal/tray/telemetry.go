@@ -107,11 +107,13 @@ func (r *Runner) SetTelemetry(sender TelemetrySender, agentID, clientVersion str
 // ingest.localEditRoot's volume capacity (total/free/used) and, once a
 // prune pass has run this session, that pass's reclaimed bytes, duration
 // and pruned-mirror count. ran=false covers "no server configured" (no
-// sender), "paused", "config incomplete", and "a pass already in flight".
-// Skip reasons (apart from an already in-flight pass) are logged once per
-// state change at INFO. When localEditRoot is empty, the snapshot is still
-// sent with MountPath "" and zero capacity without calling
-// scratchUsageSnapshot (the server treats zero capacity as "no verdict").
+// sender), "paused", "config incomplete" (missing server.apiKey,
+// server.baseUrl, or agentId, or an unspecified missing-fields list), and
+// "a pass already in flight". Ingest-side gaps such as an empty
+// ingest.localEditRoot do not block telemetry: the snapshot is still sent
+// with MountPath "" and zero capacity without calling scratchUsageSnapshot
+// (the server treats zero capacity as "no verdict"). Skip reasons (apart
+// from an already in-flight pass) are logged once per state change at INFO.
 // Every non-in-flight attempt is recorded in Status().Telemetry. A send
 // failure is returned (and logged by the caller's loop) but never retried
 // here: the next tick sends a fresher snapshot anyway.
@@ -135,7 +137,7 @@ func (r *Runner) TriggerTelemetry(ctx context.Context) (ran bool, err error) {
 		r.recordTelemetrySkip("paused")
 		return false, nil
 	}
-	if r.ConfigIncomplete() {
+	if r.serverConfigIncomplete() {
 		r.recordTelemetrySkip("config incomplete")
 		return false, nil
 	}
@@ -195,6 +197,31 @@ func (r *Runner) TriggerTelemetry(ctx context.Context) (ran bool, err error) {
 	}
 	r.recordTelemetryResult(nil)
 	return true, nil
+}
+
+// serverConfigIncomplete reports whether ConfigIncomplete is set because
+// of a missing server-side field (server.apiKey, server.baseUrl, or
+// agentId) or with an unspecified missing-fields list. Telemetry only
+// needs those fields to POST to the server; ingest-side gaps such as an
+// empty ingest.localEditRoot still leave ConfigIncomplete true (gating
+// ingest/drain/prune), but must not stop telemetry from reporting the
+// workstation with zero scratch capacity.
+func (r *Runner) serverConfigIncomplete() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !r.configIncomplete {
+		return false
+	}
+	if len(r.missingFields) == 0 {
+		return true
+	}
+	for _, f := range r.missingFields {
+		switch f {
+		case "server.apiKey", "server.baseUrl", "agentId":
+			return true
+		}
+	}
+	return false
 }
 
 // scratchUsagePollInterval is how often WaitScratchUsage looks for the

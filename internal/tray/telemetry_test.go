@@ -107,6 +107,24 @@ func TestTriggerTelemetryRespectsGates(t *testing.T) {
 			t.Errorf("sent with incomplete config (ran=%v, sent=%d)", ran, len(sender.sent))
 		}
 	})
+	t.Run("config incomplete with mixed server and ingest fields", func(t *testing.T) {
+		r := NewRunner(&fakeIngester{}, nil, "")
+		sender := &fakeTelemetrySender{}
+		r.SetTelemetry(sender, "a", "v")
+		r.SetConfigIncomplete(true, []string{"ingest.localEditRoot", "agentId"})
+		if ran, _ := r.TriggerTelemetry(context.Background()); ran || len(sender.sent) != 0 {
+			t.Errorf("sent with missing agentId (ran=%v, sent=%d)", ran, len(sender.sent))
+		}
+	})
+	t.Run("config incomplete with empty missing list", func(t *testing.T) {
+		r := NewRunner(&fakeIngester{}, nil, "")
+		sender := &fakeTelemetrySender{}
+		r.SetTelemetry(sender, "a", "v")
+		r.SetConfigIncomplete(true, nil)
+		if ran, _ := r.TriggerTelemetry(context.Background()); ran || len(sender.sent) != 0 {
+			t.Errorf("sent with unspecified missing fields (ran=%v, sent=%d)", ran, len(sender.sent))
+		}
+	})
 	t.Run("no sender", func(t *testing.T) {
 		r := NewRunner(&fakeIngester{}, nil, t.TempDir())
 		if ran, err := r.TriggerTelemetry(context.Background()); ran || err != nil {
@@ -250,6 +268,7 @@ func TestTriggerTelemetrySendsWithoutWorkingCopy(t *testing.T) {
 	r := NewRunner(&fakeIngester{}, nil, "")
 	sender := &fakeTelemetrySender{}
 	r.SetTelemetry(sender, "agent-no-scratch", "1.2.3")
+	r.SetConfigIncomplete(true, []string{"ingest.localEditRoot"})
 
 	ran, err := r.TriggerTelemetry(context.Background())
 	if !ran || err != nil {
