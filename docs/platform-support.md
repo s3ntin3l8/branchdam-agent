@@ -361,7 +361,7 @@ The window always opens on the Server panel, with no persistence of the last-vie
 reopens -- simpler, and it keeps steering a first-run operator back to setup rather than wherever
 they last clicked (an explicit operator decision, not a default nobody considered). Settings-before-
 status ordering *within* a panel is still enforced, just per-panel now instead of globally:
-`TestCategoryPanelsGroupSettingsWithTheirStatus` (`cmd/branchdam-agent-ui/app_test.go`) is the
+`TestCategoryPanelsGroupSettingsWithTheirStatus` (`cmd/branchdam-agent-ui/app_window_test.go`) is the
 nav-era successor to the original two-zone ordering test, whose whole premise (one global
 settings-then-status split) stopped applying once settings and status paired up by category.
 `TestNavItemsAndPanelsCorrespond` and `TestExactlyOneDefaultPanel` guard the nav/panel wiring and the
@@ -378,7 +378,7 @@ loaded at -- e.g. after a `branchdam://` pairing handled by the tray -- via `not
 in `poll()`, which skips while a settings action is in flight or within 15 seconds of the
 operator's last interaction with a settings field, so it can never overwrite an edit in progress. Every settings container's `id` ends
 `-config` for exactly this reason -- `TestStatusPollNeverRebuildsSettingsContainers`
-(`cmd/branchdam-agent-ui/app_test.go`) mechanically asserts `render(view)`'s own function body
+(`cmd/branchdam-agent-ui/app_status_test.go`) mechanically asserts `render(view)`'s own function body
 never mentions a `-config` id or calls `renderSettingsForm`. Breaking this would silently wipe out
 whatever an operator is mid-typing on the next poll tick, with no error and no crash -- the reason
 this is pinned by a test rather than left to code review alone.
