@@ -6,7 +6,6 @@
     "cmd/branchdam-agent-ui/frontend/dist/app.js": 2936,
     "cmd/branchdam-agent/settings_test.go": 1749,
     "internal/ingest/offline_test.go": 1520,
-    "internal/tray/statusapi_test.go": 1315,
     "internal/tray/tray.go": 1728,
     "internal/tray/tray_test.go": 3363
   }
