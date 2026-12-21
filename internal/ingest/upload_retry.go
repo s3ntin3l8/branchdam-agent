@@ -127,17 +127,17 @@ func (e *Engine) serverReady(ctx context.Context) error {
 // bound every retry of this file, not just one wait. resume is false when
 // the budget ran out (the caller latches). A non-nil error means cancel or
 // pause: the caller holds this file and does not latch the pass.
-func (e *Engine) waitToResumeUpload(ctx context.Context, path string, waited, backoff time.Duration) (bool, error, time.Duration, time.Duration) {
+func (e *Engine) waitToResumeUpload(ctx context.Context, path string, waited, backoff time.Duration) (bool, time.Duration, time.Duration, error) {
 	if backoff <= 0 {
 		backoff = uploadRetryInitial
 	}
 	slog.Info("server unavailable, waiting to resume upload", "path", path)
 	for {
 		if err := e.retryStop(ctx); err != nil {
-			return false, err, waited, backoff
+			return false, waited, backoff, err
 		}
 		if waited >= uploadRetryBudget {
-			return false, nil, waited, backoff
+			return false, waited, backoff, nil
 		}
 		step := backoff
 		if step > uploadRetryMaxWait {
@@ -147,7 +147,7 @@ func (e *Engine) waitToResumeUpload(ctx context.Context, path string, waited, ba
 			step = remain
 		}
 		if err := e.sleepUploadRetry(ctx, step); err != nil {
-			return false, err, waited, backoff
+			return false, waited, backoff, err
 		}
 		waited += step
 		if backoff < uploadRetryMaxWait {
@@ -160,7 +160,7 @@ func (e *Engine) waitToResumeUpload(ctx context.Context, path string, waited, ba
 			continue
 		}
 		slog.Info("server available, resuming upload", "path", path)
-		return true, nil, waited, backoff
+		return true, waited, backoff, nil
 	}
 }
 
@@ -183,7 +183,7 @@ func (e *Engine) uploadLocalCopyRetry(ctx context.Context, p string, w WriteResu
 		}
 		var resume bool
 		var waitErr error
-		resume, waitErr, waited, backoff = e.waitToResumeUpload(ctx, it.srcPath, waited, backoff)
+		resume, waited, backoff, waitErr = e.waitToResumeUpload(ctx, it.srcPath, waited, backoff)
 		if waitErr != nil {
 			return nil, err, waitErr
 		}
