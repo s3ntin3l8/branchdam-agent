@@ -1509,8 +1509,7 @@ function formatDetectedDrive(d) {
 
 // renderDetectedDrives updates the live removable-drive list under "Card
 // mount folders" without touching the settings form container itself.
-function renderDetectedDrives(status) {
-  const el = document.getElementById("detected-drives-list");
+function renderDetectedDrives(status, el = document.getElementById("detected-drives-list")) {
   if (!el) return;
   el.innerHTML = "";
   if (!status || !status.removableDriveDetection) {
@@ -1913,6 +1912,8 @@ function showCategory(panelId) {
   // own contents, so this doesn't reopen the door
   // TestCategorySwitchingNeverRerenders exists to keep shut.
   renderSetupBanner(lastStatus);
+  // Opening Storage refreshes the live #detected-drives-list (only that
+  // div is updated by poll(), never the settings form container itself).
   if (panelId === "panel-storage") poll();
 }
 
@@ -2037,7 +2038,7 @@ const STORAGE_NAMING_FIELDS = [
     kind: "folderList",
     get: (sv) => sv.CardRoots ?? [],
     emptyNote: (sv) => cardMountEmptyNote(sv.Platform),
-    note: "The folder where the OS mounts cards: /Volumes on macOS; /media/<you> or /run/media/<you> on Linux. Pick the folder that contains the card, not the card itself. On Windows this can stay empty, because removable drives are detected without it. A card reader that shows up as a local disk is not detected automatically (and a bare drive letter has no parent folder). Mount it in a folder and add that folder, or use Import from folder….",
+    note: "The folder where the OS mounts cards: /Volumes on macOS; /media/<you> or /run/media/<you> on Linux. Pick the folder that contains the card, not the card itself. On Windows this can stay empty, because removable drives are detected without it. A card reader that shows up as a local disk is not detected automatically (and a bare drive letter has no parent folder). Mount it in a folder and add that folder, or use Import from folder…",
   },
   {
     key: "ingest.allowedExtensions",
@@ -2984,12 +2985,13 @@ function renderFolderListField(f, sv) {
   }
 
   render();
+  if (f.note) wrap.appendChild(fieldNote(f.note));
   if (f.key === "ingest.cardRoots") {
     const detected = document.createElement("div");
     detected.id = "detected-drives-list";
     detected.className = "field-detected-drives";
     wrap.appendChild(detected);
-    renderDetectedDrives(lastStatus);
+    renderDetectedDrives(lastStatus, detected);
   }
   return wrap;
 }

@@ -446,7 +446,7 @@ immediate subdirectory of it counts as a card volume. A newly created starter co
 platform: `["/Volumes"]` on macOS, `["/media/${USER}", "/run/media/${USER}"]` on Linux when `USER`
 is set (`[]` otherwise; the tray itself does not run on Linux), and `[]` on Windows, where removable
 drives are detected directly (you can see the currently detected drives under **Settings → Storage →
-Card mount folders** and on the Overview **Card detection** tile). On macOS, if an existing `config.yaml` has `ingest.cardRoots` absent
+Card mount folders**). On macOS, if an existing `config.yaml` has `ingest.cardRoots` absent
 or empty, the tray performs a one-time backfill to `["/Volumes"]` on startup (recorded in a
 `.card-roots-backfilled` marker file next to `config.yaml`, so clearing the list later in
 **Settings → Storage → Card mount folders** keeps auto-detection off). Because the detector starts

@@ -711,12 +711,14 @@ func TestWindowsRemovableDriveDetectionUI(t *testing.T) {
 function makeEl(tag) {
   return {
     tagName: tag.toUpperCase(),
+    id: "",
     className: "",
     textContent: "",
     innerHTML: "",
     hidden: false,
     children: [],
     appendChild(c) { this.children.push(c); return c; },
+    addEventListener() {},
   };
 }
 const detectedEl = makeEl("div");
@@ -725,8 +727,12 @@ const document = {
   getElementById: (id) => (id === "detected-drives-list" ? detectedEl : null),
 };
 const dot = (text) => ({ dot: text });
+const getApp = () => null;
+const saveSetting = () => {};
+const setFieldStatus = () => {};
+let lastStatus = null;
 `)
-	for _, fn := range []string{"cardDetectionMain", "cardMountEmptyNote", "formatDetectedDrive", "renderDetectedDrives"} {
+	for _, fn := range []string{"cardDetectionMain", "cardMountEmptyNote", "formatDetectedDrive", "renderDetectedDrives", "fieldNote", "renderFolderListField"} {
 		b.WriteString(extractJSFunction(t, src, fn))
 	}
 	b.WriteString(`
@@ -782,8 +788,45 @@ assert.deepStrictEqual(
   ul.children.map((li) => li.textContent),
   ["E:\\ (EOS_DIGITAL)", "F:\\"],
 );
+
+// renderFolderListField renders f.note and populates its detached
+// #detected-drives-list div immediately (even before attachment to document).
+document.getElementById = () => null;
+const noteText = "A card reader that shows up as a local disk is not detected automatically.";
+lastStatus = {
+  removableDriveDetection: true,
+  detectedRemovableDrives: [{ path: "E:\\", label: "EOS_DIGITAL" }],
+};
+const winWrap = renderFolderListField(
+  { key: "ingest.cardRoots", label: "Card mount folders", get: () => [], emptyNote: () => winNote, note: noteText },
+  {},
+);
+const renderedNote = winWrap.children.find((c) => c.className === "field-note");
+assert.ok(renderedNote, "expected f.note to be rendered by renderFolderListField");
+assert.strictEqual(renderedNote.textContent, noteText);
+const winDetached = winWrap.children.find((c) => c.id === "detected-drives-list");
+assert.ok(winDetached, "expected #detected-drives-list div");
+assert.strictEqual(winDetached.hidden, false);
+assert.ok(winDetached.children.some((c) => c.tagName === "UL"), "expected detached drive list populated on initial render");
+
+// On non-Windows the detached div starts hidden immediately.
+lastStatus = { removableDriveDetection: false, detectedRemovableDrives: [] };
+const macWrap = renderFolderListField(
+  { key: "ingest.cardRoots", label: "Card mount folders", get: () => [], emptyNote: () => "", note: noteText },
+  {},
+);
+const macDetached = macWrap.children.find((c) => c.id === "detected-drives-list");
+assert.ok(macDetached, "expected #detected-drives-list div");
+assert.strictEqual(macDetached.hidden, true);
+assert.strictEqual(macDetached.children.length, 0);
 `)
 	if out, err := nodeScriptCmd(t, node, b.String()).CombinedOutput(); err != nil {
 		t.Fatalf("node: %v\n%s", err, out)
+	}
+	if strings.Contains(src, "Import from folder….") {
+		t.Error("ingest.cardRoots note has a doubled period after ellipsis")
+	}
+	if !strings.Contains(src, "Import from folder…") {
+		t.Error("ingest.cardRoots note missing Import from folder… advice")
 	}
 }
