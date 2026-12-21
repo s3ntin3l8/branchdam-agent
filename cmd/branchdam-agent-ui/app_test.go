@@ -16,9 +16,10 @@ import (
 	"testing"
 	"time"
 
+	wailsruntime "github.com/wailsapp/wails/v2/pkg/runtime"
+
 	"github.com/s3ntin3l8/branchdam-agent/internal/config"
 	"github.com/s3ntin3l8/branchdam-agent/internal/sessiontoken"
-	wailsruntime "github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
 // withTempAgentDir points internal/agentlog (and therefore
@@ -468,10 +469,7 @@ func jsFunctionBody(t *testing.T, body, name string) string {
 // TestIntegrationBlockWritesSyncTimeoutKey's doc comment), so this pins
 // the routing in the source.
 func TestStoragePanelShowsOnlyFreeTextMappingsWithoutServerLocations(t *testing.T) {
-	src, err := os.ReadFile("frontend/dist/app.js")
-	if err != nil {
-		t.Fatal(err)
-	}
+	src := readFrontendJS(t)
 	body := strings.ReplaceAll(string(src), "\r\n", "\n")
 
 	use := jsFunctionBody(t, body, "useLocationPicker")
@@ -510,10 +508,7 @@ func TestStoragePanelShowsOnlyFreeTextMappingsWithoutServerLocations(t *testing.
 // (refreshCustomMappings), and the picker re-derives its selection after
 // the editor saves (refreshArchivePicker).
 func TestArchiveLocationPickerKeepsMappingEditorsInSync(t *testing.T) {
-	src, err := os.ReadFile("frontend/dist/app.js")
-	if err != nil {
-		t.Fatal(err)
-	}
+	src := readFrontendJS(t)
 	body := strings.ReplaceAll(string(src), "\r\n", "\n")
 
 	picker := jsFunctionBody(t, body, "renderArchiveLocationPicker")
@@ -551,10 +546,7 @@ func TestArchiveLocationPickerKeepsMappingEditorsInSync(t *testing.T) {
 // available); a jsdom-based manual smoke test exercising the actual
 // add/edit/save sequence is the real verification for this fix.
 func TestPathMappingFieldComparesReturnedAgainstPayload(t *testing.T) {
-	src, err := os.ReadFile("frontend/dist/app.js")
-	if err != nil {
-		t.Fatal(err)
-	}
+	src := readFrontendJS(t)
 	body := string(src)
 
 	if !strings.Contains(body, "JSON.stringify(returned) !== JSON.stringify(payload)") {
@@ -934,10 +926,7 @@ func TestStatusJSONRejectsInvalidJSONBody(t *testing.T) {
 // runs on this package's own windows/darwin-tagged test jobs, never on
 // the Linux required check.
 func TestIntegrationBlockWritesSyncTimeoutKey(t *testing.T) {
-	src, err := os.ReadFile("frontend/dist/app.js")
-	if err != nil {
-		t.Fatal(err)
-	}
+	src := readFrontendJS(t)
 	body := string(src)
 
 	if !strings.Contains(body, "Sync timeout") {
@@ -973,10 +962,7 @@ func TestIntegrationBlockWritesSyncTimeoutKey(t *testing.T) {
 // test asserting the Go struct field is non-empty would prove nothing
 // about what the JS actually does with it.
 func TestIntegrationBlockRendersFriendlyTitle(t *testing.T) {
-	src, err := os.ReadFile("frontend/dist/app.js")
-	if err != nil {
-		t.Fatal(err)
-	}
+	src := readFrontendJS(t)
 	body := string(src)
 
 	if !strings.Contains(body, "h3.textContent = iv.Title || iv.ID;") {
@@ -997,10 +983,7 @@ func TestIntegrationBlockRendersFriendlyTitle(t *testing.T) {
 // manual smoke test exercising the actual enable/disable/reject sequence
 // is the real verification for this behavior.
 func TestIntegrationBlockHidesDetailWhenDisabled(t *testing.T) {
-	src, err := os.ReadFile("frontend/dist/app.js")
-	if err != nil {
-		t.Fatal(err)
-	}
+	src := readFrontendJS(t)
 	body := string(src)
 
 	if !strings.Contains(body, `detail.className = "integration-detail"`) {
@@ -1206,10 +1189,7 @@ func TestExactlyOneDefaultPanel(t *testing.T) {
 // own extraction mechanism exactly, including failing loudly (not
 // vacuously) if either anchor goes missing.
 func TestCategorySwitchingNeverRerenders(t *testing.T) {
-	src, err := os.ReadFile("frontend/dist/app.js")
-	if err != nil {
-		t.Fatal(err)
-	}
+	src := readFrontendJS(t)
 	body := string(src)
 
 	start := strings.Index(body, "function showCategory(")
@@ -1260,10 +1240,7 @@ func TestInactivePanelsAreHiddenByCSS(t *testing.T) {
 // renderSettingsForm; loadSettings() -- which does both -- is called
 // exactly once, outside render()'s call graph, and must stay that way.
 func TestStatusPollNeverRebuildsSettingsContainers(t *testing.T) {
-	src, err := os.ReadFile("frontend/dist/app.js")
-	if err != nil {
-		t.Fatal(err)
-	}
+	src := readFrontendJS(t)
 	body := string(src)
 
 	start := strings.Index(body, "function render(view) {")
@@ -1296,10 +1273,7 @@ func TestStatusPollNeverRebuildsSettingsContainers(t *testing.T) {
 // touching a "-config" container or calling renderSettingsForm -- can
 // still consult it without violating that separation.
 func TestRenderIntegrationsConsultsEnabledByID(t *testing.T) {
-	src, err := os.ReadFile("frontend/dist/app.js")
-	if err != nil {
-		t.Fatal(err)
-	}
+	src := readFrontendJS(t)
 	body := string(src)
 
 	start := strings.Index(body, "function renderIntegrations(status) {")
@@ -1347,10 +1321,7 @@ func TestSetupBannerContainerIsNotASettingsContainer(t *testing.T) {
 // into the mid-typing wipe TestStatusPollNeverRebuildsSettingsContainers exists
 // to prevent.
 func TestStatusPollRefreshesSettingsOnlyThroughGuardedRevisionCheck(t *testing.T) {
-	src, err := os.ReadFile("frontend/dist/app.js")
-	if err != nil {
-		t.Fatal(err)
-	}
+	src := readFrontendJS(t)
 	body := string(src)
 
 	start := strings.Index(body, "function render(view) {")
@@ -1363,7 +1334,7 @@ func TestStatusPollRefreshesSettingsOnlyThroughGuardedRevisionCheck(t *testing.T
 	}
 
 	pollStart := strings.Index(body, "async function poll() {")
-	pollEnd := strings.Index(body[pollStart:], "\npoll();")
+	pollEnd := strings.Index(body[pollStart:], "\n}\n")
 	if pollStart == -1 || pollEnd == -1 {
 		t.Fatal("app.js: could not extract poll()")
 	}
@@ -1408,10 +1379,7 @@ func TestOverviewIsPollRenderedNotSettings(t *testing.T) {
 		}
 	}
 
-	src, err := os.ReadFile("frontend/dist/app.js")
-	if err != nil {
-		t.Fatal(err)
-	}
+	src := readFrontendJS(t)
 	body := string(src)
 
 	renderStart := strings.Index(body, "function render(view) {")
@@ -1447,10 +1415,7 @@ func TestOverviewIsPollRenderedNotSettings(t *testing.T) {
 // a platform-only failure a Linux/Windows dev session would never catch by
 // hand, which is exactly why it's pinned mechanically here instead.
 func TestPairingDoesNotUseWindowPrompt(t *testing.T) {
-	src, err := os.ReadFile("frontend/dist/app.js")
-	if err != nil {
-		t.Fatal(err)
-	}
+	src := readFrontendJS(t)
 	body := string(src)
 
 	if strings.Contains(body, "window.prompt(") {
@@ -1569,10 +1534,7 @@ func TestConfirmActionResponses(t *testing.T) {
 // missing), routes the destructive ones through the native confirmation
 // gate, and never re-implements the tray's pause or ingest logic itself.
 func TestWindowWiresTrayActions(t *testing.T) {
-	src, err := os.ReadFile("frontend/dist/app.js")
-	if err != nil {
-		t.Fatal(err)
-	}
+	src := readFrontendJS(t)
 	body := string(src)
 	for _, call := range []string{
 		"app.StartIngest(", "app.CancelIngest()", "app.TriggerDrain()", "app.TriggerPrune()",
@@ -1604,10 +1566,7 @@ func TestWindowWiresTrayActions(t *testing.T) {
 // ingest panel and the dashboard tile -- app.js is a committed artifact with
 // no JS test harness, so this is the mechanical check.
 func TestIngestRendersQueuedCount(t *testing.T) {
-	src, err := os.ReadFile("frontend/dist/app.js")
-	if err != nil {
-		t.Fatal(err)
-	}
+	src := readFrontendJS(t)
 	body := string(src)
 	for _, want := range []string{"last.queued", "li.queued", "queued for upload"} {
 		if !strings.Contains(body, want) {
@@ -1620,10 +1579,7 @@ func TestIngestRendersQueuedCount(t *testing.T) {
 // status field and its per-copy keys, and offers both answer buttons --
 // a renamed JSON field would otherwise leave the list silently empty.
 func TestWindowRendersDeletedCopies(t *testing.T) {
-	src, err := os.ReadFile("frontend/dist/app.js")
-	if err != nil {
-		t.Fatal(err)
-	}
+	src := readFrontendJS(t)
 	body := string(src)
 	for _, want := range []string{
 		"status.deletedCopies", "c.fileName", "c.localPath", "c.nodeUuid",
@@ -1648,10 +1604,7 @@ func TestWindowRendersDeletedCopies(t *testing.T) {
 // through confirmDestructive, which tray.confirmDestructive can switch
 // off) with the fresh effective hours in the message.
 func TestPruneEnableRequiresConfirmation(t *testing.T) {
-	src, err := os.ReadFile("frontend/dist/app.js")
-	if err != nil {
-		t.Fatal(err)
-	}
+	src := readFrontendJS(t)
 	// A Windows checkout (core.autocrlf) has CRLF line endings; the
 	// "\n}\n" function terminator below needs LF.
 	body := strings.ReplaceAll(string(src), "\r\n", "\n")
@@ -1712,10 +1665,7 @@ func TestPruneEnableRequiresConfirmation(t *testing.T) {
 // TestPruneEnableRequiresConfirmation this checks the source wiring, since
 // there is no JS test harness in this repo.
 func TestTextListTrimsBeforeSeen(t *testing.T) {
-	src, err := os.ReadFile("frontend/dist/app.js")
-	if err != nil {
-		t.Fatal(err)
-	}
+	src := readFrontendJS(t)
 	body := strings.ReplaceAll(string(src), "\r\n", "\n")
 
 	start := strings.Index(body, "function renderTextListField(")
@@ -1754,10 +1704,7 @@ func TestTextListTrimsBeforeSeen(t *testing.T) {
 // path mappings are NAS-only and skipped in upload mode, and the old
 // archive-folder note that read like a server setting is gone.
 func TestStorageArchiveMethodRadio(t *testing.T) {
-	src, err := os.ReadFile("frontend/dist/app.js")
-	if err != nil {
-		t.Fatal(err)
-	}
+	src := readFrontendJS(t)
 	body := string(src)
 
 	for _, want := range []string{

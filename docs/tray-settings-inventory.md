@@ -10,8 +10,8 @@ This is an **inventory** issue, not a code change. Each field below is a sub-tas
 tray systray menu item (`internal/tray/settingsmenu.go` /
 `integrationsmenu.go`). Issue #211 (Track 3d's slimming half) removed those
 menu items -- their config values now graduate into the Wails Settings
-window instead (`cmd/branchdam-agent-ui/frontend/dist/app.js`'s
-`FREE_TEXT_FIELDS`/`CHECKBOX_FIELDS`/`renderIntegrationBlock`), which reads
+window instead (`cmd/branchdam-agent-ui/frontend/dist/app-settings.js`'s
+`renderIntegrationBlock`), which reads
 the identical `SettingsView` fields and writes through the identical
 `SetBool`/`SetInt`/`SetString`/`SetIntegrationPath`/`SetIntegrationRewrites`
 methods this doc already tracks. The `SettingsView` field, `SettingsField`
@@ -47,7 +47,7 @@ from a single comma-separated text input to a real structured editor in
 the Wails window. `SettingsView.CardRoots []string` is new (there was no
 `SettingsView` field for it at all before this -- the comma-separated box's
 own placeholder used to read "current value not shown" for exactly that
-reason); `app.js`'s `renderFolderListField` renders it as a repeatable
+reason); `app-settings.js`'s `renderFolderListField` renders it as a repeatable
 single-folder picker (Wails has no multi-select directory dialog) and
 saves through the existing `SetStringSlice` array wire path, unchanged.
 `pathMappings` gained a parallel structured representation,
@@ -112,7 +112,7 @@ The issue body lists the graduation candidates in its acceptance-criteria checkl
 
 Every `config.yaml` key can be edited in the Settings window, except the deprecated `integrations.nodeIndexPath` (config-file-only fallback, allowlisted in the drift guard). `config.yaml` stays the source of truth and stays hand-editable (the Reload / Open config file actions are unchanged), so automation can still configure the agent.
 
-Issue #408 moved the last hand-edit-only keys into the window's **Advanced** panel (`ADVANCED_GROUPS` in `cmd/branchdam-agent-ui/frontend/dist/app.js`). Each key is exposed on `SettingsView` and saved through the existing setters. The validation runs in `cmd/branchdam-agent/settings.go`'s `validate*Change`, before `config.Patch`, so a rejected value never reaches the file:
+Issue #408 moved the last hand-edit-only keys into the window's **Advanced** panel (`ADVANCED_GROUPS` in `cmd/branchdam-agent-ui/frontend/dist/app-settings.js`). Each key is exposed on `SettingsView` and saved through the existing setters. The validation runs in `cmd/branchdam-agent/settings.go`'s `validate*Change`, before `config.Patch`, so a rejected value never reaches the file:
 
 | Key | Setter | Validation | Takes effect |
 |---|---|---|---|
