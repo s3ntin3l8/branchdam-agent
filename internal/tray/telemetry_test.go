@@ -1,9 +1,11 @@
 package tray
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"strings"
 	"sync"
 	"testing"
@@ -103,6 +105,24 @@ func TestTriggerTelemetryRespectsGates(t *testing.T) {
 		r.SetConfigIncomplete(true, []string{"server.apiKey"})
 		if ran, _ := r.TriggerTelemetry(context.Background()); ran || len(sender.sent) != 0 {
 			t.Errorf("sent with incomplete config (ran=%v, sent=%d)", ran, len(sender.sent))
+		}
+	})
+	t.Run("config incomplete with mixed server and ingest fields", func(t *testing.T) {
+		r := NewRunner(&fakeIngester{}, nil, "")
+		sender := &fakeTelemetrySender{}
+		r.SetTelemetry(sender, "a", "v")
+		r.SetConfigIncomplete(true, []string{"ingest.localEditRoot", "agentId"})
+		if ran, _ := r.TriggerTelemetry(context.Background()); ran || len(sender.sent) != 0 {
+			t.Errorf("sent with missing agentId (ran=%v, sent=%d)", ran, len(sender.sent))
+		}
+	})
+	t.Run("config incomplete with empty missing list", func(t *testing.T) {
+		r := NewRunner(&fakeIngester{}, nil, "")
+		sender := &fakeTelemetrySender{}
+		r.SetTelemetry(sender, "a", "v")
+		r.SetConfigIncomplete(true, nil)
+		if ran, _ := r.TriggerTelemetry(context.Background()); ran || len(sender.sent) != 0 {
+			t.Errorf("sent with unspecified missing fields (ran=%v, sent=%d)", ran, len(sender.sent))
 		}
 	})
 	t.Run("no sender", func(t *testing.T) {
@@ -237,4 +257,92 @@ func TestWaitScratchUsage(t *testing.T) {
 			t.Error("WaitScratchUsage = true with no localEditRoot")
 		}
 	})
+}
+
+func TestTriggerTelemetrySendsWithoutWorkingCopy(t *testing.T) {
+	var statCalls int
+	withDiskUsage(t, func(string) (uint64, uint64, error) {
+		statCalls++
+		return 300, 1000, nil
+	})
+	r := NewRunner(&fakeIngester{}, nil, "")
+	sender := &fakeTelemetrySender{}
+	r.SetTelemetry(sender, "agent-no-scratch", "1.2.3")
+	r.SetConfigIncomplete(true, []string{"ingest.localEditRoot"})
+
+	ran, err := r.TriggerTelemetry(context.Background())
+	if !ran || err != nil {
+		t.Fatalf("TriggerTelemetry = (%v, %v), want (true, nil)", ran, err)
+	}
+	if len(sender.sent) != 1 {
+		t.Fatalf("sent %d snapshots, want 1", len(sender.sent))
+	}
+	in := sender.sent[0]
+	if in.AgentID != "agent-no-scratch" {
+		t.Errorf("AgentID = %q, want %q", in.AgentID, "agent-no-scratch")
+	}
+	if in.ScratchStorage.MountPath != "" {
+		t.Errorf("MountPath = %q, want empty", in.ScratchStorage.MountPath)
+	}
+	if in.ScratchStorage.TotalBytes != 0 {
+		t.Errorf("TotalBytes = %d, want 0", in.ScratchStorage.TotalBytes)
+	}
+	if statCalls != 0 {
+		t.Errorf("diskUsage called %d times for empty scratch dir, want 0", statCalls)
+	}
+	st := r.Status(UpdateStatus{}).Telemetry
+	if st == nil || st.Outcome != "sent" || st.LastAttemptAt.IsZero() {
+		t.Errorf("Telemetry status = %+v, want sent with timestamp", st)
+	}
+}
+
+func TestTriggerTelemetryLogsSkipOncePerStateChange(t *testing.T) {
+	var buf bytes.Buffer
+	orig := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelInfo})))
+	t.Cleanup(func() { slog.SetDefault(orig) })
+
+	r := NewRunner(&fakeIngester{}, nil, "")
+	sender := &fakeTelemetrySender{}
+	r.SetTelemetry(sender, "agent-1", "1.2.3")
+
+	// Paused twice: logged once.
+	r.SetPaused(true)
+	_, _ = r.TriggerTelemetry(context.Background())
+	_, _ = r.TriggerTelemetry(context.Background())
+	if got := strings.Count(buf.String(), `reason=paused`); got != 1 {
+		t.Errorf("paused skip logged %d times, want 1; log:\n%s", got, buf.String())
+	}
+	if st := r.Status(UpdateStatus{}).Telemetry; st == nil || st.Outcome != "skipped" || st.Reason != "paused" {
+		t.Errorf("status after paused = %+v", st)
+	}
+
+	// State change to config incomplete, repeated: logged once.
+	r.SetPaused(false)
+	r.SetConfigIncomplete(true, []string{"server.apiKey"})
+	_, _ = r.TriggerTelemetry(context.Background())
+	_, _ = r.TriggerTelemetry(context.Background())
+	if got := strings.Count(buf.String(), `reason="config incomplete"`); got != 1 {
+		t.Errorf("config incomplete skip logged %d times, want 1; log:\n%s", got, buf.String())
+	}
+
+	// State change to no server configured, repeated: logged once.
+	r.SetConfigIncomplete(false, nil)
+	r.SetTelemetry(nil, "", "")
+	_, _ = r.TriggerTelemetry(context.Background())
+	_, _ = r.TriggerTelemetry(context.Background())
+	if got := strings.Count(buf.String(), `reason="no server configured"`); got != 1 {
+		t.Errorf("no server configured skip logged %d times, want 1; log:\n%s", got, buf.String())
+	}
+
+	// Successful send clears the skip state so a later pause logs again.
+	r.SetTelemetry(sender, "agent-1", "1.2.3")
+	if ran, err := r.TriggerTelemetry(context.Background()); !ran || err != nil {
+		t.Fatalf("TriggerTelemetry = (%v, %v), want (true, nil)", ran, err)
+	}
+	r.SetPaused(true)
+	_, _ = r.TriggerTelemetry(context.Background())
+	if got := strings.Count(buf.String(), `reason=paused`); got != 2 {
+		t.Errorf("paused skip after send logged %d times, want 2; log:\n%s", got, buf.String())
+	}
 }

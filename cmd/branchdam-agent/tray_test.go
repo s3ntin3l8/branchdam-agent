@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -17,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/s3ntin3l8/branchdam-agent/internal/agentlog"
 	"github.com/s3ntin3l8/branchdam-agent/internal/branchdam"
 	"github.com/s3ntin3l8/branchdam-agent/internal/config"
 	"github.com/s3ntin3l8/branchdam-agent/internal/tray"
@@ -127,6 +129,71 @@ func TestRunTrayCommandWiringCrossPlatform(t *testing.T) {
 	}
 	if stubTrayRunCalls.Load() != 1 {
 		t.Fatalf("trayRun calls = %d, want 1; startup failed before reaching tray wiring", stubTrayRunCalls.Load())
+	}
+}
+
+// TestRunTrayLogsAfterInit confirms that after runTrayCmd completes its
+// full startup path, slog.Info writes land in the configured agent.log.
+func TestRunTrayLogsAfterInit(t *testing.T) {
+	origDefault := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(origDefault) })
+
+	stubTrayDialog(t, nil)
+	const marker = "post-init tray logger check"
+	origTrayRun := trayRun
+	trayRun = func(
+		context.Context,
+		*tray.Runner,
+		tray.SelfUpdater,
+		tray.Settings,
+		func(context.Context, string, string) bool,
+		bool,
+		func(context.Context, string) (string, error),
+		func(context.Context, string, string),
+	) (tray.Outcome, error) {
+		slog.Info(marker)
+		return tray.Outcome{}, tray.ErrUnsupported
+	}
+	t.Cleanup(func() { trayRun = origTrayRun })
+
+	dir := t.TempDir()
+	archiveRoot := filepath.Join(dir, "archive")
+	localRoot := filepath.Join(dir, "local")
+	cfgPath := filepath.Join(dir, "config.yaml")
+	content := "" +
+		"server:\n" +
+		"  baseUrl: \"http://127.0.0.1:1\"\n" +
+		"  apiKey: \"0123456789abcdef0123456789abcdef\"\n" +
+		"agentId: \"test-agent\"\n" +
+		"ingest:\n" +
+		"  archiveRoot: " + strconv.Quote(archiveRoot) + "\n" +
+		"  localEditRoot: " + strconv.Quote(localRoot) + "\n" +
+		"pathMappings:\n" +
+		"  - workstationPath: " + strconv.Quote(archiveRoot) + "\n" +
+		"    containerPath: \"/storage/archive\"\n" +
+		"tray:\n" +
+		"  statusAddr: \"127.0.0.1:0\"\n" +
+		"selfUpdate:\n" +
+		"  enabled: false\n"
+	if err := os.WriteFile(cfgPath, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	_ = run([]string{"tray", "-config", cfgPath})
+
+	logPath, err := agentlog.Path()
+	if err != nil {
+		t.Fatalf("agentlog.Path: %v", err)
+	}
+	data, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatalf("read log file %q: %v", logPath, err)
+	}
+	if !strings.Contains(string(data), "tray started") {
+		t.Errorf("log file missing startup line; got:\n%s", data)
+	}
+	if !strings.Contains(string(data), marker) {
+		t.Errorf("log file missing post-init marker %q; got:\n%s", marker, data)
 	}
 }
 

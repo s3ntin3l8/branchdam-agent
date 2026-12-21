@@ -269,7 +269,10 @@ server's `507 STORAGE_FULL` answers directly. The handshake's `trashOnDeviceDele
 decoded for contract fidelity only; the agent does not act on it. `/api/status` and `/status.json`
 also carry `deletedCopies` (array, omitted when empty; each `nodeUuid`, `fileName`, `localPath`):
 local edit copies deleted on this workstation that the server has not been told about, waiting on
-the "Also trash on server?" answer or a retry.
+the "Also trash on server?" answer or a retry. `/api/status` and `/status.json` also carry
+`telemetry` (object, omitted before the first attempt: `lastAttemptAt`, `outcome`
+`sent`|`skipped`|`failed`, `reason`, `err`), the outcome of the most recent `TriggerTelemetry`
+attempt; it is additive and display-only.
 
 **A separate, authenticated `/api/*` surface exists alongside the plain JSON routes above**
 (`internal/tray/statusapi.go`), built for the native app UI (Track 3 of the distribution/UX plan):

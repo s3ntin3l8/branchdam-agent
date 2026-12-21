@@ -126,8 +126,25 @@ func Setup() (path string, closeFn func() error, err error) {
 	// or returns an error that should not block logging.
 	chmodOwnerOnly(path)
 
-	slog.SetDefault(slog.New(slog.NewTextHandler(io.MultiWriter(os.Stderr, f), nil)))
+	slog.SetDefault(slog.New(slog.NewTextHandler(logWriter{file: f, stderr: os.Stderr}, nil)))
 	return path, f.Close, nil
+}
+
+// logWriter writes every record to the durable log file and also best-effort
+// to stderr. Unlike io.MultiWriter(os.Stderr, f), a failing stderr (such as
+// the invalid/closed handle a -H windowsgui binary gets on Windows) never
+// aborts the write to the log file.
+type logWriter struct {
+	file   io.Writer
+	stderr io.Writer
+}
+
+func (w logWriter) Write(p []byte) (int, error) {
+	n, err := w.file.Write(p)
+	if w.stderr != nil {
+		_, _ = w.stderr.Write(p)
+	}
+	return n, err
 }
 
 // rotateIfLarge renames path to path+".1" (best-effort -- a failure here
