@@ -955,7 +955,7 @@ func TestInactivePanelsAreHiddenByCSS(t *testing.T) {
 // under Integrations status either, not just in its own settings detail
 // block. enabledByID is a module-level Map, not part of the once-only
 // settings snapshot, precisely so render(view) -- gated by
-// TestStatusPollNeverRebuildsSettingsContainers above against ever
+// TestStatusPollNeverRebuildsSettingsContainers in app_status_test.go against ever
 // touching a "-config" container or calling renderSettingsForm -- can
 // still consult it without violating that separation.
 func TestRenderIntegrationsConsultsEnabledByID(t *testing.T) {

@@ -1435,7 +1435,7 @@ function renderIntegrationBlock(iv) {
 // never from the 5s status poll (render(), below) -- or an operator's
 // mid-typing edit would be wiped out from under them. Every container id
 // this function writes into ends "-config"; TestStatusPollNeverRebuildsSettingsContainers
-// (app_test.go) pins that render()'s call graph never touches one.
+// (app_status_test.go) pins that render()'s call graph never touches one.
 function renderSettingsForm(sv) {
   refreshEnabledByID(sv);
 
