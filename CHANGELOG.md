@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.29.1](https://github.com/s3ntin3l8/branchdam-agent/compare/v1.29.0...v1.29.1) (2026-12-21)
+
+
+### Bug Fixes
+
+* **tray:** report the ratings, picks and rejects a Luminar sync sent, not only "emitted" edges ([3effcad](https://github.com/s3ntin3l8/branchdam-agent/commit/3effcad893ff04f4950846f1cc1b9964942c83f2))
+* **tray:** send telemetry without a working copy folder, and make skips and the Windows tray log visible ([85f74fe](https://github.com/s3ntin3l8/branchdam-agent/commit/85f74feb8a5df58080b63df9a102f269398505d2))
+* **ui:** explain Windows removable-drive detection and list detected drives ([f4961f7](https://github.com/s3ntin3l8/branchdam-agent/commit/f4961f71e098fc4421be2cf4c38eea579686a318))
+
 ## [1.29.0](https://github.com/s3ntin3l8/branchdam-agent/compare/v1.28.0...v1.29.0) (2026-12-20)
 
 
