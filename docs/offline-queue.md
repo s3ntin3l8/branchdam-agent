@@ -339,7 +339,7 @@ concurrent writers from two processes correct, just pointless double work. There
 file or exclusion mechanism -- this is a documentation note, not an enforced invariant.
 
 `Runner.TriggerDrain` and `Runner.TriggerPrune` use deliberately different locking (see their doc
-comments in `internal/tray/tray.go`): drain uses its own dedicated mutex, entirely independent of
+comments in `internal/tray/trigger.go`): drain uses its own dedicated mutex, entirely independent of
 the ingest/self-update gate, so a 5s drain tick is never dropped during an ingest and never blocks
 one either; prune shares that gate (via `TryLockIdle`) because it deletes from
 `ingest.localEditRoot` while an ingest can be writing into it -- a hazard that only exists once
