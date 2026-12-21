@@ -580,11 +580,12 @@ type IngestConfig struct {
 	UploadStream *bool `yaml:"uploadStream"`
 	// AllowedExtensions is the M5/#100 allowlist of file extensions a card
 	// walk ingests; the walk also unconditionally skips OS-metadata files
-	// (Thumbs.db, System Volume Information, any dotfile) regardless of
+	// and editing-app caches (Thumbs.db, System Volume Information, any
+	// dotfile, ON1 .on1 sidecars, Lightroom *.lrdata directories, a
+	// CaptureOne directory, and an ON1 *.on1 directory) regardless of
 	// what's here, but a non-empty AllowedExtensions narrows the set
-	// further. When empty (the default), the walk accepts every file the
-	// OS-metadata skip does not rule out -- preserving the pre-#100
-	// behavior of every existing config.
+	// further. When empty (the default), the walk accepts every file those
+	// skips do not rule out.
 	//
 	// Matching is case-insensitive: an operator can write "JPG" or "jpg"
 	// or "Jpg" in YAML, and a file's "IMG_0001.JPG" still matches.

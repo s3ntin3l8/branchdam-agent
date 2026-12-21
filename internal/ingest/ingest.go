@@ -279,8 +279,9 @@ func isLiveLifecycleState(state string) bool {
 // Issue #100: the walk applies two pre-filters before any per-file
 // pipeline (exiftool, DualWrite, EVENT_NODE_CREATED) runs:
 //
-//  1. by-name: Thumbs.db, System Volume Information, and any dotfile
-//     (basename starting with "."). Case-insensitive on the named files.
+//  1. by-name: Thumbs.db, System Volume Information, any dotfile
+//     (basename starting with "."), and editing-app caches (an ON1
+//     .on1 sidecar). Case-insensitive on the named files.
 //  2. by-extension: when Ingest.AllowedExtensions is non-empty, only
 //     files whose extension is in that list are ingested (case-
 //     insensitive, leading dot optional on either side). Files with
@@ -289,13 +290,15 @@ func isLiveLifecycleState(state string) bool {
 //     identify them.
 //
 // Filtered files appear in the result as FileResult{Skipped: true,
-// SkipReason: "OS metadata: ..."} so an operator running
-// `ingest --card <path>` and eyeballing res.Files can see what was
-// rejected and why. They do NOT become media_nodes rows and do NOT
-// trigger an exiftool subprocess.
+// SkipReason: "OS metadata: ..."} or SkipReason: "app cache: ...", so an
+// operator running `ingest --card <path>` and eyeballing res.Files can
+// see what was rejected and why. They do NOT become media_nodes rows and
+// do NOT trigger an exiftool subprocess.
 //
-// OS metadata directories (.Trashes, .Spotlight-V100, .fseventsd,
-// System Volume Information, $RECYCLE.BIN, any dot-directory -- see
+// OS-metadata directories (.Trashes, .Spotlight-V100, .fseventsd,
+// System Volume Information, $RECYCLE.BIN, any dot-directory) and
+// editing-app cache directories (a name ending in .lrdata, a directory
+// named CaptureOne, or a directory whose name ends in .on1 -- see
 // shouldSkipDir) are not descended at all; each appears once in the
 // result as a Skipped entry naming the directory.
 //

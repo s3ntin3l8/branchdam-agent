@@ -69,6 +69,8 @@ func TestWalkCardSkipsAppCaches(t *testing.T) {
 		"A.JPG",
 		"A.on1",
 		filepath.Join("CaptureOne", "Cache", "x.cot"),
+		filepath.Join("Previews.lrdata", "preview"),
+		filepath.Join("Catalog.on1", "data.bin"),
 	}
 	for _, rel := range files {
 		p := filepath.Join(root, rel)
@@ -112,8 +114,20 @@ func TestWalkCardSkipsAppCaches(t *testing.T) {
 	if reported["CaptureOne"] != "app cache: Capture One cache" {
 		t.Errorf("CaptureOne reason = %q", reported["CaptureOne"])
 	}
+	if reported["Previews.lrdata"] != "app cache: Lightroom catalog data" {
+		t.Errorf("Previews.lrdata reason = %q", reported["Previews.lrdata"])
+	}
+	if reported["Catalog.on1"] != "app cache: ON1 Photo RAW data" {
+		t.Errorf("Catalog.on1 reason = %q", reported["Catalog.on1"])
+	}
 	if _, ok := reported["CaptureOne/Cache/x.cot"]; ok {
 		t.Error("descended into CaptureOne; the cache file should not be reported")
+	}
+	if _, ok := reported["Previews.lrdata/preview"]; ok {
+		t.Error("descended into Previews.lrdata")
+	}
+	if _, ok := reported["Catalog.on1/data.bin"]; ok {
+		t.Error("descended into Catalog.on1")
 	}
 }
 
@@ -124,6 +138,8 @@ func TestCountImportableSkipsAppCaches(t *testing.T) {
 		"A.JPG",
 		"A.on1",
 		filepath.Join("CaptureOne", "Cache", "x.cot"),
+		filepath.Join("Previews.lrdata", "preview"),
+		filepath.Join("Catalog.on1", "data.bin"),
 	} {
 		p := filepath.Join(root, rel)
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
@@ -137,7 +153,7 @@ func TestCountImportableSkipsAppCaches(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Files != 2 {
-		t.Errorf("Files = %d, want 2", got.Files)
+	if got.Files != 2 || got.Photos != 2 || got.Videos != 0 || got.Bytes != 2 {
+		t.Errorf("counts = %+v, want 2 photos, 2 bytes, no videos", got)
 	}
 }
