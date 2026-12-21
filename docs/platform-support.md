@@ -159,7 +159,7 @@ list editor for `ingest.autoImportPaths` -- see `docs/tray-settings-inventory.md
 The embedded status page used to also render an "Integrations" section (per-integration
 enabled/dry-run config state joined by ID against the last sync summary) and a "DaVinci Resolve
 render hook" section (issue #60/#61) -- both HTML-page-only sections, since removed alongside the
-whole browsable page. See "Status page" below for what replaced it. Live ingest progress (overall `x/y files`, bytes done/total, percentage, speed from worked bytes, and ETA in the tooltip via `RunProgress`, plus per-file path, bytes done / total, and phase in `ProgressEvent`) is shipped by #85, updated for overall run progress by #427, and extended to the Wails window and multi-card batches by #437: it renders in the tray tooltip and menu status line while a card is being ingested, and the Wails window (`renderIngest` and the dashboard `Ingest` tile in `app.js`) renders overall `RunProgress` files, bytes done/total, progress bar, and `card x of y` (when `cardCount > 1`, populated by `internal/tray.WithCardPosition`) above the per-file `ProgressEvent` rows, falling back to per-file progress when `runProgress` is absent or `bytesTotal` is 0. See `internal/ingest/progress.go`'s `RunProgress`/`ProgressEvent`, `internal/tray/tray.go`'s `RunProgress`/`WithCardPosition`, `internal/tray/tooltip.go`'s `FormatIngestProgress`, and `internal/tray/run_supported.go`'s `summarize`.
+whole browsable page. See "Status page" below for what replaced it. Live ingest progress (overall `x/y files`, bytes done/total, percentage, speed from worked bytes, and ETA in the tooltip via `RunProgress`, plus per-file path, bytes done / total, and phase in `ProgressEvent`) is shipped by #85, updated for overall run progress by #427, and extended to the Wails window and multi-card batches by #437: it renders in the tray tooltip and menu status line while a card is being ingested, and the Wails window (`renderIngest` and the dashboard `Ingest` tile in `app-status.js`) renders overall `RunProgress` files, bytes done/total, progress bar, and `card x of y` (when `cardCount > 1`, populated by `internal/tray.WithCardPosition`) above the per-file `ProgressEvent` rows, falling back to per-file progress when `runProgress` is absent or `bytesTotal` is 0. See `internal/ingest/progress.go`'s `RunProgress`/`ProgressEvent`, `internal/tray/tray.go`'s `RunProgress`/`WithCardPosition`, `internal/tray/tooltip.go`'s `FormatIngestProgress`, and `internal/tray/run_supported.go`'s `summarize`.
 
 ## Integrations menu (removed in v1.9.0)
 
@@ -412,7 +412,7 @@ are Runner actions with a live result to show (a `SyncSummary`/`HookState`), not
 persist, matching how `internal/tray/integrationsmenu.go`'s own "Sync now" is a menu action wired
 straight into `run_supported.go`'s select loop rather than a `Settings` mutation.
 
-- **`renderIntegrations`/`renderHooks`** (`app.js`) were rebuilt from innerHTML table strings into
+- **`renderIntegrations`** (`app-status.js`) and **`renderHooks`** (`app-overview.js`) were rebuilt from innerHTML table strings into
   real DOM (`actionButtonRow`), matching the settings form's own `renderTextField`/
   `renderCheckboxField` precedent -- a button needs a real `addEventListener`, and Wails' default
   CSP blocks inline `onclick` handlers. Both still re-render on every 5s status poll, same as

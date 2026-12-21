@@ -1334,7 +1334,7 @@ func TestStatusPollRefreshesSettingsOnlyThroughGuardedRevisionCheck(t *testing.T
 	}
 
 	pollStart := strings.Index(body, "async function poll() {")
-	pollEnd := strings.Index(body[pollStart:], "\npoll();")
+	pollEnd := strings.Index(body[pollStart:], "\n}\n")
 	if pollStart == -1 || pollEnd == -1 {
 		t.Fatal("app.js: could not extract poll()")
 	}
