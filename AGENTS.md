@@ -40,6 +40,8 @@ This repo's correctness invariants are summarised as a checklist in `.claude/ski
 - Release-please's own PR never gets CI checks reported. That is expected; see CONTRIBUTING.md.
 - Branch DTOs are conformance-tested against branchDAM fixtures: refresh them with `make contract-sync BRANCHDAM=<branchdam checkout>`, never by hand-editing `internal/branchdam/testdata/contract/`. The hashing golden vectors were transcribed by hand from a pinned branchDAM commit and are not touched by `contract-sync`.
 
+- **File size:** no source or test file may pass 1200 code lines (blank and comment-only lines excluded; tests count). The files already over are recorded in `.filelength-baseline.json` and may only shrink: put new code in a sibling file, never raise a baseline entry, and run `make file-length-update` after a split. `make file-length` runs in `make lint` (a pre-commit hook) and as the `file-length` CI job, which also refuses an added or raised baseline entry. The tool is https://github.com/s3ntin3l8/filelength; the splits are tracked under epic #546.
+
 ## Commands
 
 ```sh

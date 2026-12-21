@@ -28,6 +28,13 @@ repos:
 
   - repo: local
     hooks:
+      - id: file-length
+        name: file-length ratchet (1200 code lines)
+        entry: env GOTOOLCHAIN=auto go run github.com/s3ntin3l8/filelength/cmd/filelength@v0.1.0
+        language: system
+        always_run: true
+        pass_filenames: false
+
       - id: gofmt
         name: gofmt
         # `gofmt -l` only LISTS unformatted files and exits 0 regardless --

@@ -10,7 +10,7 @@ SHELL := /usr/bin/env bash
 # failing step, not by relaxing the global flag. Leave this as-is unless
 # a concrete target needs the override.
 .SHELLFLAGS := -eu -o pipefail -c
-.PHONY: help install-hooks test lint fmt vet tidy vulncheck contract-sync build build-windows build-darwin build-darwin-app build-darwin-dmg clean check fetch-exiftool
+.PHONY: help install-hooks test lint fmt vet tidy vulncheck contract-sync build build-windows build-darwin build-darwin-app build-darwin-dmg clean check fetch-exiftool file-length file-length-update
 
 # VERSION stamps main.version via -X ldflags -- unset (the default "dev")
 # for a local build, since internal/selfupdate refuses to self-update a
@@ -189,6 +189,14 @@ build-darwin-dmg: build-darwin-app ## Build styled .dmg installer -- macOS host 
 	  --window-size 760 480 \
 	  "dist/branchdam-agent-$(VERSION)-darwin-arm64.dmg" \
 	  dist/dmg-root/
+
+FILELENGTH ?= GOTOOLCHAIN=auto go run github.com/s3ntin3l8/filelength/cmd/filelength@v0.1.0
+
+file-length: ## Check that no file grew past 1200 code lines (ratchet baseline: .filelength-baseline.json)
+	$(FILELENGTH)
+
+file-length-update: ## After a split: lower or drop baseline entries that shrank
+	$(FILELENGTH) -update
 
 check: build vet test vulncheck build-windows build-darwin ## One-shot pre-PR gate: build + vet + test + vulncheck + cross-build checks (does not require pre-commit -- see `lint`)
 
