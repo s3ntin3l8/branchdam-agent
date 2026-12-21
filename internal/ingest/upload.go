@@ -60,12 +60,14 @@ import (
 //
 // A server that cannot be reached is held back the same way
 // (HoldUnreachable): when the tray's probe failed at card insert
-// (WithUploadHold), or when an upload of this pass hits a transport-class
-// error (branchdam.IsTransportError). In the second case the verified
-// temp copy of that file is kept -- placed like a deferred copy and queued
-// -- and the pass latches, so every later file and sidecar is held at once
-// instead of each waiting for its own timeout -- see docs/offline-queue.md's
-// "Upload mode when the server is unreachable".
+// (WithUploadHold), or when a transport-class error
+// (branchdam.IsTransportError) has used up the pass's retry budget
+// (5s, doubling, 60s cap, 10 minutes -- upload_retry.go). Cancel or
+// pause during a wait does not latch the pass. In the second case the
+// verified temp copy of that file is kept -- placed like a deferred
+// copy and queued -- and the pass latches, so every later file and
+// sidecar is held at once instead of each waiting for its own timeout
+// -- see docs/offline-queue.md's "Upload mode when the server is unreachable".
 
 // errUnsafeRelativePath is returned (wrapped) when the server's
 // relativePath would place the local edit copy outside LocalEditRoot.
@@ -384,10 +386,6 @@ func (e *Engine) uploadSidecar(ctx context.Context, srcPath string, pass *upload
 // sidecar follows its held master, a pass latched unreachable holds
 // everything, and otherwise the metered gate decides.
 func (e *Engine) uploadFile(ctx context.Context, fr FileResult, it uploadItem) FileResult {
-	if it.pass != nil && it.pass.stopped != nil {
-		fr.Err = it.pass.stopped
-		return fr
-	}
 	inPlace := it.pass != nil && it.pass.inPlace
 	if it.trashedMaster != "" {
 		if inPlace {
@@ -395,7 +393,12 @@ func (e *Engine) uploadFile(ctx context.Context, fr FileResult, it uploadItem) F
 		}
 		return e.keepTrashedSidecar(ctx, fr, it)
 	}
+	// A sidecar of an already-held master defers with it before a
+	// cancel/pause stop is consulted, so it is queued rather than failed.
 	reason := e.holdReasonFor(it)
+	if reason == "" && it.pass != nil && it.pass.stopped != nil {
+		reason = HoldUnreachable
+	}
 	if inPlace {
 		if reason != "" {
 			return e.holdInPlace(fr, it, reason)

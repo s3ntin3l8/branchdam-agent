@@ -123,19 +123,21 @@ func (e *Engine) serverReady(ctx context.Context) error {
 }
 
 // waitToResumeUpload waits, probing between waits, until the server answers
-// or the budget runs out. resume is false when the budget ran out (the
-// caller latches). A non-nil error means cancel or pause: the caller holds
-// this file and does not latch the pass.
-func (e *Engine) waitToResumeUpload(ctx context.Context, path string) (resume bool, err error) {
+// or the budget runs out. waited and backoff are the sequence so far: they
+// bound every retry of this file, not just one wait. resume is false when
+// the budget ran out (the caller latches). A non-nil error means cancel or
+// pause: the caller holds this file and does not latch the pass.
+func (e *Engine) waitToResumeUpload(ctx context.Context, path string, waited, backoff time.Duration) (bool, error, time.Duration, time.Duration) {
+	if backoff <= 0 {
+		backoff = uploadRetryInitial
+	}
 	slog.Info("server unavailable, waiting to resume upload", "path", path)
-	var waited time.Duration
-	backoff := uploadRetryInitial
 	for {
 		if err := e.retryStop(ctx); err != nil {
-			return false, err
+			return false, err, waited, backoff
 		}
 		if waited >= uploadRetryBudget {
-			return false, nil
+			return false, nil, waited, backoff
 		}
 		step := backoff
 		if step > uploadRetryMaxWait {
@@ -145,7 +147,7 @@ func (e *Engine) waitToResumeUpload(ctx context.Context, path string) (resume bo
 			step = remain
 		}
 		if err := e.sleepUploadRetry(ctx, step); err != nil {
-			return false, err
+			return false, err, waited, backoff
 		}
 		waited += step
 		if backoff < uploadRetryMaxWait {
@@ -158,15 +160,19 @@ func (e *Engine) waitToResumeUpload(ctx context.Context, path string) (resume bo
 			continue
 		}
 		slog.Info("server available, resuming upload", "path", path)
-		return true, nil
+		return true, nil, waited, backoff
 	}
 }
 
 // uploadLocalCopyRetry uploads p, and on a transport-class error waits for
-// the server and retries the same file until the budget runs out. stop is
-// set when cancel or pause ended the wait: err is then the transport error
-// (its tus URL still valid) and the caller must not latch the pass.
+// the server and retries the same file until the budget runs out. The budget
+// covers the whole sequence, including retries whose probe succeeded but
+// whose upload failed again. stop is set when cancel or pause ended the
+// wait: err is then the transport error (its tus URL still valid) and the
+// caller must not latch the pass.
 func (e *Engine) uploadLocalCopyRetry(ctx context.Context, p string, w WriteResult, it uploadItem) (resp *branchdam.UploadResponse, err error, stop error) {
+	var waited time.Duration
+	backoff := uploadRetryInitial
 	for {
 		resp, err = e.uploadLocalCopy(ctx, p, w, it)
 		if !retryableTransport(err) {
@@ -175,7 +181,9 @@ func (e *Engine) uploadLocalCopyRetry(ctx context.Context, p string, w WriteResu
 		if it.pass != nil && it.pass.hold != "" {
 			return nil, err, nil
 		}
-		resume, waitErr := e.waitToResumeUpload(ctx, it.srcPath)
+		var resume bool
+		var waitErr error
+		resume, waitErr, waited, backoff = e.waitToResumeUpload(ctx, it.srcPath, waited, backoff)
 		if waitErr != nil {
 			return nil, err, waitErr
 		}

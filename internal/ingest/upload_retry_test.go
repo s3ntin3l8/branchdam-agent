@@ -209,8 +209,8 @@ func TestUploadRetryPauseDuringWaitDoesNotLatch(t *testing.T) {
 			}
 			sawHeld = true
 		case "c.JPG":
-			if f.Deferred || !errors.Is(f.Err, errUploadPaused) {
-				t.Errorf("c.JPG = %+v, want the pause error and no hold", f)
+			if f.Err != nil || !f.Deferred || f.HoldReason != HoldUnreachable {
+				t.Errorf("c.JPG = %+v, want held unreachable, not failed", f)
 			}
 			sawStop = true
 		}
@@ -244,5 +244,71 @@ func TestUploadRetryCopyPathRetriesSameFile(t *testing.T) {
 	fr := res.Files[0]
 	if fr.Err != nil || fr.Deferred || fr.NodeUUID == "" {
 		t.Fatalf("file = %+v, want uploaded after the retry", fr)
+	}
+}
+
+func TestUploadRetryBudgetSurvivesSuccessfulProbe(t *testing.T) {
+	dir := t.TempDir()
+	card, local := filepath.Join(dir, "card"), filepath.Join(dir, "local")
+	writeUploadCardFile(t, card, "a.JPG", "aaa", time.Time{})
+	uploads := 0
+	u := &scriptedUploader{script: func(int) error {
+		uploads++
+		return &branchdam.HTTPError{StatusCode: http.StatusServiceUnavailable}
+	}}
+	e := newUploadEngine(u, local)
+	e.ServerProbe = func(context.Context) error { return nil }
+	res, err := e.IngestCard(WithInPlace(context.Background()), card)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if uploads < 2 || uploads > 20 {
+		t.Fatalf("uploads = %d, want the budget to bound retries even when the probe succeeds", uploads)
+	}
+	fr := res.Files[0]
+	if fr.Err != nil || !fr.Deferred || fr.HoldReason != HoldUnreachable {
+		t.Fatalf("file = %+v, want held after the budget", fr)
+	}
+}
+
+func TestUploadRetryCancelKeepsSidecarWithMaster(t *testing.T) {
+	dir := t.TempDir()
+	card, local := filepath.Join(dir, "card"), filepath.Join(dir, "local")
+	writeUploadCardFile(t, card, "a.JPG", "aaa", time.Time{})
+	writeUploadCardFile(t, card, "a.xmp", "<xmp>", time.Time{})
+	writeUploadCardFile(t, card, "b.JPG", "bbb", time.Time{})
+	store, _ := openUploadQueue(t)
+	u := &scriptedUploader{script: func(int) error {
+		return &branchdam.HTTPError{StatusCode: http.StatusServiceUnavailable}
+	}}
+	e := newUploadEngine(u, local)
+	e.Queue = store
+	ctx, cancel := WithFileBoundaryCancel(context.Background())
+	e.After = func(time.Duration) <-chan time.Time {
+		cancel()
+		return make(chan time.Time)
+	}
+	res, err := e.IngestCard(ctx, card)
+	if !errors.Is(err, ErrCanceled) {
+		t.Fatalf("err = %v, want ErrCanceled", err)
+	}
+	if u.calls != 1 {
+		t.Fatalf("uploads = %d, want 1", u.calls)
+	}
+	got := map[string]FileResult{}
+	for _, f := range res.Files {
+		got[filepath.Base(f.SourcePath)] = f
+	}
+	if _, ok := got["b.JPG"]; ok {
+		t.Fatalf("b.JPG ingested after cancel: %+v", got["b.JPG"])
+	}
+	for _, name := range []string{"a.JPG", "a.xmp"} {
+		f, ok := got[name]
+		if !ok {
+			t.Fatalf("missing %s in %+v", name, res.Files)
+		}
+		if f.Err != nil || f.UploadQueueID == "" {
+			t.Errorf("%s = err %v queue %q deferred %v, want queued with its master", name, f.Err, f.UploadQueueID, f.Deferred)
+		}
 	}
 }
