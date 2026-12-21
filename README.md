@@ -282,6 +282,20 @@ go run ./cmd/branchdam-agent queue-drain -config config.yaml -watch
 go run ./cmd/branchdam-agent queue-drain -config config.yaml -retry-failed
 ```
 
+Folder and card imports skip two kinds of file unconditionally, before
+`ingest.allowedExtensions` (an empty list still ingests everything else):
+
+- **OS metadata:** `Thumbs.db`, `System Volume Information`, `$RECYCLE.BIN`,
+  and any dotfile or dot-directory (`.DS_Store`, `._IMG_0001.ARW`, `.Trashes`).
+- **Editing-app caches** that branchDAM does not read: ON1 Photo RAW `.on1`
+  sidecars and per-folder `.on1` data folders, Lightroom `*.lrdata` folders
+  (`Previews.lrdata`, `Smart Previews.lrdata`), and Capture One `CaptureOne`
+  folders. Edit sidecars the agent does use (`.xmp`, `.dop`, `.pp3`, `.cos`)
+  are still imported.
+
+A skipped file is reported as skipped with that reason. It is not uploaded,
+not counted as importable, and not queued.
+
 ### Upload a folder in place (no local copy)
 
 A camera card gets wiped, so upload mode copies each file into `ingest.localEditRoot` first. A

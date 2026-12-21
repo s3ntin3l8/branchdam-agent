@@ -10,6 +10,46 @@ import (
 	"time"
 )
 
+// appCacheFileReasons are editing-app cache files the walk skips
+// unconditionally, beside the OS-metadata rules. branchDAM reads nothing
+// in them: the camera metadata is on the masters. Edit sidecars the agent
+// does use (.xmp, .dop, .pp3, .cos) are deliberately absent.
+//
+// Keys are extensions with the leading dot, compared case-insensitively.
+var appCacheFileReasons = map[string]string{
+	".on1": "app cache: ON1 Photo RAW sidecar",
+}
+
+// appCacheDirReasons are editing-app cache directories the walk does not
+// descend. name is an exact lower-case base name; suffix is a lower-case
+// ending including its dot. A directory whose name starts with "." is
+// already skipped as a dot-directory, which covers a hidden ON1 data folder.
+var appCacheDirReasons = []struct {
+	name   string
+	suffix string
+	reason string
+}{
+	{suffix: ".on1", reason: "app cache: ON1 Photo RAW data"},
+	{suffix: ".lrdata", reason: "app cache: Lightroom catalog data"},
+	{name: "captureone", reason: "app cache: Capture One cache"},
+}
+
+func appCacheFileReason(base string) string {
+	return appCacheFileReasons[strings.ToLower(filepath.Ext(base))]
+}
+
+func appCacheDirReason(base string) string {
+	lower := strings.ToLower(base)
+	for _, d := range appCacheDirReasons {
+		nameMatch := d.name != "" && lower == d.name
+		suffixMatch := d.suffix != "" && strings.HasSuffix(lower, d.suffix)
+		if nameMatch || suffixMatch {
+			return d.reason
+		}
+	}
+	return ""
+}
+
 // shouldSkipByName reports whether path's basename matches an
 // OS-metadata entry the walk unconditionally excludes (issue #100):
 //
@@ -23,6 +63,11 @@ import (
 //     "._IMG_0001.ARW" (macOS AppleDouble sidecar), ".Trashes" (macOS),
 //     and every other dotfile that has no business in a card's media
 //     tree.
+//
+// Editing-app caches are a second unconditional category, listed in
+// appCacheFileReasons: an ON1 Photo RAW ".on1" sidecar. Its reason is
+// "app cache: …". Edit sidecars branchDAM does read (.xmp, .dop, .pp3,
+// .cos) are not in that list.
 //
 // The boolean return is paired with a non-empty reason whenever true;
 // both fields are no-op zero values on false. Order in this function is
@@ -40,6 +85,9 @@ func shouldSkipByName(path string) (bool, string) {
 	case strings.HasPrefix(base, "."):
 		return true, "OS metadata: dotfile " + base
 	}
+	if reason := appCacheFileReason(base); reason != "" {
+		return true, reason
+	}
 	return false, ""
 }
 
@@ -55,7 +103,12 @@ func shouldSkipByName(path string) (bool, string) {
 //     ".fseventsd", ".TemporaryItems", ".DocumentRevisions-V100";
 //   - "System Volume Information" (Windows NTFS/exFAT metadata, e.g.
 //     WPSettings.dat, IndexerVolumeGuid);
-//   - "$RECYCLE.BIN" (Windows per-volume recycle bin).
+//   - "$RECYCLE.BIN" (Windows per-volume recycle bin);
+//   - editing-app cache directories (appCacheDirReasons): a visible ON1
+//     "*.on1" data folder, Lightroom "*.lrdata" folders (Previews.lrdata,
+//     Smart Previews.lrdata) and a Capture One "CaptureOne" folder.
+//     The reason is "app cache: …". A hidden ON1 data folder is already
+//     covered by the dot-directory rule.
 //
 // Names compare case-insensitively. root itself is never skipped, whatever
 // it is called -- the operator chose it.
@@ -71,6 +124,9 @@ func shouldSkipDir(root, path string) (bool, string) {
 		return true, "OS metadata directory: $RECYCLE.BIN (Windows recycle bin)"
 	case strings.HasPrefix(base, "."):
 		return true, "hidden dot-directory: " + base
+	}
+	if reason := appCacheDirReason(base); reason != "" {
+		return true, reason
 	}
 	return false, ""
 }

@@ -86,9 +86,10 @@ const (
 	// OfflineOutcomeResumed: an earlier run already copied and queued this
 	// exact file (same path, size and mtime); nothing was re-copied.
 	OfflineOutcomeResumed
-	// OfflineOutcomeSkipped: a deliberate skip (OS metadata, extension
-	// filter, identical copy already at the destination, server-side
-	// duplicate, server-trashed content, or a freshly queued sidecar).
+	// OfflineOutcomeSkipped: a deliberate skip (OS metadata, editing-app
+	// cache, extension filter, identical copy already at the destination,
+	// server-side duplicate, server-trashed content, or a freshly queued
+	// sidecar).
 	OfflineOutcomeSkipped
 )
 
@@ -125,10 +126,13 @@ func (f OfflineFileResult) Outcome() OfflineOutcome {
 //
 // Issue #100: the same by-name and by-extension pre-filters
 // IngestCard applies run here, for the same reasons (a macOS-formatted
-// card's .DS_Store in every directory must not become a queue.db row).
+// card's .DS_Store in every directory must not become a queue.db row),
+// including the editing-app cache skips (ON1 .on1 sidecars and data
+// directories, Lightroom *.lrdata, Capture One's CaptureOne folder).
 // Skipped files still appear in OfflineCardResult.Files, marked
-// OfflineFileResult{Skipped: true, SkipReason: "OS metadata: ..."}, so
-// `ingest -offline --card <path>` is symmetric with the online path.
+// OfflineFileResult{Skipped: true, SkipReason: "OS metadata: ..."} or
+// SkipReason: "app cache: ...", so `ingest -offline --card <path>` is
+// symmetric with the online path.
 //
 // Partial-application semantics mirror IngestCard's exactly:
 // ingestFileOffline runs inline during the card walk, so a

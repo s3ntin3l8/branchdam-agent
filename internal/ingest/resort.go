@@ -194,7 +194,9 @@ func resortWithin(root, p string, allowEqual bool) bool {
 
 // resortSkipName reports whether a walked name is never re-sorted: hidden
 // files (which includes the agent's own ".<name>.branchdam-agent-tmp"
-// temporaries) and OS metadata.
+// temporaries) and OS metadata. Editing-app caches (.on1, *.lrdata,
+// CaptureOne) are not skipped here; re-sorting an archive that already
+// holds them is separate from the ingest skip (issue #545).
 func resortSkipName(name string) bool {
 	return strings.HasPrefix(name, ".") || strings.HasSuffix(name, agentTempSuffix) || strings.EqualFold(name, "Thumbs.db")
 }
