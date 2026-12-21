@@ -846,8 +846,8 @@ func summarize(st Status) string {
 	if li.Queued > 0 {
 		queued = fmt.Sprintf(", %d queued", li.Queued)
 	}
-	return fmt.Sprintf("last ingest %s ago: %d ok%s%s, %d skipped, %d failed",
-		time.Since(li.StartedAt).Round(time.Second), li.Submitted, queued, trashed, li.Skipped, li.Failed)
+	return fmt.Sprintf("last ingest %s ago: %d ok%s%s, %d skipped, %d failed%s",
+		time.Since(li.StartedAt).Round(time.Second), li.Submitted, queued, trashed, li.Skipped, li.Failed, ingestHeldClause(*li))
 }
 
 func plural(n int) string {

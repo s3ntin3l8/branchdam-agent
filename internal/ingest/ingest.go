@@ -129,6 +129,17 @@ type Engine struct {
 	// across an IngestCard or IngestCardOffline call (files done/total,
 	// source bytes done/total, worked bytes, start time). nil by default.
 	RunProgress func(RunProgress)
+
+	// After waits out a transport-class upload failure (upload_retry.go).
+	// nil uses time.After. Tests set it so a 10-minute budget does not sleep.
+	After func(time.Duration) <-chan time.Time
+	// ServerProbe, when set, is the reachability check before each retry.
+	// nil uses Hello on the uploader or client. A nil error means retry.
+	ServerProbe func(ctx context.Context) error
+	// UploadPaused, when it reports true during a retry wait, ends that
+	// wait at once without latching the pass. Checked only while waiting,
+	// not between files (a pause does not cancel an in-flight ingest).
+	UploadPaused func() bool
 }
 
 func (e *Engine) mintEventUUID() string {

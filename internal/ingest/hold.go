@@ -20,9 +20,9 @@ const (
 	// unprobeable) connection.
 	HoldMetered HoldReason = "metered"
 	// HoldUnreachable: the server could not be reached -- the tray's probe
-	// failed at card insert (WithUploadHold), or an upload of this pass hit
-	// a transport-class error (branchdam.IsTransportError), which latches
-	// the rest of the pass.
+	// failed at card insert (WithUploadHold), or a transport-class error
+	// (branchdam.IsTransportError) used up the pass's retry budget, which
+	// latches the rest of the pass. Cancel or pause during a wait does not.
 	HoldUnreachable HoldReason = "unreachable"
 	// HoldStorageFull: the server answered an upload with 507 STORAGE_FULL.
 	// The verified local copy is kept and queued without counting a retry,

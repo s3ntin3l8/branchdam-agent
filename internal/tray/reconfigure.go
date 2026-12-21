@@ -375,5 +375,6 @@ func (r *Runner) wireProgress(ingester Ingester, pos CardPosition) {
 				rep.UpdateRunProgress(&rp)
 			}
 		}
+		eng.UploadPaused = func() bool { return r.paused.Load() }
 	}
 }

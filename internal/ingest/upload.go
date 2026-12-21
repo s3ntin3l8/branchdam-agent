@@ -60,12 +60,14 @@ import (
 //
 // A server that cannot be reached is held back the same way
 // (HoldUnreachable): when the tray's probe failed at card insert
-// (WithUploadHold), or when an upload of this pass hits a transport-class
-// error (branchdam.IsTransportError). In the second case the verified
-// temp copy of that file is kept -- placed like a deferred copy and queued
-// -- and the pass latches, so every later file and sidecar is held at once
-// instead of each waiting for its own timeout -- see docs/offline-queue.md's
-// "Upload mode when the server is unreachable".
+// (WithUploadHold), or when a transport-class error
+// (branchdam.IsTransportError) has used up the pass's retry budget
+// (5s, doubling, 60s cap, 10 minutes -- upload_retry.go). Cancel or
+// pause during a wait does not latch the pass. In the second case the
+// verified temp copy of that file is kept -- placed like a deferred
+// copy and queued -- and the pass latches, so every later file and
+// sidecar is held at once instead of each waiting for its own timeout
+// -- see docs/offline-queue.md's "Upload mode when the server is unreachable".
 
 // errUnsafeRelativePath is returned (wrapped) when the server's
 // relativePath would place the local edit copy outside LocalEditRoot.
@@ -122,9 +124,14 @@ type uploadPass struct {
 	dedup dedupState
 	// hold, when set, holds back every upload of the rest of the pass:
 	// seeded from WithUploadHold (the server was unreachable at card
-	// insert) and latched to HoldUnreachable by the first transport-class
-	// upload error.
+	// insert) and latched to HoldUnreachable only after a transport-class
+	// error has used up uploadRetryBudget. Cancel or pause during that
+	// wait does not latch.
 	hold HoldReason
+	// stopped, when set, ends the pass without a hold latch: cancel or
+	// pause during a retry wait. Later files fail with this error and
+	// make no further network calls.
+	stopped error
 	// frames keeps each timelapse or panorama set in one local directory.
 	frames frameSets
 	// inPlace uploads each file from where it sits (WithInPlace): no local
@@ -386,7 +393,12 @@ func (e *Engine) uploadFile(ctx context.Context, fr FileResult, it uploadItem) F
 		}
 		return e.keepTrashedSidecar(ctx, fr, it)
 	}
+	// A sidecar of an already-held master defers with it before a
+	// cancel/pause stop is consulted, so it is queued rather than failed.
 	reason := e.holdReasonFor(it)
+	if reason == "" && it.pass != nil && it.pass.stopped != nil {
+		reason = HoldUnreachable
+	}
 	if inPlace {
 		if reason != "" {
 			return e.holdInPlace(fr, it, reason)
@@ -595,10 +607,15 @@ func (e *Engine) keepDeferredCopy(ctx context.Context, fr *FileResult, it upload
 // itself, so the card is not read again -- and queued like a deferral
 // (queueDeferredUpload). The pass is latched unreachable, so every later
 // file of the card is held straight away. Without a queue the file is
-// Deferred.
+// Deferred. latch is false when cancel or pause ended the retry wait:
+// this file is still kept, and the rest of the pass is not latched.
 func (e *Engine) keepUnsentCopy(ctx context.Context, fr FileResult, it uploadItem, tmpPath string, upErr error) FileResult {
+	return e.keepUnsentCopyOpt(ctx, fr, it, tmpPath, upErr, true)
+}
+
+func (e *Engine) keepUnsentCopyOpt(ctx context.Context, fr FileResult, it uploadItem, tmpPath string, upErr error, latch bool) FileResult {
 	reason := holdReasonAfterUploadError(upErr)
-	if it.pass != nil && it.pass.hold == "" {
+	if latch && it.pass != nil && it.pass.hold == "" {
 		slog.Warn("upload: the server cannot take uploads; holding back the rest of this card's uploads", "reason", string(reason), "path", it.srcPath, "err", upErr)
 		it.pass.hold = reason
 	}
@@ -624,7 +641,13 @@ func (e *Engine) streamUpload(ctx context.Context, fr FileResult, it uploadItem)
 		return fr
 	}
 
-	upResp, err := e.uploadLocalCopy(ctx, tmpPath, fr.Write, it)
+	upResp, err, stop := e.uploadLocalCopyRetry(ctx, tmpPath, fr.Write, it)
+	if stop != nil {
+		if it.pass != nil {
+			it.pass.stopped = stop
+		}
+		return e.keepUnsentCopyOpt(ctx, fr, it, tmpPath, err, false)
+	}
 	if heldAfterUploadError(err) {
 		return e.keepUnsentCopy(ctx, fr, it, tmpPath, err)
 	}
