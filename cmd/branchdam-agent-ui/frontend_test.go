@@ -9,8 +9,34 @@ import (
 	"testing"
 )
 
+// readFrontendJS returns the status-window scripts concatenated in the order
+// index.html loads them. Windows checkouts may have CRLF; callers see LF.
+func readFrontendJS(t *testing.T) []byte {
+	t.Helper()
+	html, err := os.ReadFile(filepath.Join("frontend", "dist", "index.html"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tags := regexp.MustCompile(`<script src="([^"]+\.js)"></script>`).FindAllSubmatch(html, -1)
+	if len(tags) == 0 {
+		t.Fatal("index.html: no classic script src")
+	}
+	var b strings.Builder
+	for _, tag := range tags {
+		raw, err := os.ReadFile(filepath.Join("frontend", "dist", string(tag[1])))
+		if err != nil {
+			t.Fatal(err)
+		}
+		b.WriteString(strings.ReplaceAll(string(raw), "\r\n", "\n"))
+		if !strings.HasSuffix(b.String(), "\n") {
+			b.WriteByte('\n')
+		}
+	}
+	return []byte(b.String())
+}
+
 // extractJSFunction returns the source of a top-level `function name(` in
-// app.js, up to its closing brace at column 0.
+// the status-window scripts, up to its closing brace at column 0.
 func extractJSFunction(t *testing.T, src, name string) string {
 	t.Helper()
 	re := regexp.MustCompile(`(?ms)^function ` + regexp.QuoteMeta(name) + `\(.*?^}\n`)
@@ -40,10 +66,7 @@ func TestTier0PickerSelectsReadOnlyLocation(t *testing.T) {
 	if err != nil {
 		t.Skip("node not installed")
 	}
-	raw, err := os.ReadFile(filepath.Join("frontend", "dist", "app.js"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	raw := readFrontendJS(t)
 	// A Windows checkout may convert app.js to CRLF; the extraction regexp
 	// anchors on "}\n".
 	src := strings.ReplaceAll(string(raw), "\r\n", "\n")
@@ -112,10 +135,7 @@ func TestIngestProgressAndCardPositionRendering(t *testing.T) {
 	if err != nil {
 		t.Skip("node not installed")
 	}
-	raw, err := os.ReadFile(filepath.Join("frontend", "dist", "app.js"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	raw := readFrontendJS(t)
 	src := strings.ReplaceAll(string(raw), "\r\n", "\n")
 	var b strings.Builder
 	b.WriteString(`
@@ -260,10 +280,7 @@ func TestOverviewIngestCardFullStatusAndSpeed(t *testing.T) {
 	if err != nil {
 		t.Skip("node not installed")
 	}
-	raw, err := os.ReadFile(filepath.Join("frontend", "dist", "app.js"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	raw := readFrontendJS(t)
 	src := strings.ReplaceAll(string(raw), "\r\n", "\n")
 	var b strings.Builder
 	b.WriteString(`
@@ -475,11 +492,7 @@ func TestRenderIngestDuplicateCount(t *testing.T) {
 	if err != nil {
 		t.Skip("node not installed")
 	}
-	src, err := os.ReadFile(filepath.Join("frontend", "dist", "app.js"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	norm := strings.ReplaceAll(string(src), "\r\n", "\n")
+	norm := string(readFrontendJS(t))
 	render := extractJSConst(t, norm, "INGEST_SPEED_WINDOW_MS") +
 		"let ingestSpeedSamples = [];\nlet ingestSpeedRunKey = null;\n" +
 		extractJSFunction(t, norm, "recordIngestSample") +
@@ -565,10 +578,7 @@ func TestNumberFieldStyledInGridAndFocus(t *testing.T) {
 // TestTrashedOnServerSurfacesPinned keeps the three app.js places that show
 // files the server reports as trashed from silently regressing.
 func TestTrashedOnServerSurfacesPinned(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join("frontend", "dist", "app.js"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	raw := readFrontendJS(t)
 	src := string(raw)
 	for _, want := range []string{
 		`last.trashedOnServer`,
@@ -602,10 +612,7 @@ func TestIntegrationIssuesNeedNoNodeIndex(t *testing.T) {
 	if err != nil {
 		t.Skip("node not installed")
 	}
-	raw, err := os.ReadFile(filepath.Join("frontend", "dist", "app.js"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	raw := readFrontendJS(t)
 	src := strings.ReplaceAll(string(raw), "\r\n", "\n")
 	if strings.Contains(src, "NodeIndexPath") || strings.Contains(src, "nodeIndexPath") {
 		t.Error("app.js still mentions the node index path")
@@ -636,10 +643,7 @@ func TestFormatSyncSummary(t *testing.T) {
 	if err != nil {
 		t.Skip("node not installed")
 	}
-	raw, err := os.ReadFile(filepath.Join("frontend", "dist", "app.js"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	raw := readFrontendJS(t)
 	src := strings.ReplaceAll(string(raw), "\r\n", "\n")
 	script := extractJSFunction(t, src, "formatSyncSummary") + `
 const assert = require("node:assert/strict");
@@ -701,10 +705,7 @@ func TestWindowsRemovableDriveDetectionUI(t *testing.T) {
 	if err != nil {
 		t.Skip("node not installed")
 	}
-	raw, err := os.ReadFile(filepath.Join("frontend", "dist", "app.js"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	raw := readFrontendJS(t)
 	src := strings.ReplaceAll(string(raw), "\r\n", "\n")
 	var b strings.Builder
 	b.WriteString(`
