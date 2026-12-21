@@ -458,6 +458,9 @@ type Status struct {
 	// asynchronously refreshed cache so Status() never blocks on the
 	// probe; see metered.go. Display only: TriggerDrain probes for itself.
 	UploadPausedMetered bool `json:"uploadPausedMetered"`
+	// Telemetry is the outcome of the most recent TriggerTelemetry attempt
+	// (nil before the first attempt).
+	Telemetry *TelemetryStatus `json:"telemetry,omitempty"`
 }
 
 // Runner owns the state a tray-resident process needs: the ingest engine
@@ -3092,5 +3095,6 @@ func (r *Runner) Status(selfUpdate UpdateStatus) Status {
 		UploadPausedMetered:   r.meteredUploadPaused(pauseUploadOnMetered),
 		IngestCancelRequested: busy && cancelRequested,
 		SettlingVolumes:       settlingVolumes,
+		Telemetry:             r.telemetryStatus(),
 	}
 }

@@ -1,6 +1,8 @@
 package agentlog
 
 import (
+	"bytes"
+	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -337,5 +339,32 @@ func TestRotateIfLargeChmodsRotatedFile(t *testing.T) {
 	}
 	if got, want := info.Mode().Perm(), os.FileMode(0o600); got != want {
 		t.Errorf("rotated log file mode = %#o, want %#o (renamed .1 should be tightened to 0o600)", got, want)
+	}
+}
+
+type failingWriter struct{ err error }
+
+func (w failingWriter) Write([]byte) (int, error) { return 0, w.err }
+
+// TestLogWriterWritesFileWhenStderrFails mirrors a -H windowsgui binary on
+// Windows, where os.Stderr has no valid handle and returns an error. Unlike
+// io.MultiWriter(os.Stderr, f), the durable log file must still receive the
+// record.
+func TestLogWriterWritesFileWhenStderrFails(t *testing.T) {
+	var fileBuf bytes.Buffer
+	w := logWriter{
+		file:   &fileBuf,
+		stderr: failingWriter{err: errors.New("handle is invalid")},
+	}
+	msg := []byte("level=INFO msg=\"tray started\"\n")
+	n, err := w.Write(msg)
+	if err != nil {
+		t.Fatalf("Write err = %v, want nil when file write succeeds", err)
+	}
+	if n != len(msg) {
+		t.Fatalf("Write n = %d, want %d", n, len(msg))
+	}
+	if fileBuf.String() != string(msg) {
+		t.Errorf("file got %q, want %q", fileBuf.String(), string(msg))
 	}
 }

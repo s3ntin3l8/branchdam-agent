@@ -17,6 +17,21 @@ type TelemetrySender interface {
 	SendTelemetry(ctx context.Context, in branchdam.AgentTelemetryInput) (*branchdam.AgentTelemetryOutput, error)
 }
 
+// TelemetryStatus is the outcome of the most recent TriggerTelemetry
+// attempt (apart from one skipped because a pass was already in flight).
+// Exposed in Status.Telemetry so an operator can see why telemetry has not
+// reached the server without reading agent.log.
+type TelemetryStatus struct {
+	LastAttemptAt time.Time `json:"lastAttemptAt"`
+	// Outcome is "sent", "skipped", or "failed".
+	Outcome string `json:"outcome"`
+	// Reason is set when Outcome is "skipped" ("paused",
+	// "config incomplete", or "no server configured").
+	Reason string `json:"reason,omitempty"`
+	// Err is set when Outcome is "failed".
+	Err string `json:"err,omitempty"`
+}
+
 // telemetryDeps is what SetTelemetry wires and TriggerTelemetry reads,
 // behind its own mutex so a settings reload can re-register a sender
 // (new server.apiKey/baseUrl) without touching Runner.mu's critical
@@ -28,6 +43,52 @@ type telemetryDeps struct {
 	clientVersion string
 	// inFlight serializes passes: a slow POST never stacks a second one.
 	inFlight sync.Mutex
+	// statusMu guards lastStatus and lastSkipReason independently of
+	// inFlight so Status() never blocks on a slow POST.
+	statusMu       sync.Mutex
+	lastStatus     *TelemetryStatus
+	lastSkipReason string
+}
+
+func (r *Runner) recordTelemetrySkip(reason string) {
+	now := time.Now()
+	r.telemetry.statusMu.Lock()
+	shouldLog := r.telemetry.lastSkipReason != reason
+	r.telemetry.lastSkipReason = reason
+	r.telemetry.lastStatus = &TelemetryStatus{
+		LastAttemptAt: now,
+		Outcome:       "skipped",
+		Reason:        reason,
+	}
+	r.telemetry.statusMu.Unlock()
+	if shouldLog {
+		slog.Info("telemetry skipped", "reason", reason)
+	}
+}
+
+func (r *Runner) recordTelemetryResult(err error) {
+	st := &TelemetryStatus{
+		LastAttemptAt: time.Now(),
+		Outcome:       "sent",
+	}
+	if err != nil {
+		st.Outcome = "failed"
+		st.Err = err.Error()
+	}
+	r.telemetry.statusMu.Lock()
+	r.telemetry.lastSkipReason = ""
+	r.telemetry.lastStatus = st
+	r.telemetry.statusMu.Unlock()
+}
+
+func (r *Runner) telemetryStatus() *TelemetryStatus {
+	r.telemetry.statusMu.Lock()
+	defer r.telemetry.statusMu.Unlock()
+	if r.telemetry.lastStatus == nil {
+		return nil
+	}
+	cp := *r.telemetry.lastStatus
+	return &cp
 }
 
 // SetTelemetry registers (or, with a nil sender, clears) the
@@ -45,9 +106,13 @@ func (r *Runner) SetTelemetry(sender TelemetrySender, agentID, clientVersion str
 // TriggerTelemetry sends one scratch-storage/prune snapshot to the server:
 // ingest.localEditRoot's volume capacity (total/free/used) and, once a
 // prune pass has run this session, that pass's reclaimed bytes, duration
-// and pruned-mirror count. ran=false covers "not configured" (no sender,
-// or no localEditRoot), "ingest paused", "config incomplete", and "a pass
-// already in flight" -- all quietly skipped, like TriggerDrain. A send
+// and pruned-mirror count. ran=false covers "no server configured" (no
+// sender), "paused", "config incomplete", and "a pass already in flight".
+// Skip reasons (apart from an already in-flight pass) are logged once per
+// state change at INFO. When localEditRoot is empty, the snapshot is still
+// sent with MountPath "" and zero capacity without calling
+// scratchUsageSnapshot (the server treats zero capacity as "no verdict").
+// Every non-in-flight attempt is recorded in Status().Telemetry. A send
 // failure is returned (and logged by the caller's loop) but never retried
 // here: the next tick sends a fresher snapshot anyway.
 //
@@ -66,7 +131,12 @@ func (r *Runner) SetTelemetry(sender TelemetrySender, agentID, clientVersion str
 // agent does not walk localEditRoot to size them, and a made-up number
 // would be worse than an honest zero.
 func (r *Runner) TriggerTelemetry(ctx context.Context) (ran bool, err error) {
-	if r.paused.Load() || r.ConfigIncomplete() {
+	if r.paused.Load() {
+		r.recordTelemetrySkip("paused")
+		return false, nil
+	}
+	if r.ConfigIncomplete() {
+		r.recordTelemetrySkip("config incomplete")
 		return false, nil
 	}
 	if !r.telemetry.inFlight.TryLock() {
@@ -85,7 +155,8 @@ func (r *Runner) TriggerTelemetry(ctx context.Context) (ran bool, err error) {
 	lastPrune := r.lastPrune
 	r.mu.Unlock()
 
-	if sender == nil || scratchDir == "" {
+	if sender == nil {
+		r.recordTelemetrySkip("no server configured")
 		return false, nil
 	}
 
@@ -95,16 +166,18 @@ func (r *Runner) TriggerTelemetry(ctx context.Context) (ran bool, err error) {
 		TimestampUnix:  time.Now().Unix(),
 		ScratchStorage: branchdam.AgentScratchStorageDTO{MountPath: scratchDir},
 	}
-	if usage := r.scratchUsageSnapshot(scratchDir); usage.Err != "" {
-		// Still send: the prune stats and the "agent is alive" timestamp
-		// are useful on their own, and the dashboard shows zero capacity
-		// rather than a stale reading.
-		slog.Debug("telemetry: scratch disk usage unavailable", "path", scratchDir, "err", usage.Err)
-	} else {
-		in.ScratchStorage.TotalBytes = clampInt64(usage.TotalBytes)
-		in.ScratchStorage.FreeBytes = clampInt64(usage.FreeBytes)
-		if usage.TotalBytes >= usage.FreeBytes {
-			in.ScratchStorage.UsedBytes = clampInt64(usage.TotalBytes - usage.FreeBytes)
+	if scratchDir != "" {
+		if usage := r.scratchUsageSnapshot(scratchDir); usage.Err != "" {
+			// Still send: the prune stats and the "agent is alive" timestamp
+			// are useful on their own, and the dashboard shows zero capacity
+			// rather than a stale reading.
+			slog.Debug("telemetry: scratch disk usage unavailable", "path", scratchDir, "err", usage.Err)
+		} else {
+			in.ScratchStorage.TotalBytes = clampInt64(usage.TotalBytes)
+			in.ScratchStorage.FreeBytes = clampInt64(usage.FreeBytes)
+			if usage.TotalBytes >= usage.FreeBytes {
+				in.ScratchStorage.UsedBytes = clampInt64(usage.TotalBytes - usage.FreeBytes)
+			}
 		}
 	}
 	if lastPrune != nil {
@@ -117,8 +190,10 @@ func (r *Runner) TriggerTelemetry(ctx context.Context) (ran bool, err error) {
 	}
 
 	if _, err := sender.SendTelemetry(ctx, in); err != nil {
+		r.recordTelemetryResult(err)
 		return true, err
 	}
+	r.recordTelemetryResult(nil)
 	return true, nil
 }
 

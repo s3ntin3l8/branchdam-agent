@@ -1540,3 +1540,51 @@ func TestHandleAPISettingsLocationRoutesNotConfigured(t *testing.T) {
 		}
 	}
 }
+
+func TestHandleStatusIncludesTelemetryBlock(t *testing.T) {
+	r := NewRunner(&fakeIngester{}, nil, "")
+	r.SetTelemetry(&fakeTelemetrySender{err: errors.New("boom")}, "agent-1", "1.0.0")
+	_, _ = r.TriggerTelemetry(context.Background())
+
+	s := NewStatusServer("127.0.0.1:38080", func() Status { return r.Status(UpdateStatus{}) }, nil, "1.0.0")
+	s.Token = "tok"
+	mux := http.NewServeMux()
+	s.registerAPIRoutes(mux)
+
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, newAuthedRequest(http.MethodGet, "/api/status", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var decoded struct {
+		Status struct {
+			Telemetry *TelemetryStatus `json:"telemetry"`
+		} `json:"status"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &decoded); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if decoded.Status.Telemetry == nil {
+		t.Fatalf("telemetry block missing from %s", rec.Body.String())
+	}
+	if decoded.Status.Telemetry.Outcome != "failed" || decoded.Status.Telemetry.Err != "boom" || decoded.Status.Telemetry.LastAttemptAt.IsZero() {
+		t.Errorf("telemetry = %+v, want outcome=failed err=boom non-zero lastAttemptAt", *decoded.Status.Telemetry)
+	}
+
+	// Skipped pass replaces the block with outcome=skipped and reason.
+	r.SetPaused(true)
+	_, _ = r.TriggerTelemetry(context.Background())
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, newAuthedRequest(http.MethodGet, "/api/status", nil))
+	var afterSkip struct {
+		Status struct {
+			Telemetry *TelemetryStatus `json:"telemetry"`
+		} `json:"status"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &afterSkip); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if afterSkip.Status.Telemetry == nil || afterSkip.Status.Telemetry.Outcome != "skipped" || afterSkip.Status.Telemetry.Reason != "paused" || afterSkip.Status.Telemetry.Err != "" {
+		t.Errorf("telemetry after skip = %+v, want outcome=skipped reason=paused err=\"\"", afterSkip.Status.Telemetry)
+	}
+}
