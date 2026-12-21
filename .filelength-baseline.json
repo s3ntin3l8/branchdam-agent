@@ -5,7 +5,6 @@
     "cmd/branchdam-agent-ui/app_test.go": 1402,
     "cmd/branchdam-agent/settings_test.go": 1749,
     "internal/ingest/offline_test.go": 1520,
-    "internal/tray/tray.go": 1728,
     "internal/tray/tray_test.go": 3363
   }
 }
