@@ -26,6 +26,7 @@ import (
 // the cardRoots behaviour (ingest.RemovableDriveDetection is false).
 var (
 	listCardVolumes         = ingest.ListCardVolumes
+	listRemovableDrives     = ingest.ListRemovableDrives
 	isRemovableDriveRoot    = ingest.IsRemovableDriveRoot
 	removableDriveDetection = ingest.RemovableDriveDetection
 )

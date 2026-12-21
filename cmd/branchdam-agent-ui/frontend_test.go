@@ -335,7 +335,7 @@ let ingestSpeedRunKey = null;
 		"escapeHtml", "raw", "cell", "fmtBytes", "fmtDuration", "baseName",
 		"pill", "table", "actionButtonRow",
 		"recordIngestSample", "ingestBusyRows", "cancelIngestButton", "pauseIngestButton",
-		"renderIngest", "ingestTile", "cardMountSetupText", "renderOverview",
+		"renderIngest", "ingestTile", "cardDetectionMain", "cardMountSetupText", "renderOverview",
 	} {
 		b.WriteString(extractJSFunction(t, src, fn))
 	}
@@ -690,6 +690,100 @@ assert.strictEqual(formatSyncSummary({ Emitted: 1, AnnotationsSkipped: 2 }), "1 
 assert.strictEqual(formatSyncSummary({ dryRun: true, emitted: 1 }), "would link 1 (dry run)");
 `
 	if out, err := nodeScriptCmd(t, node, script).CombinedOutput(); err != nil {
+		t.Fatalf("node: %v\n%s", err, out)
+	}
+}
+
+// TestWindowsRemovableDriveDetectionUI verifies the Overview "Card detection"
+// tile, platform-aware empty note, and detected removable-drive list under node.
+func TestWindowsRemovableDriveDetectionUI(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not installed")
+	}
+	raw, err := os.ReadFile(filepath.Join("frontend", "dist", "app.js"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := strings.ReplaceAll(string(raw), "\r\n", "\n")
+	var b strings.Builder
+	b.WriteString(`
+function makeEl(tag) {
+  return {
+    tagName: tag.toUpperCase(),
+    className: "",
+    textContent: "",
+    innerHTML: "",
+    hidden: false,
+    children: [],
+    appendChild(c) { this.children.push(c); return c; },
+  };
+}
+const detectedEl = makeEl("div");
+const document = {
+  createElement: makeEl,
+  getElementById: (id) => (id === "detected-drives-list" ? detectedEl : null),
+};
+const dot = (text) => ({ dot: text });
+`)
+	for _, fn := range []string{"cardDetectionMain", "cardMountEmptyNote", "formatDetectedDrive", "renderDetectedDrives"} {
+		b.WriteString(extractJSFunction(t, src, fn))
+	}
+	b.WriteString(`
+const assert = require("node:assert/strict");
+
+// Card detection tile on Windows (removableDriveDetection: true) never shows Off.
+const winEmpty = cardDetectionMain({ removableDriveDetection: true, watchDirs: [] });
+assert.strictEqual(winEmpty, "Removable drives");
+assert.ok(!String(winEmpty).includes("Off"));
+assert.strictEqual(
+  cardDetectionMain({ removableDriveDetection: true, watchDirs: ["C:\\Cards"] }),
+  "Removable drives · 1 folder",
+);
+assert.strictEqual(
+  cardDetectionMain({ removableDriveDetection: true, watchDirs: ["C:\\A", "D:\\B"] }),
+  "Removable drives · 2 folders",
+);
+
+// Non-Windows keeps existing wording.
+assert.deepStrictEqual(cardDetectionMain({ removableDriveDetection: false, watchDirs: [] }), { dot: "Off" });
+assert.strictEqual(cardDetectionMain({ removableDriveDetection: false, watchDirs: ["/Volumes"] }), "1 folder watched");
+
+// Platform-aware empty note.
+const winNote = cardMountEmptyNote("windows");
+assert.ok(winNote.includes("detected automatically"), winNote);
+assert.ok(!winNote.toLowerCase().includes("off"), winNote);
+assert.strictEqual(cardMountEmptyNote("darwin"), "No card mount folders — card auto-detection is off.");
+assert.strictEqual(cardMountEmptyNote("linux"), "No card mount folders — card auto-detection is off.");
+
+// Detected drives list on non-Windows is hidden.
+renderDetectedDrives({ removableDriveDetection: false, detectedRemovableDrives: [] });
+assert.strictEqual(detectedEl.hidden, true);
+assert.strictEqual(detectedEl.children.length, 0);
+
+// On Windows with no drives detected right now.
+renderDetectedDrives({ removableDriveDetection: true, detectedRemovableDrives: [] });
+assert.strictEqual(detectedEl.hidden, false);
+assert.strictEqual(detectedEl.children.length, 1);
+assert.strictEqual(detectedEl.children[0].textContent, "No removable drive detected right now");
+
+// On Windows with drives detected (with and without label).
+renderDetectedDrives({
+  removableDriveDetection: true,
+  detectedRemovableDrives: [
+    { path: "E:\\", label: "EOS_DIGITAL" },
+    { path: "F:\\" },
+  ],
+});
+assert.strictEqual(detectedEl.hidden, false);
+const ul = detectedEl.children.find((c) => c.tagName === "UL");
+assert.ok(ul, "expected UL for detected drives");
+assert.deepStrictEqual(
+  ul.children.map((li) => li.textContent),
+  ["E:\\ (EOS_DIGITAL)", "F:\\"],
+);
+`)
+	if out, err := nodeScriptCmd(t, node, b.String()).CombinedOutput(); err != nil {
 		t.Fatalf("node: %v\n%s", err, out)
 	}
 }

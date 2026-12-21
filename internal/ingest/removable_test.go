@@ -197,3 +197,44 @@ func TestWithoutDriveRoots(t *testing.T) {
 		t.Errorf("no drives: withoutDriveRoots = %v, want cardRoots unchanged", got)
 	}
 }
+
+// TestListRemovableDrives checks that ListRemovableDrives reads from the
+// same listRemovableDrivesFn hook ListCardVolumes uses, attaches volume
+// labels from driveLabelFn, and returns an empty slice when none exist.
+func TestListRemovableDrives(t *testing.T) {
+	origList, origLabel := listRemovableDrivesFn, driveLabelFn
+	t.Cleanup(func() { listRemovableDrivesFn, driveLabelFn = origList, origLabel })
+
+	listRemovableDrivesFn = func() ([]string, error) { return []string{`E:\`, `F:\`}, nil }
+	driveLabelFn = func(root string) string {
+		if root == `E:\` {
+			return "EOS_DIGITAL"
+		}
+		return ""
+	}
+	got, err := ListRemovableDrives()
+	if err != nil {
+		t.Fatalf("ListRemovableDrives() err = %v", err)
+	}
+	want := []RemovableDrive{
+		{Path: `E:\`, Label: "EOS_DIGITAL"},
+		{Path: `F:\`},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("ListRemovableDrives() = %+v, want %+v", got, want)
+	}
+
+	listRemovableDrivesFn = func() ([]string, error) { return nil, nil }
+	got, err = ListRemovableDrives()
+	if err != nil {
+		t.Fatalf("empty ListRemovableDrives() err = %v", err)
+	}
+	if len(got) != 0 {
+		t.Errorf("empty ListRemovableDrives() = %+v, want empty slice", got)
+	}
+
+	listRemovableDrivesFn = func() ([]string, error) { return nil, errors.New("boom") }
+	if _, err := ListRemovableDrives(); err == nil {
+		t.Error("expected error from listRemovableDrivesFn to propagate")
+	}
+}

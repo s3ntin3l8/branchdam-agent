@@ -78,13 +78,41 @@ func driveRoot(path string) string {
 // cardRoots configured.
 const RemovableDriveDetection = removableDriveDetection
 
-// listRemovableDrivesFn and driveTypeFn are the platform hooks
+// RemovableDrive describes a removable drive detected by the OS (Windows:
+// DRIVE_REMOVABLE with media present), along with its volume label when
+// available.
+type RemovableDrive struct {
+	Path  string `json:"path"`
+	Label string `json:"label,omitempty"`
+}
+
+// listRemovableDrivesFn, driveTypeFn and driveLabelFn are the platform hooks
 // (removable_windows.go / removable_other.go), indirected so tests can
 // script a Windows drive layout on any OS.
 var (
 	listRemovableDrivesFn = listRemovableDrives
 	driveTypeFn           = driveType
+	driveLabelFn          = driveLabel
 )
+
+// ListRemovableDrives returns the removable drives currently detected with
+// media present (Windows only; an empty slice elsewhere), along with each
+// drive's volume label when available. It uses listRemovableDrivesFn, the
+// same hook ListCardVolumes uses, so the UI and detector always agree.
+func ListRemovableDrives() ([]RemovableDrive, error) {
+	drives, err := listRemovableDrivesFn()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]RemovableDrive, 0, len(drives))
+	for _, d := range drives {
+		out = append(out, RemovableDrive{
+			Path:  d,
+			Label: driveLabelFn(d),
+		})
+	}
+	return out, nil
+}
 
 // IsRemovableDriveRoot reports whether path is the root of a drive the OS
 // currently reports as removable (`E:\` for an SD card on Windows). Always

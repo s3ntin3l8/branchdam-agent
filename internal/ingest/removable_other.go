@@ -10,3 +10,5 @@ const removableDriveDetection = false
 func listRemovableDrives() ([]string, error) { return nil, nil }
 
 func driveType(string) uint32 { return 0 }
+
+func driveLabel(string) string { return "" }

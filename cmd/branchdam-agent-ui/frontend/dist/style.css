@@ -561,6 +561,9 @@ details.custom-mappings[open] > summary {
 
 .field-row.field-row-add > button { grid-column: input; justify-self: start; }
 .field-list-empty { margin: 4px 0 8px var(--field-control-offset); }
+.field-detected-drives { margin: 4px 0 8px var(--field-control-offset); font-size: var(--font-small); color: var(--fg-muted); }
+.field-detected-drives-empty, .field-detected-drives-heading { margin: 0; }
+.field-detected-drives-list { margin: 4px 0 0; padding-left: 18px; }
 
 /* [hidden] is load-bearing, not decoration: once .field-row declares
    display:grid, the user-agent's own default "[hidden] { display: none }"

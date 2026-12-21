@@ -343,8 +343,15 @@ func cardPositionFrom(ctx context.Context) CardPosition {
 // Configured-vs-Err distinction that preserves the "never fabricate a
 // number" invariant the stub used to hold as a literal string.
 type Status struct {
-	WatchDirs    []string     `json:"watchDirs"`
-	ScratchUsage ScratchUsage `json:"scratchUsage"`
+	WatchDirs []string `json:"watchDirs"`
+	// RemovableDriveDetection reports whether this platform polls
+	// removable drives directly (Windows) in addition to WatchDirs.
+	RemovableDriveDetection bool `json:"removableDriveDetection"`
+	// DetectedRemovableDrives lists the removable drives currently detected
+	// with media present (Windows only; empty slice elsewhere). Filled by
+	// listRemovableDrives (the same hook the card detector uses).
+	DetectedRemovableDrives []ingest.RemovableDrive `json:"detectedRemovableDrives"`
+	ScratchUsage            ScratchUsage            `json:"scratchUsage"`
 	// ServerStorage is the server's ingest-disk free space from the last
 	// drain pass's handshake, shown next to ScratchUsage.
 	ServerStorage ServerStorage `json:"serverStorage"`
@@ -3060,34 +3067,46 @@ func (r *Runner) Status(selfUpdate UpdateStatus) Status {
 		lastHandshakeAt = lastDrain.LastHandshakeAt
 	}
 
+	detectedDrives := []ingest.RemovableDrive{}
+	if removableDriveDetection {
+		drives, err := listRemovableDrives()
+		if err != nil {
+			slog.Debug("tray: listing removable drives for status failed", "err", agentlog.Sanitize(err.Error()))
+		} else if len(drives) > 0 {
+			detectedDrives = drives
+		}
+	}
+
 	return Status{
-		WatchDirs:        watchDirs,
-		DeletedCopies:    r.DeletedCopies(),
-		LastRemoval:      r.LastRemoval(),
-		ScratchUsage:     scratchUsage,
-		ServerStorage:    serverStorageOf(lastDrain),
-		QueueStatus:      qs,
-		LastIngest:       last,
-		SelfUpdate:       selfUpdate,
-		Paused:           r.paused.Load(),
-		Busy:             busy,
-		BusyCard:         busyCard,
-		BusySince:        busySince,
-		IngestProgress:   prog,
-		RunProgress:      runProg,
-		HandshakeOK:      lastDrain != nil && lastDrain.HandshakeOK,
-		LastHandshakeAt:  lastHandshakeAt,
-		HasDrained:       lastDrain != nil,
-		InFlightDrain:    inFlightDrain,
-		InFlightPrune:    inFlightPrune,
-		Integrations:     integrations,
-		Hooks:            hooks,
-		ConfigIncomplete: configIncomplete,
-		UploadMode:       uploadMode,
-		MissingFields:    missingFields,
-		ConfigRevision:   configRevision,
-		ServerProbe:      lastProbe,
-		InFlightProbe:    inFlightProbe,
+		WatchDirs:               watchDirs,
+		RemovableDriveDetection: removableDriveDetection,
+		DetectedRemovableDrives: detectedDrives,
+		DeletedCopies:           r.DeletedCopies(),
+		LastRemoval:             r.LastRemoval(),
+		ScratchUsage:            scratchUsage,
+		ServerStorage:           serverStorageOf(lastDrain),
+		QueueStatus:             qs,
+		LastIngest:              last,
+		SelfUpdate:              selfUpdate,
+		Paused:                  r.paused.Load(),
+		Busy:                    busy,
+		BusyCard:                busyCard,
+		BusySince:               busySince,
+		IngestProgress:          prog,
+		RunProgress:             runProg,
+		HandshakeOK:             lastDrain != nil && lastDrain.HandshakeOK,
+		LastHandshakeAt:         lastHandshakeAt,
+		HasDrained:              lastDrain != nil,
+		InFlightDrain:           inFlightDrain,
+		InFlightPrune:           inFlightPrune,
+		Integrations:            integrations,
+		Hooks:                   hooks,
+		ConfigIncomplete:        configIncomplete,
+		UploadMode:              uploadMode,
+		MissingFields:           missingFields,
+		ConfigRevision:          configRevision,
+		ServerProbe:             lastProbe,
+		InFlightProbe:           inFlightProbe,
 
 		UploadPausedMetered:   r.meteredUploadPaused(pauseUploadOnMetered),
 		IngestCancelRequested: busy && cancelRequested,
