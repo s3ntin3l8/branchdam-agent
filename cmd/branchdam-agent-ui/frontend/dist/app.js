@@ -1476,6 +1476,69 @@ function ingestTile(status, nowMs = Date.now()) {
   return { title: "Ingest", main: dot("No ingest yet", "neutral") };
 }
 
+// cardDetectionMain formats the Overview "Card detection" tile's main text.
+// On Windows (status.removableDriveDetection), removable drives are polled
+// even with no watchDirs configured, so the tile never shows "Off".
+function cardDetectionMain(status) {
+  const watchDirs = status.watchDirs ?? [];
+  const n = watchDirs.length;
+  const folders = n ? `${n} folder${n === 1 ? "" : "s"}` : "";
+  if (status.removableDriveDetection) {
+    return n ? `Removable drives · ${folders}` : "Removable drives";
+  }
+  return n ? `${folders} watched` : dot("Off", "neutral");
+}
+
+// cardMountEmptyNote is the empty-state note under "Card mount folders"
+// (ingest.cardRoots), tailored to the agent's platform (SettingsView.Platform).
+function cardMountEmptyNote(platform) {
+  if (platform === "windows") {
+    return "Removable drives (SD/CF card readers, USB sticks) are detected automatically. Add a folder here only if your cards appear somewhere else.";
+  }
+  return "No card mount folders — card auto-detection is off.";
+}
+
+// formatDetectedDrive formats one RemovableDrive entry from status JSON
+// (path plus optional volume label).
+function formatDetectedDrive(d) {
+  if (!d) return "";
+  const path = typeof d === "string" ? d : (d.path ?? "");
+  const label = typeof d === "object" && d.label ? ` (${d.label})` : "";
+  return path + label;
+}
+
+// renderDetectedDrives updates the live removable-drive list under "Card
+// mount folders" without touching the settings form container itself.
+function renderDetectedDrives(status, el = document.getElementById("detected-drives-list")) {
+  if (!el) return;
+  el.innerHTML = "";
+  if (!status || !status.removableDriveDetection) {
+    el.hidden = true;
+    return;
+  }
+  el.hidden = false;
+  const drives = status.detectedRemovableDrives ?? [];
+  if (!drives.length) {
+    const empty = document.createElement("p");
+    empty.className = "empty field-detected-drives-empty";
+    empty.textContent = "No removable drive detected right now";
+    el.appendChild(empty);
+    return;
+  }
+  const heading = document.createElement("p");
+  heading.className = "field-detected-drives-heading";
+  heading.textContent = "Detected removable drives:";
+  el.appendChild(heading);
+  const ul = document.createElement("ul");
+  ul.className = "field-detected-drives-list";
+  for (const d of drives) {
+    const li = document.createElement("li");
+    li.textContent = formatDetectedDrive(d);
+    ul.appendChild(li);
+  }
+  el.appendChild(ul);
+}
+
 // cardMountSetupText is the setup checklist's hint for ingest.cardRoots,
 // with the example for the agent's platform (SettingsView.Platform).
 function cardMountSetupText(platform) {
@@ -1593,10 +1656,9 @@ function renderOverview(status, settings) {
     sub: serverSub.join(" · "),
   });
 
-  const watchDirs = status.watchDirs ?? [];
   tiles.push({
     title: "Card detection",
-    main: watchDirs.length ? `${watchDirs.length} folder${watchDirs.length === 1 ? "" : "s"} watched` : dot("Off", "neutral"),
+    main: cardDetectionMain(status),
   });
 
   // Working copy folder disk usage (issue #274 -- replaces the old
@@ -1773,6 +1835,7 @@ function render(view) {
   renderIntegrations(status);
   renderHooks(status);
   renderSelfUpdate(status, view.settings);
+  renderDetectedDrives(status);
 }
 
 function showError(message) {
@@ -1849,6 +1912,9 @@ function showCategory(panelId) {
   // own contents, so this doesn't reopen the door
   // TestCategorySwitchingNeverRerenders exists to keep shut.
   renderSetupBanner(lastStatus);
+  // Opening Storage refreshes the live #detected-drives-list (only that
+  // div is updated by poll(), never the settings form container itself).
+  if (panelId === "panel-storage") poll();
 }
 
 function initNav() {
@@ -1971,8 +2037,8 @@ const STORAGE_NAMING_FIELDS = [
     label: "Card mount folders",
     kind: "folderList",
     get: (sv) => sv.CardRoots ?? [],
-    emptyNote: "No card mount folders — card auto-detection is off (Windows still detects removable drives).",
-    note: "The folder where the OS mounts cards: /Volumes on macOS; /media/<you> or /run/media/<you> on Linux. Pick the folder that contains the card, not the card itself. On Windows this can stay empty, because removable drives are detected without it.",
+    emptyNote: (sv) => cardMountEmptyNote(sv.Platform),
+    note: "The folder where the OS mounts cards: /Volumes on macOS; /media/<you> or /run/media/<you> on Linux. Pick the folder that contains the card, not the card itself. On Windows this can stay empty, because removable drives are detected without it. A card reader that shows up as a local disk is not detected automatically (and a bare drive letter has no parent folder). Mount it in a folder and add that folder, or use Import from folder…",
   },
   {
     key: "ingest.allowedExtensions",
@@ -2857,7 +2923,7 @@ function renderFolderListField(f, sv) {
     if (values.length === 0) {
       const empty = document.createElement("p");
       empty.className = "empty field-list-empty";
-      empty.textContent = f.emptyNote ?? "";
+      empty.textContent = typeof f.emptyNote === "function" ? f.emptyNote(sv) : (f.emptyNote ?? "");
       rows.appendChild(empty);
     }
 
@@ -2919,6 +2985,14 @@ function renderFolderListField(f, sv) {
   }
 
   render();
+  if (f.note) wrap.appendChild(fieldNote(f.note));
+  if (f.key === "ingest.cardRoots") {
+    const detected = document.createElement("div");
+    detected.id = "detected-drives-list";
+    detected.className = "field-detected-drives";
+    wrap.appendChild(detected);
+    renderDetectedDrives(lastStatus, detected);
+  }
   return wrap;
 }
 

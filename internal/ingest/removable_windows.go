@@ -40,3 +40,18 @@ func mediaPresent(root string) bool {
 	_, err := os.Stat(root)
 	return err == nil
 }
+
+// driveLabel returns the volume label of root via GetVolumeInformation, or
+// "" if unavailable.
+func driveLabel(root string) string {
+	p, err := windows.UTF16PtrFromString(root)
+	if err != nil {
+		return ""
+	}
+	var buf [windows.MAX_PATH + 1]uint16
+	err = windows.GetVolumeInformation(p, &buf[0], uint32(len(buf)), nil, nil, nil, nil, 0)
+	if err != nil {
+		return ""
+	}
+	return windows.UTF16ToString(buf[:])
+}

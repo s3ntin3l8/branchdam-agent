@@ -335,7 +335,7 @@ let ingestSpeedRunKey = null;
 		"escapeHtml", "raw", "cell", "fmtBytes", "fmtDuration", "baseName",
 		"pill", "table", "actionButtonRow",
 		"recordIngestSample", "ingestBusyRows", "cancelIngestButton", "pauseIngestButton",
-		"renderIngest", "ingestTile", "cardMountSetupText", "renderOverview",
+		"renderIngest", "ingestTile", "cardDetectionMain", "cardMountSetupText", "renderOverview",
 	} {
 		b.WriteString(extractJSFunction(t, src, fn))
 	}
@@ -691,5 +691,142 @@ assert.strictEqual(formatSyncSummary({ dryRun: true, emitted: 1 }), "would link 
 `
 	if out, err := nodeScriptCmd(t, node, script).CombinedOutput(); err != nil {
 		t.Fatalf("node: %v\n%s", err, out)
+	}
+}
+
+// TestWindowsRemovableDriveDetectionUI verifies the Overview "Card detection"
+// tile, platform-aware empty note, and detected removable-drive list under node.
+func TestWindowsRemovableDriveDetectionUI(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not installed")
+	}
+	raw, err := os.ReadFile(filepath.Join("frontend", "dist", "app.js"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := strings.ReplaceAll(string(raw), "\r\n", "\n")
+	var b strings.Builder
+	b.WriteString(`
+function makeEl(tag) {
+  return {
+    tagName: tag.toUpperCase(),
+    id: "",
+    className: "",
+    textContent: "",
+    innerHTML: "",
+    hidden: false,
+    children: [],
+    appendChild(c) { this.children.push(c); return c; },
+    addEventListener() {},
+  };
+}
+const detectedEl = makeEl("div");
+const document = {
+  createElement: makeEl,
+  getElementById: (id) => (id === "detected-drives-list" ? detectedEl : null),
+};
+const dot = (text) => ({ dot: text });
+const getApp = () => null;
+const saveSetting = () => {};
+const setFieldStatus = () => {};
+let lastStatus = null;
+`)
+	for _, fn := range []string{"cardDetectionMain", "cardMountEmptyNote", "formatDetectedDrive", "renderDetectedDrives", "fieldNote", "renderFolderListField"} {
+		b.WriteString(extractJSFunction(t, src, fn))
+	}
+	b.WriteString(`
+const assert = require("node:assert/strict");
+
+// Card detection tile on Windows (removableDriveDetection: true) never shows Off.
+const winEmpty = cardDetectionMain({ removableDriveDetection: true, watchDirs: [] });
+assert.strictEqual(winEmpty, "Removable drives");
+assert.ok(!String(winEmpty).includes("Off"));
+assert.strictEqual(
+  cardDetectionMain({ removableDriveDetection: true, watchDirs: ["C:\\Cards"] }),
+  "Removable drives · 1 folder",
+);
+assert.strictEqual(
+  cardDetectionMain({ removableDriveDetection: true, watchDirs: ["C:\\A", "D:\\B"] }),
+  "Removable drives · 2 folders",
+);
+
+// Non-Windows keeps existing wording.
+assert.deepStrictEqual(cardDetectionMain({ removableDriveDetection: false, watchDirs: [] }), { dot: "Off" });
+assert.strictEqual(cardDetectionMain({ removableDriveDetection: false, watchDirs: ["/Volumes"] }), "1 folder watched");
+
+// Platform-aware empty note.
+const winNote = cardMountEmptyNote("windows");
+assert.ok(winNote.includes("detected automatically"), winNote);
+assert.ok(!winNote.toLowerCase().includes("off"), winNote);
+assert.strictEqual(cardMountEmptyNote("darwin"), "No card mount folders — card auto-detection is off.");
+assert.strictEqual(cardMountEmptyNote("linux"), "No card mount folders — card auto-detection is off.");
+
+// Detected drives list on non-Windows is hidden.
+renderDetectedDrives({ removableDriveDetection: false, detectedRemovableDrives: [] });
+assert.strictEqual(detectedEl.hidden, true);
+assert.strictEqual(detectedEl.children.length, 0);
+
+// On Windows with no drives detected right now.
+renderDetectedDrives({ removableDriveDetection: true, detectedRemovableDrives: [] });
+assert.strictEqual(detectedEl.hidden, false);
+assert.strictEqual(detectedEl.children.length, 1);
+assert.strictEqual(detectedEl.children[0].textContent, "No removable drive detected right now");
+
+// On Windows with drives detected (with and without label).
+renderDetectedDrives({
+  removableDriveDetection: true,
+  detectedRemovableDrives: [
+    { path: "E:\\", label: "EOS_DIGITAL" },
+    { path: "F:\\" },
+  ],
+});
+assert.strictEqual(detectedEl.hidden, false);
+const ul = detectedEl.children.find((c) => c.tagName === "UL");
+assert.ok(ul, "expected UL for detected drives");
+assert.deepStrictEqual(
+  ul.children.map((li) => li.textContent),
+  ["E:\\ (EOS_DIGITAL)", "F:\\"],
+);
+
+// renderFolderListField renders f.note and populates its detached
+// #detected-drives-list div immediately (even before attachment to document).
+document.getElementById = () => null;
+const noteText = "A card reader that shows up as a local disk is not detected automatically.";
+lastStatus = {
+  removableDriveDetection: true,
+  detectedRemovableDrives: [{ path: "E:\\", label: "EOS_DIGITAL" }],
+};
+const winWrap = renderFolderListField(
+  { key: "ingest.cardRoots", label: "Card mount folders", get: () => [], emptyNote: () => winNote, note: noteText },
+  {},
+);
+const renderedNote = winWrap.children.find((c) => c.className === "field-note");
+assert.ok(renderedNote, "expected f.note to be rendered by renderFolderListField");
+assert.strictEqual(renderedNote.textContent, noteText);
+const winDetached = winWrap.children.find((c) => c.id === "detected-drives-list");
+assert.ok(winDetached, "expected #detected-drives-list div");
+assert.strictEqual(winDetached.hidden, false);
+assert.ok(winDetached.children.some((c) => c.tagName === "UL"), "expected detached drive list populated on initial render");
+
+// On non-Windows the detached div starts hidden immediately.
+lastStatus = { removableDriveDetection: false, detectedRemovableDrives: [] };
+const macWrap = renderFolderListField(
+  { key: "ingest.cardRoots", label: "Card mount folders", get: () => [], emptyNote: () => "", note: noteText },
+  {},
+);
+const macDetached = macWrap.children.find((c) => c.id === "detected-drives-list");
+assert.ok(macDetached, "expected #detected-drives-list div");
+assert.strictEqual(macDetached.hidden, true);
+assert.strictEqual(macDetached.children.length, 0);
+`)
+	if out, err := nodeScriptCmd(t, node, b.String()).CombinedOutput(); err != nil {
+		t.Fatalf("node: %v\n%s", err, out)
+	}
+	if strings.Contains(src, "Import from folder….") {
+		t.Error("ingest.cardRoots note has a doubled period after ellipsis")
+	}
+	if !strings.Contains(src, "Import from folder…") {
+		t.Error("ingest.cardRoots note missing Import from folder… advice")
 	}
 }

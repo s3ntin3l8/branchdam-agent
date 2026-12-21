@@ -2,6 +2,8 @@ package tray
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -37,14 +39,24 @@ func (f *fakeRemovableDrives) current() []string {
 func installFakeRemovableDrives(t *testing.T) *fakeRemovableDrives {
 	t.Helper()
 	f := &fakeRemovableDrives{}
-	origList, origIs, origDetect := listCardVolumes, isRemovableDriveRoot, removableDriveDetection
+	origList, origRem, origIs, origDetect := listCardVolumes, listRemovableDrives, isRemovableDriveRoot, removableDriveDetection
 	removableDriveDetection = true
 	listCardVolumes = func(cardRoots []string, requireDCIM bool) ([]string, error) {
 		vols, err := ingest.ListVolumesUnder(cardRoots, requireDCIM)
 		return append(vols, f.current()...), err
 	}
+	listRemovableDrives = func() ([]ingest.RemovableDrive, error) {
+		drives := f.current()
+		out := make([]ingest.RemovableDrive, 0, len(drives))
+		for _, d := range drives {
+			out = append(out, ingest.RemovableDrive{Path: d})
+		}
+		return out, nil
+	}
 	isRemovableDriveRoot = func(p string) bool { return slices.Contains(f.current(), p) }
-	t.Cleanup(func() { listCardVolumes, isRemovableDriveRoot, removableDriveDetection = origList, origIs, origDetect })
+	t.Cleanup(func() {
+		listCardVolumes, listRemovableDrives, isRemovableDriveRoot, removableDriveDetection = origList, origRem, origIs, origDetect
+	})
 	return f
 }
 
@@ -150,4 +162,80 @@ func TestVolumeName(t *testing.T) {
 			t.Errorf("volumeName(%q) = %q, want %q", in, got, want)
 		}
 	}
+}
+
+func TestStatusDetectedRemovableDrives(t *testing.T) {
+	t.Run("windows detection enabled returns drives and labels", func(t *testing.T) {
+		origRem, origDetect := listRemovableDrives, removableDriveDetection
+		t.Cleanup(func() { listRemovableDrives, removableDriveDetection = origRem, origDetect })
+		removableDriveDetection = true
+		listRemovableDrives = func() ([]ingest.RemovableDrive, error) {
+			return []ingest.RemovableDrive{
+				{Path: `E:\`, Label: "EOS_DIGITAL"},
+				{Path: `F:\`},
+			}, nil
+		}
+
+		st := NewRunner(&fakeIngester{}, nil, "").Status(UpdateStatus{})
+		if !st.RemovableDriveDetection {
+			t.Error("expected RemovableDriveDetection = true")
+		}
+		if len(st.DetectedRemovableDrives) != 2 || st.DetectedRemovableDrives[0].Path != `E:\` || st.DetectedRemovableDrives[0].Label != "EOS_DIGITAL" {
+			t.Fatalf("DetectedRemovableDrives = %+v, want E:\\ (EOS_DIGITAL) and F:\\", st.DetectedRemovableDrives)
+		}
+		raw, err := json.Marshal(st)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var decoded map[string]any
+		if err := json.Unmarshal(raw, &decoded); err != nil {
+			t.Fatal(err)
+		}
+		if decoded["removableDriveDetection"] != true {
+			t.Errorf("JSON removableDriveDetection = %v, want true", decoded["removableDriveDetection"])
+		}
+		drives, ok := decoded["detectedRemovableDrives"].([]any)
+		if !ok || len(drives) != 2 {
+			t.Fatalf("JSON detectedRemovableDrives = %#v, want 2-element array", decoded["detectedRemovableDrives"])
+		}
+	})
+
+	t.Run("lister error degrades to empty JSON array", func(t *testing.T) {
+		origRem, origDetect := listRemovableDrives, removableDriveDetection
+		t.Cleanup(func() { listRemovableDrives, removableDriveDetection = origRem, origDetect })
+		removableDriveDetection = true
+		listRemovableDrives = func() ([]ingest.RemovableDrive, error) {
+			return nil, errors.New("GetLogicalDrives failed")
+		}
+		st := NewRunner(&fakeIngester{}, nil, "").Status(UpdateStatus{})
+		if st.DetectedRemovableDrives == nil || len(st.DetectedRemovableDrives) != 0 {
+			t.Errorf("DetectedRemovableDrives = %#v, want non-nil empty slice", st.DetectedRemovableDrives)
+		}
+	})
+
+	t.Run("detection disabled returns empty JSON array", func(t *testing.T) {
+		withoutRemovableDetection(t)
+		st := NewRunner(&fakeIngester{}, nil, "").Status(UpdateStatus{})
+		if st.RemovableDriveDetection {
+			t.Error("expected RemovableDriveDetection = false")
+		}
+		if st.DetectedRemovableDrives == nil || len(st.DetectedRemovableDrives) != 0 {
+			t.Errorf("DetectedRemovableDrives = %#v, want non-nil empty slice", st.DetectedRemovableDrives)
+		}
+		raw, err := json.Marshal(st)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var decoded map[string]any
+		if err := json.Unmarshal(raw, &decoded); err != nil {
+			t.Fatal(err)
+		}
+		if decoded["removableDriveDetection"] != false {
+			t.Errorf("JSON removableDriveDetection = %v, want false", decoded["removableDriveDetection"])
+		}
+		drives, ok := decoded["detectedRemovableDrives"].([]any)
+		if !ok || len(drives) != 0 {
+			t.Fatalf("JSON detectedRemovableDrives = %#v, want empty array []", decoded["detectedRemovableDrives"])
+		}
+	})
 }
