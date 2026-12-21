@@ -11,7 +11,7 @@ tray systray menu item (`internal/tray/settingsmenu.go` /
 `integrationsmenu.go`). Issue #211 (Track 3d's slimming half) removed those
 menu items -- their config values now graduate into the Wails Settings
 window instead (`cmd/branchdam-agent-ui/frontend/dist/app-settings.js`'s
-`FREE_TEXT_FIELDS`/`CHECKBOX_FIELDS`/`renderIntegrationBlock`), which reads
+`renderIntegrationBlock`), which reads
 the identical `SettingsView` fields and writes through the identical
 `SetBool`/`SetInt`/`SetString`/`SetIntegrationPath`/`SetIntegrationRewrites`
 methods this doc already tracks. The `SettingsView` field, `SettingsField`
