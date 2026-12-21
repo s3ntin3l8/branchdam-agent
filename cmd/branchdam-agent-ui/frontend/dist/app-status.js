@@ -531,10 +531,22 @@ function renderIngest(status, nowMs = Date.now()) {
     if (!last) {
       html += `<p class="empty">No ingest has run this session.</p>`;
     } else {
+      const deferredHeld = last.deferred ?? 0;
+      let countLine = `${last.submitted ?? 0} / ${last.skipped ?? 0} / ${last.failed ?? 0}`;
+      if (deferredHeld > 0) {
+        const unreachable = last.deferredUnreachable ?? 0;
+        const storageFull = last.deferredStorageFull ?? 0;
+        let why = "metered connection";
+        if (unreachable === deferredHeld) why = "server unreachable";
+        else if (storageFull === deferredHeld) why = "server storage full";
+        else if (unreachable > 0 || storageFull > 0) why = "server unreachable";
+        const grouped = String(deferredHeld).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+        countLine += ` · ${grouped} held (${why}) — import again`;
+      }
       const rows = [
         ["Card", last.cardPath],
         ["Started", fmtTime(last.startedAt) ?? "—"],
-        ["Submitted / Skipped / Failed", `${last.submitted ?? 0} / ${last.skipped ?? 0} / ${last.failed ?? 0}`],
+        ["Submitted / Skipped / Failed", countLine],
       ];
       if (last.trashedOnServer) rows.push(["Trashed on server (not offered)", `${last.trashedOnServer}`]);
       if (last.resumed) rows.push(["Resumed from earlier run", `${last.resumed ?? 0}`]);

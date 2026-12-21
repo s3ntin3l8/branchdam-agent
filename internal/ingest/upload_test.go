@@ -18,7 +18,6 @@ import (
 	"github.com/zeebo/blake3"
 
 	"github.com/s3ntin3l8/branchdam-agent/internal/branchdam"
-	"github.com/s3ntin3l8/branchdam-agent/internal/config"
 )
 
 // recordingUploader is a fake /upload endpoint: it reads the body,
@@ -76,18 +75,6 @@ func blake3Bytes(b []byte) string {
 	h := blake3.New()
 	_, _ = h.Write(b)
 	return fmt.Sprintf("%x", h.Sum(nil))
-}
-
-func newUploadEngine(u uploader, localRoot string) *Engine {
-	e := NewEngine(nil, "test-agent", config.IngestConfig{
-		LocalEditRoot: localRoot,
-		UploadStream:  new(true),
-		PathTemplate:  "2026/{original_name}",
-	}, nil)
-	e.Uploader = u
-	e.Exiftool = &Exiftool{}
-	e.IsMetered = func() (bool, error) { return false, nil }
-	return e
 }
 
 func writeUploadCardFile(t *testing.T, cardRoot, name, content string, mtime time.Time) string {

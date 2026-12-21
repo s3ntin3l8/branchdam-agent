@@ -168,7 +168,15 @@ func (e *Engine) streamUploadInPlace(ctx context.Context, fr FileResult, it uplo
 	}
 
 	it.preScreened = true
-	resp, err := e.uploadLocalCopy(ctx, it.srcPath, w, it)
+	resp, err, stop := e.uploadLocalCopyRetry(ctx, it.srcPath, w, it)
+	if stop != nil {
+		if it.pass != nil {
+			it.pass.stopped = stop
+		}
+		// No queue row will take an interrupted tus upload's URL.
+		tusAbandon(context.WithoutCancel(ctx), e.Uploader, tusInterruptedURL(err))
+		return e.holdInPlace(fr, it, holdReasonAfterUploadError(err))
+	}
 	if heldAfterUploadError(err) {
 		reason := holdReasonAfterUploadError(err)
 		if it.pass.hold == "" {

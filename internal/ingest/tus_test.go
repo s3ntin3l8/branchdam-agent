@@ -826,6 +826,7 @@ func tusEngine(f *tusFake, localRoot string, minBytes int64) *Engine {
 	}, nil)
 	e.Exiftool = &Exiftool{}
 	e.IsMetered = func() (bool, error) { return false, nil }
+	useExhaustedUploadRetry(e)
 	return e
 }
 

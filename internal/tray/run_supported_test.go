@@ -34,6 +34,21 @@ func TestSummarizeReturnsNotConfigured(t *testing.T) {
 	}
 }
 
+func TestSummarizeShowsHeldFiles(t *testing.T) {
+	st := Status{LastIngest: &IngestSummary{
+		StartedAt: time.Now(), Submitted: 0, Skipped: 75, Failed: 0,
+		Deferred: 2640, DeferredUnreachable: 2640,
+	}}
+	if got := summarize(st); !strings.Contains(got, "0 ok, 75 skipped, 0 failed · 2,640 held (server unreachable) — import again") {
+		t.Errorf("summarize() = %q, want the held clause", got)
+	}
+	st.LastIngest.Deferred = 0
+	st.LastIngest.DeferredUnreachable = 0
+	if got := summarize(st); strings.Contains(got, "held") {
+		t.Errorf("summarize() = %q, want no held clause when nothing was deferred", got)
+	}
+}
+
 func TestSummarizeShowsQueuedUploads(t *testing.T) {
 	st := Status{LastIngest: &IngestSummary{StartedAt: time.Now(), Submitted: 3, Queued: 2}}
 	if got := summarize(st); !strings.Contains(got, "3 ok, 2 queued, 0 skipped") {

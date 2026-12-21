@@ -17,6 +17,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -112,6 +114,54 @@ type IngestSummary struct {
 	// ingest.ErrCanceled, so OK() is false and the card is never
 	// auto-ejected. Re-running the ingest picks up where it stopped.
 	Canceled bool `json:"canceled,omitempty"`
+}
+
+// groupThousands renders n with thousands separators (2640 → "2,640").
+func groupThousands(n int) string {
+	s := strconv.Itoa(n)
+	neg := ""
+	if n < 0 {
+		neg = "-"
+		s = s[1:]
+	}
+	if len(s) <= 3 {
+		return neg + s
+	}
+	lead := len(s) % 3
+	if lead == 0 {
+		lead = 3
+	}
+	var b strings.Builder
+	b.WriteString(neg)
+	b.WriteString(s[:lead])
+	for i := lead; i < len(s); i += 3 {
+		b.WriteByte(',')
+		b.WriteString(s[i : i+3])
+	}
+	return b.String()
+}
+
+// ingestHeldReason is the parenthetical in a held-file count.
+func ingestHeldReason(s IngestSummary) string {
+	switch {
+	case s.Deferred > 0 && s.DeferredUnreachable == s.Deferred:
+		return "server unreachable"
+	case s.Deferred > 0 && s.DeferredStorageFull == s.Deferred:
+		return "server storage full"
+	case s.DeferredUnreachable == 0 && s.DeferredStorageFull == 0:
+		return "metered connection"
+	default:
+		return "server unreachable"
+	}
+}
+
+// ingestHeldClause is empty when nothing was held. Otherwise it is
+// " · 2,640 held (server unreachable) — import again".
+func ingestHeldClause(s IngestSummary) string {
+	if s.Deferred == 0 {
+		return ""
+	}
+	return fmt.Sprintf(" · %s held (%s) — import again", groupThousands(s.Deferred), ingestHeldReason(s))
 }
 
 // MarshalJSON renders Err as its message string rather than encoding the

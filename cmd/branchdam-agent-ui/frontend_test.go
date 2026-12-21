@@ -260,6 +260,18 @@ assert.ok(held.includes("3 on card -- not ejected"), held); // deferred metered:
 assert.ok(held.includes("3 queued — server storage full"), held);
 assert.ok(held.includes("1 queued — server unreachable"), held);
 assert.ok(held.includes("3 waiting for an unmetered connection"), held); // queued metered: 7 - 1 - 3
+
+renderIngest({
+  busy: false,
+  lastIngest: { startedAt: "2026-12-08T10:00:00Z", submitted: 0, skipped: 75, failed: 0, deferred: 2640, deferredUnreachable: 2640 },
+});
+assert.ok(ingestEl.innerHTML.includes("0 / 75 / 0 · 2,640 held (server unreachable) — import again"), ingestEl.innerHTML);
+renderIngest({
+  busy: false,
+  lastIngest: { startedAt: "2026-12-08T10:00:00Z", submitted: 1, skipped: 2, failed: 3 },
+});
+assert.ok(ingestEl.innerHTML.includes("1 / 2 / 3"), ingestEl.innerHTML);
+assert.ok(!ingestEl.innerHTML.includes("held ("), ingestEl.innerHTML);
 `)
 	cmd := nodeScriptCmd(t, node, b.String())
 	if out, err := cmd.CombinedOutput(); err != nil {
