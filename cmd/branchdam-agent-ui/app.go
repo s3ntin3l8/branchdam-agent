@@ -483,9 +483,13 @@ func (a *App) RevealHook(id string) error {
 // raw ingestStartResult JSON: started=false with err says why nothing
 // started (paused, already running, no card found).
 func (a *App) StartIngest(cardPath string) (string, error) {
+	// pickedInWindow tells the agent the operator chose this folder here;
+	// without it the agent only imports detected cards and configured
+	// import folders.
 	reqBody, err := json.Marshal(struct {
-		CardPath string `json:"cardPath"`
-	}{CardPath: cardPath})
+		CardPath       string `json:"cardPath"`
+		PickedInWindow bool   `json:"pickedInWindow,omitempty"`
+	}{CardPath: cardPath, PickedInWindow: cardPath != ""})
 	if err != nil {
 		return "", err
 	}
@@ -712,9 +716,10 @@ func (a *App) ChooseImportMode(folder string) (string, error) {
 // refuses it otherwise.
 func (a *App) StartIngestInPlace(cardPath string) (string, error) {
 	reqBody, err := json.Marshal(struct {
-		CardPath string `json:"cardPath"`
-		InPlace  bool   `json:"inPlace"`
-	}{CardPath: cardPath, InPlace: true})
+		CardPath       string `json:"cardPath"`
+		InPlace        bool   `json:"inPlace"`
+		PickedInWindow bool   `json:"pickedInWindow"`
+	}{CardPath: cardPath, InPlace: true, PickedInWindow: true})
 	if err != nil {
 		return "", err
 	}

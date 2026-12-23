@@ -1051,12 +1051,16 @@ func (s *StatusServer) handleActionPair(w http.ResponseWriter, r *http.Request) 
 // ingestStartRequest is POST /api/actions/ingest-start's body. An empty
 // CardPath means "Ingest now": every card volume IngestNowVolumes finds,
 // exactly the tray menu item's selection. A non-empty CardPath is "Import
-// from folder…": that one folder, picked in the window.
+// from folder…": that one folder.
 type ingestStartRequest struct {
 	CardPath string `json:"cardPath"`
 	// InPlace uploads the folder from where it sits, without a local copy
 	// (ingest.WithInPlace). A folder import in upload mode only.
 	InPlace bool `json:"inPlace,omitempty"`
+	// PickedInWindow says the operator chose CardPath in the settings
+	// window, which may be any folder. Without it CardPath is limited to
+	// detected cards and configured import folders (ingestscope.go).
+	PickedInWindow bool `json:"pickedInWindow,omitempty"`
 }
 
 // ingestStartResult reports whether a batch was started. Started=false is
@@ -1180,6 +1184,12 @@ func (s *StatusServer) handleActionIngestStart(w http.ResponseWriter, r *http.Re
 		if err != nil || !info.IsDir() {
 			refuse(fmt.Errorf("%s is not a folder that can be read", cardPath))
 			return
+		}
+		if !req.PickedInWindow {
+			if cardPath, err = s.scopedIngestPath(cardPath); err != nil {
+				refuse(err)
+				return
+			}
 		}
 		paths = []string{cardPath}
 	}

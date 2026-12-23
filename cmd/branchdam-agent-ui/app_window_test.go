@@ -219,8 +219,8 @@ func TestWindowActionBindingsHitTheirRoutes(t *testing.T) {
 		wantBody   string
 	}{
 		{"ingest now", func(a *App) (string, error) { return a.StartIngest("") }, http.MethodPost, "/api/actions/ingest-start", `{"cardPath":""}`},
-		{"import folder", func(a *App) (string, error) { return a.StartIngest("/Users/me/Shoot") }, http.MethodPost, "/api/actions/ingest-start", `{"cardPath":"/Users/me/Shoot"}`},
-		{"import folder in place", func(a *App) (string, error) { return a.StartIngestInPlace("/Users/me/Shoot") }, http.MethodPost, "/api/actions/ingest-start", `{"cardPath":"/Users/me/Shoot","inPlace":true}`},
+		{"import folder", func(a *App) (string, error) { return a.StartIngest("/Users/me/Shoot") }, http.MethodPost, "/api/actions/ingest-start", `{"cardPath":"/Users/me/Shoot","pickedInWindow":true}`},
+		{"import folder in place", func(a *App) (string, error) { return a.StartIngestInPlace("/Users/me/Shoot") }, http.MethodPost, "/api/actions/ingest-start", `{"cardPath":"/Users/me/Shoot","inPlace":true,"pickedInWindow":true}`},
 		{"cancel ingest", (*App).CancelIngest, http.MethodPost, "/api/actions/cancel-ingest", ""},
 		{"drain", (*App).TriggerDrain, http.MethodPost, "/api/actions/drain", ""},
 		{"prune", (*App).TriggerPrune, http.MethodPost, "/api/actions/prune", ""},

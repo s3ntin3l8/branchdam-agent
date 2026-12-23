@@ -10,7 +10,7 @@ import (
 )
 
 type startIngestIn struct {
-	CardPath string `json:"cardPath,omitempty" jsonschema:"absolute folder to import; omit for Ingest now"`
+	CardPath string `json:"cardPath,omitempty" jsonschema:"absolute path of a detected card volume, or a folder at or below a configured import folder; omit for Ingest now"`
 }
 
 type retryFailedIn struct {
@@ -30,7 +30,7 @@ func registerActionTools(s *sdkmcp.Server, opts Options) {
 			return client.call(ctx, http.MethodGet, "/api/status", nil)
 		})
 
-	sdkmcp.AddTool(s, actionTool("start_ingest", "Start an ingest through the tray. Omit cardPath to ingest every detected card volume. A paused, busy, or gate-held tray returns 200 JSON, not a tool error."),
+	sdkmcp.AddTool(s, actionTool("start_ingest", "Start an ingest through the tray. Omit cardPath to ingest every detected card volume. cardPath must be a detected card volume, or a folder at or below a configured import folder (ingest.autoImportPaths); for any other folder the result's err lists the allowed ones, and the user can start the import from the branchDAM Agent window. A paused, busy, or gate-held tray returns 200 JSON, not a tool error."),
 		func(ctx context.Context, _ *sdkmcp.CallToolRequest, in startIngestIn) (*sdkmcp.CallToolResult, map[string]any, error) {
 			return client.call(ctx, http.MethodPost, "/api/actions/ingest-start", map[string]string{
 				"cardPath": in.CardPath,
