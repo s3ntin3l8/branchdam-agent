@@ -27,7 +27,9 @@ jobs:
   # forever. ci-cd.yml has its own copy of this job; keep the two filter
   # lists the same.
   changes:
-    name: Detect changed paths
+    # Named apart from ci-cd.yml's copy so the two check runs on a pull
+    # request can be told apart.
+    name: Detect changed paths (macOS)
     # Pull requests only: every other event runs everything.
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest

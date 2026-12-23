@@ -149,8 +149,8 @@ jobs:
           go-version-file: go.mod
       - run: go test ./...
       # go test ./... above tests cmd/branchdam-agent-ui WITHOUT -tags
-      # production, same gap ci-darwin.yml's build-darwin-full job had before
-      # this PR -- it proves the package compiles and its tests pass
+      # production, same gap the build-darwin-full job (now in ci-darwin.yml)
+      # had before this PR -- it proves the package compiles and its tests pass
       # under wails' stub app_default_windows.go, not under the real one
       # that ships. A Hermes review finding on this PR: without this
       # step, Windows had a build-time guard (make check -> build-windows)
