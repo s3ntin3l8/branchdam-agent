@@ -59,7 +59,8 @@ var ErrUploadHashMismatch = errors.New("branchdam: server BLAKE3 does not match 
 // WithUploadHTTPClient overrides the *http.Client Upload uses. It is
 // separate from WithHTTPClient because the JSON calls want a short total
 // timeout and the upload must not have one. Tests only -- see
-// WithHTTPClient's SECURITY note, which applies equally here.
+// WithHTTPClient's SECURITY note, which applies equally here; as there,
+// New uses a copy that does not follow redirects.
 func WithUploadHTTPClient(hc *http.Client) Option {
 	return func(c *Client) { c.uploadClient = hc }
 }

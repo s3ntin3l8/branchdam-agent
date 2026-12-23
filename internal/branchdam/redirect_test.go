@@ -35,6 +35,9 @@ var redirectCalls = map[string]func(context.Context, *Client) error{
 		_, err := c.TusOffset(ctx, c.baseURL+tusPath+"/abc")
 		return err
 	},
+	"tus delete": func(ctx context.Context, c *Client) error {
+		return c.TusDelete(ctx, c.baseURL+tusPath+"/abc")
+	},
 	"tus patch": func(ctx context.Context, c *Client) error {
 		_, err := c.TusPatch(ctx, c.baseURL+tusPath+"/abc", strings.NewReader("bytes"), 0, 5, UploadOptions{})
 		return err
