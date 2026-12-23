@@ -8,8 +8,9 @@ name: Release Binaries
 #
 # Deliberately NOT triggered by `on: release`. release-please creates the
 # GitHub Release as the release App, or with GITHUB_TOKEN when its secrets
-# are unset, and GitHub's Actions recursion guard means a release created by
-# GITHUB_TOKEN does NOT fire `on: release` (same reasoning branchDAM's own release-please.yml documents for why
+# are unset. An App-created release fires `on: release`, but GitHub's Actions
+# recursion guard means one created by GITHUB_TOKEN does NOT, so the trigger
+# would work only sometimes (same reasoning branchDAM's own release-please.yml documents for why
 # its image push can't be a separate tag-triggered workflow). v1.0.0 shipped
 # with zero assets for exactly this reason. Instead this is a `workflow_call`
 # invoked directly from release-please.yml, gated on `release_created`, fed

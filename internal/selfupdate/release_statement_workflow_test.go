@@ -76,6 +76,28 @@ func TestReleaseWorkflowBuildsTheReleaseTag(t *testing.T) {
 	}
 }
 
+// TestReleasePleaseForwardsTheReleaseApp: without both secrets the shared
+// workflow silently falls back to GITHUB_TOKEN, which can tag only HEAD.
+func TestReleasePleaseForwardsTheReleaseApp(t *testing.T) {
+	b, err := os.ReadFile("../../.github/workflows/release-please.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var workflow struct {
+		Jobs map[string]struct {
+			Secrets map[string]string `yaml:"secrets"`
+		} `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal(b, &workflow); err != nil {
+		t.Fatalf("parse release-please workflow: %v", err)
+	}
+	for _, name := range []string{"RELEASE_APP_ID", "RELEASE_APP_PRIVATE_KEY"} {
+		if got, want := workflow.Jobs["release-please"].Secrets[name], "${{ secrets."+name+" }}"; got != want {
+			t.Errorf("secret %s = %q, want %q", name, got, want)
+		}
+	}
+}
+
 // TestReleaseWorkflowVersionGuard runs the guard step's own script: normal
 // releases and placeholder candidates are signed, anything else is not.
 func TestReleaseWorkflowVersionGuard(t *testing.T) {
