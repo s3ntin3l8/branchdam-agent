@@ -96,7 +96,7 @@ These were checked and left alone. Changing them would be a regression.
 
 ## Guardrails
 
-Each issue names the entry-point test that must fail before the fix and pass after it. The platform jobs that would catch Windows and macOS regressions are not required checks yet; that is one of the findings.
+Each code fix names the test that must fail before the fix and pass after it; the CI and documentation issues name a check instead. The platform jobs that would catch Windows and macOS regressions are not required checks yet; that is one of the findings.
 
 ## Evidence
 
