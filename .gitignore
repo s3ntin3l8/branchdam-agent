@@ -75,11 +75,10 @@ compose.override.yml
 # .gitignore; no such directory exists in this repo yet.
 /docs/superpowers/
 
-# WIP audit reports -- not to be committed. The audit directory exists
-# locally as a scratch space for in-progress code reviews; only the
-# audit-conclusions that survive triage should be filed as tracked
-# issues or docs elsewhere.
-/docs/audit/
+# Audit evidence (captures, raw output) is regenerable and stays local; the
+# reports in docs/audit/ are committed. The 2026-09-01 report predates that.
+/docs/audit/assets/
+/docs/audit/2026-09-01-comprehensive-audit.md
 
 # govulncheck JSON output (transient, written by `make vulncheck`)
 /govulncheck.json
