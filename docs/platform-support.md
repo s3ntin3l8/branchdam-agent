@@ -8,6 +8,8 @@ Its action tools (`tray_status`, `start_ingest`, `cancel_ingest`, `drain_now`, `
 `set_paused`) call the tray loopback API and only reach a tray on Windows and macOS. On Linux
 each returns the text `tray is not supported on this platform` and does not dial. A refused
 connection or a missing session token is the text `tray is not running`, not a tool error.
+`start_ingest` with a folder accepts only a detected card, or a folder at or below an absolute
+`ingest.autoImportPaths` entry; anything else is imported from the settings window.
 
 ## Support matrix
 

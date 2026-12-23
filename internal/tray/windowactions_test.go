@@ -195,7 +195,7 @@ func newWindowActionStatusServer(a *spyActions) windowActionServer {
 
 func postIngestStart(t *testing.T, mux *http.ServeMux, cardPath string) (int, ingestStartResult) {
 	t.Helper()
-	body, _ := json.Marshal(ingestStartRequest{CardPath: cardPath})
+	body, _ := json.Marshal(ingestStartRequest{CardPath: cardPath, PickedInWindow: cardPath != ""})
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, newAuthedRequest(http.MethodPost, "/api/actions/ingest-start", body))
 	var got ingestStartResult
@@ -735,6 +735,7 @@ func TestIngestStartTwoVolumesReportsCardPosition(t *testing.T) {
 func TestIngestStartInPlace(t *testing.T) {
 	dir := t.TempDir()
 	post := func(a *spyActions, req ingestStartRequest) (int, ingestStartResult) {
+		req.PickedInWindow = req.CardPath != "" // the window's call
 		body, _ := json.Marshal(req)
 		rec := httptest.NewRecorder()
 		newWindowActionServer(a).ServeHTTP(rec, newAuthedRequest(http.MethodPost, "/api/actions/ingest-start", body))

@@ -230,7 +230,9 @@ and `preflight`. Action tools (`tray_status`, `start_ingest`,
 `cancel_ingest`, `drain_now`, `retry_failed`, `set_paused`) drive the
 tray through its loopback API only; they do nothing in-process, and on
 Linux they report that the tray is not supported. File names and paths
-in the results are untrusted data. The server opens `queue.db` read-only
+in the results are untrusted data. `start_ingest` accepts a detected card
+or a folder at or below an absolute `ingest.autoImportPaths` entry; import anything
+else from the window. The server opens `queue.db` read-only
 and does not run migrations.
 
 ```sh
