@@ -994,8 +994,9 @@ What this does and does not prove:
 
 - **Proves:** the cert chains to a trusted Fulcio root (embedded in the binary, see
   `internal/selfupdate/trusted_root_public_good.json`), the cert's OIDC issuer matches
-  `https://token.actions.githubusercontent.com` exactly, the cert's SAN matches
-  `^https://github.com/s3ntin3l8/branchdam-agent/`, and the signature is a valid
+  `https://token.actions.githubusercontent.com` exactly, the cert's SAN is this repo's
+  `release-binaries.yml` run at `refs/heads/main` or at a version tag (`refs/tags/vX.Y.Z`),
+  and the signature is a valid
   ECDSA-P256 over SHA-256 of the archive bytes. The version installed is the one the signed
   `SHA256SUMS.txt` states for that archive.
 - **Does not prove:** the signing time (Rekor / SCT / TSA verifiers are deliberately

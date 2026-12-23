@@ -62,8 +62,11 @@ var embeddedTrustedRoot []byte
 //   - OIDC issuer: https://token.actions.githubusercontent.com
 //     (a Fulcio cert issued from any other Sigstore instance, e.g.
 //     staging, is rejected)
-//   - SAN regex: ^https://github\.com/s3ntin3l8/branchdam-agent/\.github/workflows/release-binaries\.yml@
-//     pinned to the exact trusted workflow file. A signature minted
+//   - SAN regex: ^https://github\.com/s3ntin3l8/branchdam-agent/\.github/workflows/release-binaries\.yml@refs/(heads/main|tags/v[0-9]+\.[0-9]+\.[0-9]+)$
+//     pinned to the exact trusted workflow file, run at main (a release
+//     chained from release-please.yml) or at a version tag (a direct
+//     dispatch). Every release since v1.4.0 was signed at main. A
+//     signed candidate from another branch is therefore refused. A signature minted
 //     by any other workflow (e.g. a future PR-triggered workflow
 //     that also has `id-token: write`) is rejected.
 var sigstoreTrustedIdentity = mustNewTrustedCertIdentity()
@@ -73,7 +76,7 @@ func mustNewTrustedCertIdentity() verify.CertificateIdentity {
 		"https://token.actions.githubusercontent.com",
 		"", // issuerRegex (unused; the hard issuer above is the exact match)
 		"", // sanValue (unused, the regex below is the only SAN criterion)
-		`^https://github\.com/s3ntin3l8/branchdam-agent/\.github/workflows/release-binaries\.yml@`,
+		`^https://github\.com/s3ntin3l8/branchdam-agent/\.github/workflows/release-binaries\.yml@refs/(heads/main|tags/v[0-9]+\.[0-9]+\.[0-9]+)$`,
 	)
 	if err != nil {
 		panic(fmt.Sprintf("selfupdate: hard-coded Sigstore trusted identity: %v", err))

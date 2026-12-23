@@ -604,7 +604,7 @@ func TestSigstoreValidatorCompose(t *testing.T) {
 		// because sigstoreValidator calls sigstoreVerify (which uses
 		// the production identity). The production identity is:
 		//   - OIDC issuer: https://token.actions.githubusercontent.com
-		//   - SAN regex:   ^https://github\.com/s3ntin3l8/branchdam-agent/\.github/workflows/release-binaries\.yml@
+		//   - SAN regex:   ^https://github\.com/s3ntin3l8/branchdam-agent/\.github/workflows/release-binaries\.yml@refs/(heads/main|tags/v[0-9]+\.[0-9]+\.[0-9]+)$
 		// so the test leaf needs both. Sigstore-go still accepts the
 		// deprecated Fulcio v1 OIDC issuer extension (OID 1.3.6.1.4.1.57264.1.1)
 		// which carries the OIDC URL as raw bytes, no DER encoding
@@ -717,6 +717,13 @@ var fulcioV1IssuerExtensionOID = asn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 57264, 
 // sigstoreTrustedIdentity policy used by sigstoreVerify.
 func signLeafWithProductionIdentity(t *testing.T, ca *x509.Certificate, caPriv *ecdsa.PrivateKey, cn string) (*x509.Certificate, *ecdsa.PrivateKey) {
 	t.Helper()
+	return signLeafAtRef(t, ca, caPriv, cn, "refs/heads/main")
+}
+
+// signLeafAtRef is signLeafWithProductionIdentity for a release workflow run
+// at ref.
+func signLeafAtRef(t *testing.T, ca *x509.Certificate, caPriv *ecdsa.PrivateKey, cn, ref string) (*x509.Certificate, *ecdsa.PrivateKey) {
+	t.Helper()
 	leafPriv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -733,7 +740,7 @@ func signLeafWithProductionIdentity(t *testing.T, ca *x509.Certificate, caPriv *
 		KeyUsage:     x509.KeyUsageDigitalSignature,
 		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageCodeSigning},
 		URIs: []*url.URL{
-			{Scheme: "https", Host: "github.com", Path: "/s3ntin3l8/branchdam-agent/.github/workflows/release-binaries.yml@refs/tags/v1.0.0"},
+			{Scheme: "https", Host: "github.com", Path: "/s3ntin3l8/branchdam-agent/.github/workflows/release-binaries.yml@" + ref},
 		},
 		ExtraExtensions: []pkix.Extension{issuerExt},
 	}
