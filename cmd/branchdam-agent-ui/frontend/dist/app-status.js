@@ -1109,4 +1109,3 @@ function renderIntegrations(status) {
     );
   }
 }
-

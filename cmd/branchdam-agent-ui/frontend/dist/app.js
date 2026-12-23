@@ -136,4 +136,3 @@ function initNav() {
   // and keeps steering a first-run operator back to the setup checklist
   // rather than wherever they last clicked.
 }
-
