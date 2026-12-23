@@ -13,7 +13,7 @@ import (
 // releaseArchiveName is the exact name release-binaries.yml gives the
 // self-update archive of tag for one platform. The name is what puts the
 // version inside the signed SHA256SUMS.txt, so it must stay identical to the
-// workflow's (pinned by release_workflow_contract_test.go).
+// workflow's (pinned by release_statement_workflow_test.go).
 func releaseArchiveName(tag, goos, goarch string) string {
 	ext := ".tar.gz"
 	if goos == "windows" {
@@ -29,7 +29,7 @@ func releaseArchiveName(tag, goos, goarch string) string {
 // valid signature on an archive says who built it, not which version it is.
 // SHA256SUMS.txt is signed by the same workflow and lists every archive under
 // a name carrying its version, so it is the signed statement both are held
-// to. A missing statement is refused: every release since v1.10.0 that has an
+// to. A missing statement is refused: every release since v1.9.0 that has an
 // archive to offer has one.
 func verifyReleaseStatement(ctx context.Context, release *su.Release) ([sha256.Size]byte, error) {
 	var none [sha256.Size]byte
