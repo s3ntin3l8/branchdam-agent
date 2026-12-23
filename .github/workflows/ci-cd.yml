@@ -9,6 +9,12 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request cancels the previous run. Every other run gets
+# its own group (run_id), so pushes to main are never cancelled or dropped.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   file-length:
     name: File length
@@ -64,6 +70,7 @@ jobs:
   # own host OS/arch) -- this is this repo's own addition.
   build-windows:
     name: build (windows/amd64)
+    if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.user.login == 'github-actions[bot]' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'release-please--')) }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -91,6 +98,7 @@ jobs:
   # type-check.
   test-windows:
     name: test (windows/amd64, native)
+    if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.user.login == 'github-actions[bot]' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'release-please--')) }}
     runs-on: windows-latest
     timeout-minutes: 15
     permissions:
@@ -124,6 +132,7 @@ jobs:
   # the PR body for what does cover that.
   build-darwin:
     name: build (darwin/arm64, excl. tray)
+    if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.user.login == 'github-actions[bot]' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'release-please--')) }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -142,6 +151,7 @@ jobs:
   # blocker for the darwin leg specifically, not a regression to chase.
   build-darwin-full:
     name: build (darwin/arm64, full, incl. tray)
+    if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.user.login == 'github-actions[bot]' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'release-please--')) }}
     runs-on: macos-26
     timeout-minutes: 10 # bounds a queued-indefinitely runner-availability outcome, see comment above
     permissions:
