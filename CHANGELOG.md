@@ -1,5 +1,21 @@
 # Changelog
 
+## [1.30.0](https://github.com/s3ntin3l8/branchdam-agent/compare/v1.29.1...v1.30.0) (2026-12-23)
+
+
+### Features
+
+* **selfupdate:** accept only updates signed on main or a version tag ([#630](https://github.com/s3ntin3l8/branchdam-agent/issues/630)) ([d2c0b8a](https://github.com/s3ntin3l8/branchdam-agent/commit/d2c0b8a687fc0d6ebc56cc6b55b09bdd381dfe8c))
+* **selfupdate:** verify that a signed update states the version being installed ([#628](https://github.com/s3ntin3l8/branchdam-agent/issues/628)) ([be279be](https://github.com/s3ntin3l8/branchdam-agent/commit/be279be4766597357c0dadf97b5642d65863dab7))
+
+
+### Bug Fixes
+
+* **branchdam:** refuse redirects on JSON and single-request upload calls ([#627](https://github.com/s3ntin3l8/branchdam-agent/issues/627)) ([ce98053](https://github.com/s3ntin3l8/branchdam-agent/commit/ce98053402b63cd406a62970993e60eca47954eb))
+* **ingest:** skip editing-app cache files in folder and card imports ([#566](https://github.com/s3ntin3l8/branchdam-agent/issues/566)) ([3732f6c](https://github.com/s3ntin3l8/branchdam-agent/commit/3732f6c5dd63cb4c2982cfec6de3fa593e1fde15))
+* **ingest:** wait out a server restart before holding the rest of an upload ([#567](https://github.com/s3ntin3l8/branchdam-agent/issues/567)) ([8663af1](https://github.com/s3ntin3l8/branchdam-agent/commit/8663af1045fb6cdca890c10cf729340fb72673ea))
+* **mcp:** accept only detected cards and configured import folders in start_ingest ([#626](https://github.com/s3ntin3l8/branchdam-agent/issues/626)) ([ece1484](https://github.com/s3ntin3l8/branchdam-agent/commit/ece1484ae0b4f05d76b71b2c5e4caf013f7da491))
+
 ## [1.29.1](https://github.com/s3ntin3l8/branchdam-agent/compare/v1.29.0...v1.29.1) (2026-12-21)
 
 
