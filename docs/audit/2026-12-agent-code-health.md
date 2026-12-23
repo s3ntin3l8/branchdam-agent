@@ -2,7 +2,7 @@
 
 **Scope.** The Go agent, its tray, command line and settings window at `12a3a11` (release 1.29.1): ingest and the offline queue, the server client and local deletes, self-update, configuration, the Resolve, Luminar and Apple Photos readers, CI, tests and docs.
 
-**Status.** No fixes are in this PR. By the owner's decision every finding is filed as a Task Master issue under epic #576, including the P0 and P1 findings the audit rules would normally fix alongside the report. Security hardening findings are handled in their own PRs and are added here once those are merged.
+**Status.** By the owner's decision the findings are filed as Task Master issues under epic #576, including the P0 and P1 findings the audit rules would normally fix alongside the report. The security hardening findings were fixed directly in their own PRs, all merged; they are listed separately below.
 
 ## How the audit was run
 
@@ -94,9 +94,20 @@ These were checked and left alone. Changing them would be a regression.
 | 49 | **P3** `test(ingest): cover sidecars of a master that is trashed on the server` | Traced | Filed as #623 |
 | 50 | **P3** `docs: bring AGENTS.md and CONTRIBUTING.md in line with the code` | Compared | Filed as #624 |
 
+### Security hardening
+
+Fixed after the audited commit, on `main` for the release after 1.29.1.
+
+| # | Finding | Evidence | What changed |
+|---|---|---|---|
+| S1 | **P1** Requests that carry the device key followed redirects | Reproduced | #627: every such request refuses a redirect and names the target host; queued rows stay pending until `server.baseUrl` is corrected. Follow-up: #629 |
+| S2 | **P2** Self-update did not check that the signed files state the version being installed | Traced | #628: `Apply` requires the signed `SHA256SUMS.txt` to list this platform's archive under that version, with the downloaded digest |
+| S3 | **P3** `start_ingest` over MCP accepted any readable folder | Traced | #626: only detected cards and folders at or below `ingest.autoImportPaths`; the window's folder import is unchanged |
+| S4 | **P3** The update signature was accepted from a workflow run at any ref | Traced | #630: only `main` or a `vX.Y.Z` tag. Found while fixing S2 |
+
 ## Guardrails
 
-Each code fix names the test that must fail before the fix and pass after it; the CI and documentation issues name a check instead. The platform jobs that would catch Windows and macOS regressions are not required checks yet; that is one of the findings.
+Each code fix names the test that must fail before the fix and pass after it; the CI and documentation issues name a check instead. The security fixes are pinned by `TestRedirectsAreRefused`, `TestApplyRequiresSignedVersionStatement`, `TestApplyAcceptsOnlyReleaseRefs` and the tests in `internal/tray/ingestscope_test.go`. The platform jobs that would catch Windows and macOS regressions are not required checks yet; that is one of the findings.
 
 ## Evidence
 
@@ -115,4 +126,4 @@ gh api repos/s3ntin3l8/branchdam-agent/branches/main/protection --jq .required_s
 
 ## Deferred backlog
 
-Everything in the table above is open work, tracked by epic #576. GitHub's `blocked_by` holds the order where one fix builds on another.
+Everything in the first findings table, and #629, is open work, tracked by epic #576. GitHub's `blocked_by` holds the order where one fix builds on another.
