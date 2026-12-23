@@ -157,3 +157,15 @@ func TestIngestStartFromWindowImportsAnyFolder(t *testing.T) {
 	sc := newIngestScope(t)
 	sc.wantStarted(t, map[string]any{"cardPath": sc.outside, "pickedInWindow": true}, sc.outside)
 }
+
+// TestAtOrBelowStopsAtLink covers the stop the endpoint cannot reach where
+// EvalSymlinks resolves every link: a link left below the folder, as a
+// Windows junction is, ends the walk.
+func TestAtOrBelowStopsAtLink(t *testing.T) {
+	folder, outside := t.TempDir(), t.TempDir()
+	out := filepath.Join(folder, "out")
+	symlink(t, outside, out)
+	if atOrBelow(out, folder) {
+		t.Errorf("atOrBelow(%s, %s) = true for a link leading out", out, folder)
+	}
+}
