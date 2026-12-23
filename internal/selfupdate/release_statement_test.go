@@ -99,9 +99,15 @@ type releaseSigner struct {
 
 func newReleaseSigner(t *testing.T) releaseSigner {
 	t.Helper()
+	return newReleaseSignerAt(t, "refs/heads/main")
+}
+
+// newReleaseSignerAt signs as a release workflow run at ref.
+func newReleaseSignerAt(t *testing.T, ref string) releaseSigner {
+	t.Helper()
 	ca, caPriv := testCAKeypair(t, "release statement CA")
 	withTestTrustedRoot(t, ca)
-	leaf, key := signLeafWithProductionIdentity(t, ca, caPriv, "release statement leaf")
+	leaf, key := signLeafAtRef(t, ca, caPriv, "release statement leaf", ref)
 	return releaseSigner{leaf: leaf, key: key}
 }
 
@@ -299,5 +305,45 @@ func TestReleaseStatementDigest(t *testing.T) {
 		if _, err := statedDigest([]byte(sums), name); !errors.Is(err, ErrReleaseVersionMismatch) {
 			t.Errorf("statedDigest(%q) err = %v, want ErrReleaseVersionMismatch", sums, err)
 		}
+	}
+}
+
+// TestApplyAcceptsOnlyReleaseRefs: a release is signed on main (chained from
+// release-please.yml) or, for a direct dispatch, on its version tag. A
+// signature from any other ref is refused with nothing swapped.
+func TestApplyAcceptsOnlyReleaseRefs(t *testing.T) {
+	skipOnWindows(t)
+	cases := []struct {
+		ref string
+		ok  bool
+	}{
+		{"refs/heads/main", true},
+		{"refs/tags/v2.0.0", true},
+		{"refs/heads/feature", false},
+		{"refs/heads/main-2", false},
+		{"refs/heads/x/refs/heads/main", false},
+		{"refs/heads/v2.0.0", false},
+		{"refs/tags/main", false},
+		{"refs/tags/v2.0.0-rc1", false},
+		{"refs/pull/1/merge", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.ref, func(t *testing.T) {
+			layout, _, err := applyFrom(t, signedRelease(t, newReleaseSignerAt(t, tc.ref), "v2.0.0", "v2.0.0"))
+			if tc.ok {
+				if err != nil {
+					t.Fatalf("Apply: %v", err)
+				}
+				assertPrimary(t, layout, "agent v2.0.0")
+				return
+			}
+			if !errors.Is(err, ErrSigstoreVerificationFailed) {
+				t.Errorf("err = %v, want %v", err, ErrSigstoreVerificationFailed)
+			}
+			assertPrimary(t, layout, "installed")
+			if HasRollback(layout) {
+				t.Error("a refused update must not advertise a rollback")
+			}
+		})
 	}
 }
