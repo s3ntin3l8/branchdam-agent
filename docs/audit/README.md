@@ -12,4 +12,4 @@ The `audit` skill sets the structure, naming and rules; it lives in `s3ntin3l8/a
 
 | Audit | Scope | Outcome |
 |---|---|---|
-| [2026-12-agent-code-health](2026-12-agent-code-health.md) | Ingest, queue, client, deletes, tray, settings, catalogs, CI | 2 P0, 5 P1, 19 P2, 24 P3; all filed as issues |
+| [2026-12-agent-code-health](2026-12-agent-code-health.md) | Ingest, queue, client, deletes, tray, settings, catalogs, CI | 2 P0, 5 P1, 19 P2, 24 P3 filed as issues; 4 security findings fixed |
