@@ -190,7 +190,7 @@ build-darwin-dmg: build-darwin-app ## Build styled .dmg installer -- macOS host 
 	  "dist/branchdam-agent-$(VERSION)-darwin-arm64.dmg" \
 	  dist/dmg-root/
 
-FILELENGTH ?= GOTOOLCHAIN=auto go run github.com/s3ntin3l8/filelength/cmd/filelength@v0.3.0
+FILELENGTH ?= GOTOOLCHAIN=auto go run github.com/s3ntin3l8/filelength/cmd/filelength@v0.4.0
 
 file-length: ## Check that no file grew past 1200 code lines (ratchet baseline: .filelength-baseline.json)
 	$(FILELENGTH)
