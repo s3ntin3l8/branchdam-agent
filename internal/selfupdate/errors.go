@@ -52,3 +52,8 @@ var ErrSigstoreAttestationDownload = errors.New("selfupdate: failed to download 
 // any other sigstore-go error) is preserved via %w and can be
 // inspected with errors.As.
 var ErrSigstoreVerificationFailed = errors.New("selfupdate: Sigstore signature verification failed; refusing to apply update")
+
+// ErrReleaseVersionMismatch is returned by Apply when the release's signed
+// SHA256SUMS.txt does not state the version being installed, or states a
+// different archive for it. See verifyReleaseStatement.
+var ErrReleaseVersionMismatch = errors.New("selfupdate: the signed release files do not state the version being installed; refusing to apply update")

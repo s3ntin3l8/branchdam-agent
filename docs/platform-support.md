@@ -797,8 +797,9 @@ Checking for an update is **on by default** (`selfUpdate.enabled: true` is the G
 a read-only GitHub API call; it never downloads or writes anything. Set `selfUpdate.enabled:
 false` for zero outbound GitHub traffic. `internal/selfupdate.Updater` always configures a
 `ChecksumValidator` against the release's `SHA256SUMS.txt`; nothing in this repo's release
-pipeline is code-signed or notarized, so that checksum check is the *only* integrity control
-before a downloaded binary is written to disk.
+pipeline is OS code-signed or notarized, so that checksum, the Sigstore signatures and the signed
+version statement (see Sigstore attestation below) are the integrity controls before a downloaded
+binary is written to disk.
 
 Notify-and-confirm, never unattended: the tray checks on startup and periodically thereafter
 (`selfUpdate.checkIntervalHours`, default 24h) and exposes "Install and restart" once an update is
@@ -939,7 +940,7 @@ The release workflow (`.github/workflows/release-binaries.yml`) signs every publ
 with Cosign v2.6.5 `cosign sign-blob --yes` (keyless OIDC mode, pinned to
 `https://token.actions.githubusercontent.com` as the OIDC issuer and to this repo's workflow
 URL as the certificate SAN). `internal/selfupdate.Apply` runs the matching keyless
-verification in-process via `github.com/sigstore/sigstore-go` before
+verification in-process via `github.com/sigstore/sigstore-go` after
 `go-selfupdate`'s `ChecksumValidator` checks the SHA-256. The verify proves the release was
 built by this repo's signed release workflow; a release page write by anyone without the
 workflow identity cannot produce a signature that passes.
@@ -977,13 +978,26 @@ sharing one archive) makes one network round trip per asset, not two. The fetch 
 `http.Client{Timeout: 30 * time.Second}` so a stalled CDN connection can't block the
 preflight indefinitely.
 
+**Version.** The release tag that `Apply` compares versions by is not signed, and the archive's
+signature says who built it, not which release it is. `verifyReleaseStatement`
+(`internal/selfupdate/release_statement.go`) therefore also verifies `SHA256SUMS.txt`'s own
+`.sig`/`.cert` before any target is swapped, and requires that file to list exactly
+`branchdam-agent-v<version>-<os>-<arch>` (`.zip` on Windows, `.tar.gz` elsewhere) for the version
+being installed; the downloaded archive must have the digest listed there. A missing, altered or
+differently versioned statement refuses the update. Every release since v1.9.0 that has an archive
+to offer also has a signed `SHA256SUMS.txt` with versioned names, so no release asset was added for
+this. Rollback restores local backups and does not use it. On the workflow side, the attest job signs nothing under a
+release version unless it is that release: a candidate's `version-suffix` may not start with a
+version number, and a direct dispatch with a `release-tag` must run from that tag's ref.
+
 What this does and does not prove:
 
 - **Proves:** the cert chains to a trusted Fulcio root (embedded in the binary, see
   `internal/selfupdate/trusted_root_public_good.json`), the cert's OIDC issuer matches
   `https://token.actions.githubusercontent.com` exactly, the cert's SAN matches
   `^https://github.com/s3ntin3l8/branchdam-agent/`, and the signature is a valid
-  ECDSA-P256 over SHA-256 of the archive bytes.
+  ECDSA-P256 over SHA-256 of the archive bytes. The version installed is the one the signed
+  `SHA256SUMS.txt` states for that archive.
 - **Does not prove:** the signing time (Rekor / SCT / TSA verifiers are deliberately
   disabled). Fulcio certs are 10-minute validity windows; without Rekor, a signature
   is "trusted" only as long as the cert was within its 10-minute window at the moment

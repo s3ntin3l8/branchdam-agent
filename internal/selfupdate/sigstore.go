@@ -443,8 +443,8 @@ func sigstorePreflight(ctx context.Context, assets []assetAttestation, cache *at
 }
 
 // sigstoreValidator implements go-selfupdate's Validator interface. It
-// runs the SHA256 ChecksumValidator first, then sigstoreVerify. Either
-// failure aborts Apply.
+// runs the SHA256 ChecksumValidator first, then sigstoreVerify, then checks
+// the archive against stated. Any failure aborts Apply.
 //
 // go-selfupdate's Validator interface is a single Validate(filename,
 // release, asset) method plus a GetValidationAssetName that tells
@@ -454,6 +454,9 @@ func sigstorePreflight(ctx context.Context, assets []assetAttestation, cache *at
 // the existing Apply loop.
 type sigstoreValidator struct {
 	cache *attestCache
+	// stated is the archive digest verifyReleaseStatement returned for the
+	// version being installed. The zero value matches no archive.
+	stated [sha256.Size]byte
 }
 
 // Compile-time check that sigstoreValidator satisfies go-selfupdate's
@@ -490,6 +493,11 @@ func (v *sigstoreValidator) Validate(filename string, release, asset []byte) err
 	}
 	if err := sigstoreVerify(release, sig, cert); err != nil {
 		return err
+	}
+	// Third: the validation asset go-selfupdate passed in is not itself
+	// signature-checked, so hold the bytes to the signed statement as well.
+	if sha256.Sum256(release) != v.stated {
+		return fmt.Errorf("%w: %s is not the archive the signed %s lists", ErrReleaseVersionMismatch, filename, ChecksumAsset)
 	}
 	v.cache.keepVerified(filename, release)
 	return nil
