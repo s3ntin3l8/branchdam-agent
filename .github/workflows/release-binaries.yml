@@ -7,9 +7,9 @@ name: Release Binaries
 # artifact.
 #
 # Deliberately NOT triggered by `on: release`. release-please creates the
-# GitHub Release using the default GITHUB_TOKEN, and GitHub's Actions
-# recursion guard means a release created by GITHUB_TOKEN does NOT fire
-# `on: release` (same reasoning branchDAM's own release-please.yml documents for why
+# GitHub Release as the release App, or with GITHUB_TOKEN when its secrets
+# are unset, and GitHub's Actions recursion guard means a release created by
+# GITHUB_TOKEN does NOT fire `on: release` (same reasoning branchDAM's own release-please.yml documents for why
 # its image push can't be a separate tag-triggered workflow). v1.0.0 shipped
 # with zero assets for exactly this reason. Instead this is a `workflow_call`
 # invoked directly from release-please.yml, gated on `release_created`, fed
@@ -53,7 +53,11 @@ jobs:
     env:
       RELEASE_VERSION: ${{ inputs.release-tag || inputs.version-suffix }}
     steps:
+      # The release's own tag, not the run's commit: the release App can tag a
+      # release commit that is no longer HEAD. Empty (a candidate) is the default ref.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.release-tag && format('refs/tags/{0}', inputs.release-tag) || '' }}
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
@@ -90,6 +94,8 @@ jobs:
       RELEASE_VERSION: ${{ inputs.release-tag || inputs.version-suffix }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.release-tag && format('refs/tags/{0}', inputs.release-tag) || '' }}
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
@@ -200,6 +206,8 @@ jobs:
       RELEASE_VERSION: ${{ inputs.release-tag || inputs.version-suffix }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.release-tag && format('refs/tags/{0}', inputs.release-tag) || '' }}
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod

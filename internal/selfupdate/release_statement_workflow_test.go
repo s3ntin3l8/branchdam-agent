@@ -12,6 +12,11 @@ import (
 
 func attestJob(t *testing.T) releaseWorkflowJob {
 	t.Helper()
+	return releaseJobs(t)["attest"]
+}
+
+func releaseJobs(t *testing.T) map[string]releaseWorkflowJob {
+	t.Helper()
 	b, err := os.ReadFile("../../.github/workflows/release-binaries.yml")
 	if err != nil {
 		t.Fatal(err)
@@ -22,7 +27,7 @@ func attestJob(t *testing.T) releaseWorkflowJob {
 	if err := yaml.Unmarshal(b, &workflow); err != nil {
 		t.Fatalf("parse release workflow: %v", err)
 	}
-	return workflow.Jobs["attest"]
+	return workflow.Jobs
 }
 
 // TestReleaseWorkflowSignsTheVersionStatement pins the names Apply looks for
@@ -45,6 +50,29 @@ func TestReleaseWorkflowSignsTheVersionStatement(t *testing.T) {
 	}
 	if _, guardIndex := workflowStep(t, attest, "Refuse to sign a misstated version"); guardIndex >= signIndex {
 		t.Errorf("the version guard must run before signing (guard=%d sign=%d)", guardIndex, signIndex)
+	}
+}
+
+// TestReleaseWorkflowBuildsTheReleaseTag: every checkout takes the release's
+// own tag. The run's commit may be a later one, because the release App can
+// tag a release commit that is no longer HEAD. Without a release-tag (a
+// candidate) the ref is empty, which is checkout's default.
+func TestReleaseWorkflowBuildsTheReleaseTag(t *testing.T) {
+	const want = "${{ inputs.release-tag && format('refs/tags/{0}', inputs.release-tag) || '' }}"
+	checkouts := 0
+	for name, job := range releaseJobs(t) {
+		for _, step := range job.Steps {
+			if !strings.HasPrefix(step.Uses, "actions/checkout@") {
+				continue
+			}
+			checkouts++
+			if got := step.With["ref"]; got != want {
+				t.Errorf("job %s checks out ref %v, want %s", name, got, want)
+			}
+		}
+	}
+	if checkouts < 3 {
+		t.Errorf("found %d checkout steps, want one per platform build", checkouts)
 	}
 }
 

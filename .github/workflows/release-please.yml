@@ -17,11 +17,17 @@ jobs:
       contents: write
       pull-requests: write
     uses: s3ntin3l8/.github/.github/workflows/release-please.yml@main
+    # The release App can tag a release commit that is no longer HEAD; GITHUB_TOKEN
+    # cannot. With either secret unset, the workflow falls back to GITHUB_TOKEN.
+    secrets:
+      RELEASE_APP_ID: ${{ secrets.RELEASE_APP_ID }}
+      RELEASE_APP_PRIVATE_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
 
   # Chained here, in the same run, rather than triggered by release-binaries.yml's
-  # own `on: release` -- release-please creates the release with the default
-  # GITHUB_TOKEN, and GITHUB_TOKEN-created releases don't fire `on: release`
-  # (Actions recursion guard). See release-binaries.yml's header comment.
+  # own `on: release` -- a release created with the fallback GITHUB_TOKEN
+  # doesn't fire `on: release` (Actions recursion guard), while one created by
+  # the release App does, so that trigger would run only sometimes. See
+  # release-binaries.yml's header comment.
   binaries:
     name: Release binaries
     needs: [release-please]
