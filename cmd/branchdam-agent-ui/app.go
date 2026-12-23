@@ -84,10 +84,19 @@ type App struct {
 
 func NewApp() *App {
 	return &App{
-		client:         &http.Client{Timeout: httpTimeout},
-		passClient:     &http.Client{Timeout: passHTTPTimeout},
-		syncClient:     &http.Client{Timeout: syncHTTPTimeout},
-		longSyncClient: &http.Client{Timeout: longSyncHTTPTimeout},
+		client:         agentClient(httpTimeout),
+		passClient:     agentClient(passHTTPTimeout),
+		syncClient:     agentClient(syncHTTPTimeout),
+		longSyncClient: agentClient(longSyncHTTPTimeout),
+	}
+}
+
+// agentClient is a client for the tray's loopback API. It follows no
+// redirect: a pairing request's body carries the device key.
+func agentClient(timeout time.Duration) *http.Client {
+	return &http.Client{
+		Timeout:       timeout,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 }
 

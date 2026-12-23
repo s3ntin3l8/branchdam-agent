@@ -39,9 +39,14 @@ func (e *Engine) after(d time.Duration) <-chan time.Time {
 }
 
 // retryableTransport reports whether err is a transport-class upload
-// failure worth waiting out. A local-copy read and a full disk are not.
+// failure worth waiting out. A local-copy read, a full disk and a redirect
+// (only a config change clears it) are not.
 func retryableTransport(err error) bool {
 	if err == nil || errors.Is(err, errLocalCopyRead) || branchdam.IsStorageFull(err) {
+		return false
+	}
+	var redirect *branchdam.RedirectError
+	if errors.As(err, &redirect) {
 		return false
 	}
 	return branchdam.IsTransportError(err)

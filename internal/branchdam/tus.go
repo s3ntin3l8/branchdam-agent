@@ -275,7 +275,7 @@ func (c *Client) TusPatch(ctx context.Context, uploadURL string, body io.Reader,
 	req.Header.Set("Upload-Offset", strconv.FormatInt(offset, 10))
 	req.Header.Set("Content-Type", tusPatchType)
 
-	resp, err := c.tusHTTPClient().Do(req)
+	resp, err := c.uploadClient.Do(req)
 	if err != nil {
 		if cause := stalled(); cause != nil {
 			return nil, fmt.Errorf("branchdam: tus patch: %w", cause)
@@ -283,6 +283,9 @@ func (c *Client) TusPatch(ctx context.Context, uploadURL string, body io.Reader,
 		return nil, fmt.Errorf("branchdam: tus patch: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
+	if err := redirectError(resp); err != nil {
+		return nil, fmt.Errorf("branchdam: tus patch: %w", err)
+	}
 	c.observeAuth(ctx, apiKey, resp.StatusCode)
 	// From here only the response read is outstanding; it gets its own
 	// watchdog, as in Upload.
@@ -371,11 +374,14 @@ func (c *Client) tusDo(ctx context.Context, method, target string, set func(http
 	if set != nil {
 		set(req.Header)
 	}
-	resp, err := c.tusHTTPClient().Do(req)
+	resp, err := c.uploadClient.Do(req)
 	if err != nil {
 		return nil, nil, err
 	}
 	defer func() { _ = resp.Body.Close() }()
+	if err := redirectError(resp); err != nil {
+		return nil, nil, err
+	}
 	c.observeAuth(ctx, apiKey, resp.StatusCode)
 	watched := newIdleReader(io.LimitReader(resp.Body, maxUploadResponseBytes), idle, onIdle)
 	defer watched.stop()
@@ -387,20 +393,6 @@ func (c *Client) tusDo(ctx context.Context, method, target string, set func(http
 		return nil, nil, fmt.Errorf("read response: %w", err)
 	}
 	return resp, body, nil
-}
-
-// tusHTTPClient is the upload client with redirects turned off. Go's
-// client keeps custom headers such as X-API-Key across a redirect to
-// another host, which would bypass tusUploadURL's same-origin check; a
-// 3xx is returned as is and becomes a plain *HTTPError.
-func (c *Client) tusHTTPClient() *http.Client {
-	hc := c.uploadClient
-	if hc == nil {
-		hc = newUploadHTTPClient()
-	}
-	cp := *hc
-	cp.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return &cp
 }
 
 // tusUploadURL parses raw and accepts it only if it is on c.baseURL's
