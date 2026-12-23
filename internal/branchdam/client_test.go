@@ -545,9 +545,9 @@ func TestClientHelloBadJSONResponse(t *testing.T) {
 }
 
 func TestWithHTTPClientOption(t *testing.T) {
-	custom := &http.Client{}
+	custom := &http.Client{Transport: &http.Transport{}}
 	c := New("http://localhost:8080", "key", WithHTTPClient(custom))
-	if c.httpClient != custom {
+	if c.httpClient.Transport != custom.Transport {
 		t.Error("WithHTTPClient did not override the default http.Client")
 	}
 }
@@ -563,8 +563,10 @@ func TestWithHTTPClientOption(t *testing.T) {
 func TestWithHTTPClientDocumentedOverrideWarning(t *testing.T) {
 	custom := &http.Client{Timeout: 999 * time.Second}
 	c := New("http://localhost:8080", "key", WithHTTPClient(custom))
-	if c.httpClient != custom {
-		t.Fatal("WithHTTPClient should not be silently wrapped/replaced by New")
+	// New copies the client only to refuse redirects: no default Transport
+	// is put in place of the caller's.
+	if c.httpClient.Transport != nil {
+		t.Fatal("WithHTTPClient's Transport should not be replaced by New")
 	}
 	// The custom Timeout is preserved through the override -- this is
 	// what a power-user actually wants when they pass their own

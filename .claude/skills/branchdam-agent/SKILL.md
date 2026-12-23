@@ -91,6 +91,7 @@ description: Correctness invariants for branchdam-agent (SD-card ingest, dual-wr
   - A 401 on the new key's first use reverts to the old key, retries once, and never re-adopts that key id.
   - Each request reads `currentKey` once and signs with that same value.
 - **Secrets in logs:** log an `*HTTPError` only via `err.Error()`, never `%+v`/`%#v` (that dumps the raw body). Pairing URLs and keys go through `redactKey`/`redactKeyInRaw`.
+- **Redirects:** no request that carries the device key follows one. `New` copies both HTTP clients with redirects refused (caller-supplied ones too); each send path turns a 3xx into a `*RedirectError` before `observeAuth`. It is not an `*HTTPError` and is transport-class, so queued rows stay pending; it is never waited out or resumed within a pass.
 - **Events:** the `/events` payload is a double-encoded JSON string, but `evidenceJson` inside `EVENT_EDGE_ATTACHED` is a raw JSON object. `ValidateEdgeAttached` requires confidence in [0.50, 1.00] and an allowed relationship type, and rejects any agent-supplied `reviewState`.
 
 ## Locked ports

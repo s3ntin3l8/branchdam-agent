@@ -66,6 +66,8 @@ type Option func(*Client)
 // WithHTTPClient overrides the default *http.Client (e.g. to inject a
 // shorter timeout or a custom transport in tests).
 //
+// New uses a copy of hc that does not follow redirects (RedirectError).
+//
 // SECURITY: this option replaces the entire *http.Client wholesale,
 // including the http.Transport that secureTransport() constructs with a
 // TLS 1.2 floor (S-2). A caller that supplies a *http.Client with
@@ -110,18 +112,22 @@ func New(baseURL, apiKey string, opts ...Option) *Client {
 		panic(fmt.Sprintf("branchdam: refusing to construct Client: %v", err))
 	}
 	c := &Client{
-		baseURL: baseURL,
-		apiKey:  apiKey,
-		httpClient: &http.Client{
-			Timeout:   DefaultTimeout,
-			Transport: secureTransport(),
-		},
-		uploadClient:      newUploadHTTPClient(),
+		baseURL:           baseURL,
+		apiKey:            apiKey,
 		uploadIdleTimeout: DefaultUploadIdleTimeout,
 	}
 	for _, opt := range opts {
 		opt(c)
 	}
+	if c.httpClient == nil {
+		c.httpClient = &http.Client{Timeout: DefaultTimeout, Transport: secureTransport()}
+	}
+	if c.uploadClient == nil {
+		c.uploadClient = newUploadHTTPClient()
+	}
+	// Applied after the options, so a caller-supplied client gets it too.
+	c.httpClient = refusingRedirects(c.httpClient)
+	c.uploadClient = refusingRedirects(c.uploadClient)
 	return c
 }
 
@@ -327,6 +333,9 @@ func (c *Client) send(ctx context.Context, method, path, apiKey string, hasBody 
 		return 0, nil, fmt.Errorf("branchdam: request %s: %w", path, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
+	if err := redirectError(resp); err != nil {
+		return 0, nil, err
+	}
 
 	respBody, err := io.ReadAll(resp.Body)
 	if err != nil {

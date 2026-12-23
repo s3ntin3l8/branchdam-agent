@@ -302,7 +302,8 @@ func (e *HTTPError) Classification() Classification {
 //     upload idle watchdog (ErrUploadStalled), or a deadline
 //     (context.DeadlineExceeded);
 //   - an *HTTPError with status 502, 503 or 504 (a proxy or the server
-//     itself saying it is not there right now).
+//     itself saying it is not there right now);
+//   - a *RedirectError: server.baseUrl points somewhere that only forwards.
 //
 // A 502/503/504 whose body classifies as fatal (Classification) is not
 // transport-class either: the server answered with a permanent refusal.
@@ -314,6 +315,10 @@ func (e *HTTPError) Classification() Classification {
 func IsTransportError(err error) bool {
 	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, ErrUploadHashMismatch) {
 		return false
+	}
+	var redirect *RedirectError
+	if errors.As(err, &redirect) {
+		return true
 	}
 	var httpErr *HTTPError
 	if errors.As(err, &httpErr) {

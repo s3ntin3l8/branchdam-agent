@@ -210,11 +210,7 @@ func (c *Client) Upload(ctx context.Context, body io.Reader, opts UploadOptions)
 		req.Header.Set("X-Signature", signRequest(apiKey, http.MethodPost, uploadPath, nonce, timestamp, signBody))
 	}
 
-	hc := c.uploadClient
-	if hc == nil {
-		hc = newUploadHTTPClient()
-	}
-	resp, err := hc.Do(req)
+	resp, err := c.uploadClient.Do(req)
 	if err != nil {
 		if cause := context.Cause(upCtx); cause != nil && errors.Is(cause, ErrUploadStalled) {
 			return nil, fmt.Errorf("branchdam: upload: %w", cause)
@@ -222,6 +218,9 @@ func (c *Client) Upload(ctx context.Context, body io.Reader, opts UploadOptions)
 		return nil, fmt.Errorf("branchdam: upload: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
+	if err := redirectError(resp); err != nil {
+		return nil, fmt.Errorf("branchdam: upload: %w", err)
+	}
 	c.observeAuth(ctx, apiKey, resp.StatusCode)
 	// The body is done (or the server answered early, e.g. a pre-write
 	// dedup): from here only the response read is outstanding. It gets

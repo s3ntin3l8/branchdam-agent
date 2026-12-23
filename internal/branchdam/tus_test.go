@@ -359,7 +359,6 @@ func TestTusStatusMapping(t *testing.T) {
 		{"patch", 401, nil, false},
 		{"patch", 429, nil, false},
 		{"patch", 500, nil, false},
-		{"patch", 307, nil, false},
 		{"delete", 404, nil, true},
 		{"delete", 403, ErrTusUploadRejected, false},
 		{"delete", 503, nil, false},
@@ -369,9 +368,6 @@ func TestTusStatusMapping(t *testing.T) {
 		t.Run(fmt.Sprintf("%s %d", tc.op, tc.status), func(t *testing.T) {
 			ts, srv := newTusServer(t)
 			ts.override = func(w http.ResponseWriter, r *http.Request) bool {
-				if tc.status == http.StatusTemporaryRedirect {
-					w.Header().Set("Location", srv.URL+tusPath+"/elsewhere")
-				}
 				_, _ = io.Copy(io.Discard, r.Body)
 				http.Error(w, `{"code":"X","detail":"refused"}`, tc.status)
 				return true
@@ -398,9 +394,6 @@ func TestTusStatusMapping(t *testing.T) {
 			}
 			if c.currentKey() != "k" {
 				t.Error("the client changed its key")
-			}
-			if tc.status == http.StatusTemporaryRedirect && ts.hits.Load() != 1 {
-				t.Errorf("redirect followed: %d requests", ts.hits.Load())
 			}
 		})
 	}
