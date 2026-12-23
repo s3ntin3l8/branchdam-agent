@@ -31,7 +31,7 @@
 // CGO-neutral (the Windows leg still cross-compiles with
 // CGO_ENABLED=0). The five sites that must carry it: Makefile's
 // build-windows and build-darwin-app targets, release-binaries.yml's
-// build-windows and build-darwin jobs, and ci-cd.yml's build-darwin-full
+// build-windows and build-darwin jobs, and ci-darwin.yml's build-darwin-full
 // job (which exists solely to typecheck this build on a real macOS host
 // before release, since darwin has no visible failure mode to catch a
 // missing tag in the field). Turning the tag on for the first time on a

@@ -57,6 +57,41 @@ jobs:
         with:
           version: v2.12.2
 
+  # Lets the platform jobs skip pull requests that cannot affect them.
+  # Deliberately not a workflow-level `paths:` filter: a skipped job counts as
+  # passed, but a workflow that never starts leaves a required check waiting
+  # forever. ci-darwin.yml has its own copy of this job; keep the two filter
+  # lists the same.
+  changes:
+    name: Detect changed paths
+    # Pull requests only: every other event runs everything.
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: read
+    outputs:
+      code: ${{ steps.filter.outputs.code }}
+    steps:
+      # On a pull request this lists files through the API, so no checkout.
+      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        id: filter
+        with:
+          filters: |
+            code:
+              - '**/*.go'
+              - 'go.mod'
+              - 'go.sum'
+              - 'Makefile'
+              - 'cmd/**'
+              - 'internal/**'
+              - 'hooks/**'
+              - 'third_party/**'
+              - 'tools/**'
+              - 'installer/**'
+              - 'resources/**'
+              - '.github/workflows/ci-cd.yml'
+              - '.github/workflows/ci-darwin.yml'
+
   # windows/amd64 cross-build (issue #3). fyne.io/systray v1.12.2's Windows
   # backend is pure Go (syscall + x/sys/windows, no cgo), so this compiles
   # from ubuntu-latest with CGO_ENABLED=0 -- verified locally before adding
@@ -70,7 +105,10 @@ jobs:
   # own host OS/arch) -- this is this repo's own addition.
   build-windows:
     name: build (windows/amd64)
-    if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.user.login == 'github-actions[bot]' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'release-please--')) }}
+    needs: [changes]
+    # Skip only on a definite "no": `changes` is skipped on a push and may
+    # fail, and both leave the output empty, which runs the job.
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && !(github.event_name == 'pull_request' && github.event.pull_request.user.login == 'github-actions[bot]' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'release-please--')) }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -98,7 +136,8 @@ jobs:
   # type-check.
   test-windows:
     name: test (windows/amd64, native)
-    if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.user.login == 'github-actions[bot]' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'release-please--')) }}
+    needs: [changes]
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && !(github.event_name == 'pull_request' && github.event.pull_request.user.login == 'github-actions[bot]' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'release-please--')) }}
     runs-on: windows-latest
     timeout-minutes: 15
     permissions:
@@ -110,7 +149,7 @@ jobs:
           go-version-file: go.mod
       - run: go test ./...
       # go test ./... above tests cmd/branchdam-agent-ui WITHOUT -tags
-      # production, same gap ci-cd.yml's build-darwin-full job had before
+      # production, same gap ci-darwin.yml's build-darwin-full job had before
       # this PR -- it proves the package compiles and its tests pass
       # under wails' stub app_default_windows.go, not under the real one
       # that ships. A Hermes review finding on this PR: without this
@@ -128,11 +167,12 @@ jobs:
   # this job can only prove the rest of the module (ingest core, the REST
   # client, the ported hashing/naming/phash packages, autostart's plist
   # rendering) still cross-compiles clean for darwin/arm64; it does NOT
-  # prove the tray binary builds for macOS. See build-darwin-full below /
-  # the PR body for what does cover that.
+  # prove the tray binary builds for macOS. See build-darwin-full in
+  # ci-darwin.yml for what does cover that.
   build-darwin:
     name: build (darwin/arm64, excl. tray)
-    if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.user.login == 'github-actions[bot]' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'release-please--')) }}
+    needs: [changes]
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && !(github.event_name == 'pull_request' && github.event.pull_request.user.login == 'github-actions[bot]' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'release-please--')) }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -142,36 +182,3 @@ jobs:
         with:
           go-version-file: go.mod
       - run: make build-darwin
-
-  # Full darwin/arm64 build of the tray binary itself, requiring a real
-  # macOS host for its cgo backend. Gated on whether macos-26 runner
-  # minutes are actually usable for this public repo -- see the PR body for
-  # what the one-off probe run found. If this job is failing/queued
-  # indefinitely rather than compiling, that's the documented, known-open
-  # blocker for the darwin leg specifically, not a regression to chase.
-  build-darwin-full:
-    name: build (darwin/arm64, full, incl. tray)
-    if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.user.login == 'github-actions[bot]' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'release-please--')) }}
-    runs-on: macos-26
-    timeout-minutes: 10 # bounds a queued-indefinitely runner-availability outcome, see comment above
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-      - run: go test ./...
-      - run: go build ./...
-      # go build ./... above compiles cmd/branchdam-agent-ui WITHOUT
-      # -tags production, so it only proves the package's import graph and
-      # function bodies typecheck under wails' stub app_default_unix.go --
-      # not under the real one. Without this step, nothing in CI catches a
-      # missing -tags production on the darwin UI build before release; the
-      # failure mode is silent on macOS (app_default_unix.go's CreateApp
-      # returns an error that surfaces only as a println nobody reads, so
-      # the window just never appears -- see cmd/branchdam-agent-ui/main.go's
-      # doc comment). The Windows leg is covered for free by
-      # `make check` -> `build-windows`, which already cross-compiles the
-      # UI with the tag; this step is darwin's equivalent guard.
-      - run: go build -tags production ./cmd/branchdam-agent-ui
