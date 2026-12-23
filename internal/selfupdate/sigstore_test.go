@@ -617,12 +617,17 @@ func TestSigstoreValidatorCompose(t *testing.T) {
 		cache.put(filename, encodeSigBase64(t, sig), encodeCertPEM(t, leaf))
 		withTestTrustedRoot(t, ca)
 
-		v := &sigstoreValidator{cache: cache}
+		v := &sigstoreValidator{cache: cache, stated: digest}
 		if err := v.Validate(filename, archive, sums); err != nil {
 			t.Fatalf("Validate: %v", err)
 		}
 		if !bytes.Equal(cache.verifiedArchive(filename), archive) {
 			t.Error("a verified archive must be kept for the bundled ExifTool step")
+		}
+
+		unstated := &sigstoreValidator{cache: cache}
+		if err := unstated.Validate(filename, archive, sums); !errors.Is(err, ErrReleaseVersionMismatch) {
+			t.Errorf("without a stated digest: err = %v, want ErrReleaseVersionMismatch", err)
 		}
 	})
 

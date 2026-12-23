@@ -107,6 +107,7 @@ description: Correctness invariants for branchdam-agent (SD-card ingest, dual-wr
 ## Self-update (`internal/selfupdate`, `cmd/branchdam-agent`)
 
 - Every download passes both the Sigstore check (issuer pinned to `token.actions.githubusercontent.com`, SAN regex pinned to this repo's `release-binaries.yml@`) and the SHA-256 check against `SHA256SUMS.txt`. Never drop either or widen the SAN regex.
+- The release tag is unsigned, so `Apply` also verifies the signature on `SHA256SUMS.txt` and requires it to list this platform's archive under the version being installed, with the downloaded bytes' digest (`release_statement.go`). A missing statement is refused. Do not pin the SAN to a tag ref instead: normal releases are signed at `refs/heads/main`. The archive names carry the version, so a rename breaks every agent's update.
 - Apply only when `GreaterThan` holds. Never call go-selfupdate's `UpdateCommand` (it compares with `Equal` and can downgrade).
 - The multi-target swap is all-or-nothing: withdraw the rollback sidecar first, swap siblings before the primary, write the sidecar only after every target swapped; any failure restores the targets already swapped.
 - `cmd/branchdam-agent-ui` has no self-update path. Release asset names, signing steps and identity are locked by `release_workflow_contract_test.go`; change the workflow and the test together.

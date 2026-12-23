@@ -6,8 +6,8 @@
 // separate, always-explicit action this flag does not by itself
 // authorize.
 //
-// Every download this package makes is verified against two integrity
-// controls, in order:
+// Every download this package makes is verified against three integrity
+// controls:
 //
 //  1. A Sigstore keyless signature on the archive (and the
 //     SHA256SUMS.txt), produced at publish time by
@@ -27,6 +27,11 @@
 //     cert-chain regression slipped past the Sigstore check, an
 //     archive with a forged .sig/.cert but a real SHA256 entry still
 //     passes (and vice versa).
+//  3. The version. The signature on SHA256SUMS.txt is verified too, and that
+//     file must list this platform's archive under the version being
+//     installed, with the digest of the downloaded bytes
+//     (verifyReleaseStatement, release_statement.go): the release's tag is
+//     not signed, so it is never trusted on its own.
 //
 // Apply never calls go-selfupdate's own UpdateCommand helper, for two
 // reasons UpdateCommand's own implementation doesn't handle: it compares
@@ -75,19 +80,27 @@ const ChecksumAsset = "SHA256SUMS.txt"
 type Updater struct {
 	repoSlug string
 	up       *su.Updater
+	// source is where releases are listed and downloaded from; nil means
+	// go-selfupdate's default (GitHub). Only tests set it.
+	source su.Source
 }
 
 // NewUpdater configures a client against repoSlug ("owner/name"). Never
 // returns a client without a checksum validator -- see this package's doc
 // comment for why that's non-negotiable.
 func NewUpdater(repoSlug string) (*Updater, error) {
+	return newUpdater(repoSlug, nil)
+}
+
+func newUpdater(repoSlug string, source su.Source) (*Updater, error) {
 	up, err := su.NewUpdater(su.Config{
+		Source:    source,
 		Validator: &su.ChecksumValidator{UniqueFilename: ChecksumAsset},
 	})
 	if err != nil {
 		return nil, fmt.Errorf("selfupdate: configure updater: %w", err)
 	}
-	return &Updater{repoSlug: repoSlug, up: up}, nil
+	return &Updater{repoSlug: repoSlug, up: up, source: source}, nil
 }
 
 // Check asks the repo's GitHub releases for the latest release and
@@ -119,8 +132,9 @@ func (u *Updater) Check(ctx context.Context, currentVersion string) (CheckResult
 // siblings first and layout.Primary last (see InstallLayout's doc
 // comment), and returns the version that was applied. Refuses
 // with ErrVersionNotSemver, ErrNotNewer, or ErrTargetNotWritable before
-// downloading anything. When layout.InfoPlist is set (the running binary
-// is inside a macOS .app bundle), the plist is rewritten locally after
+// downloading anything, and with ErrReleaseVersionMismatch when the signed
+// release files do not state the version being installed. When
+// layout.InfoPlist is set (the running binary is inside a macOS .app bundle), the plist is rewritten locally after
 // the binary swap succeeds -- go-selfupdate only ever replaces the
 // bundle's inner binary, never the bundle itself, so nothing else keeps
 // CFBundleVersion in sync.
@@ -204,13 +218,19 @@ func (u *Updater) Apply(ctx context.Context, currentVersion string, layout Insta
 	if err := sigstorePreflight(ctx, preflightAssets, cache); err != nil {
 		return ApplyResult{}, err
 	}
+	stated, err := verifyReleaseStatement(ctx, release)
+	if err != nil {
+		return ApplyResult{}, err
+	}
 
 	applyOne := func(target string) error {
 		targetUpdater, err := su.NewUpdater(su.Config{
+			Source: u.source,
 			// The composed validator runs SHA256 (defense in depth)
-			// then Sigstore verify. The cache is populated by the
-			// preflight above.
-			Validator:   &sigstoreValidator{cache: cache},
+			// then Sigstore verify, then the digest the signed
+			// statement gives for this version. The cache is
+			// populated by the preflight above.
+			Validator:   &sigstoreValidator{cache: cache, stated: stated},
 			OldSavePath: target + rollbackSuffix,
 		})
 		if err != nil {

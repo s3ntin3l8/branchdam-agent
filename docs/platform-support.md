@@ -975,13 +975,26 @@ sharing one archive) makes one network round trip per asset, not two. The fetch 
 `http.Client{Timeout: 30 * time.Second}` so a stalled CDN connection can't block the
 preflight indefinitely.
 
+**Version.** The release tag that `Apply` compares versions by is not signed, and the archive's
+signature says who built it, not which release it is. `verifyReleaseStatement`
+(`internal/selfupdate/release_statement.go`) therefore also verifies `SHA256SUMS.txt`'s own
+`.sig`/`.cert` before any target is swapped, and requires that file to list exactly
+`branchdam-agent-v<version>-<os>-<arch>` (`.zip` on Windows, `.tar.gz` elsewhere) for the version
+being installed; the downloaded archive must have the digest listed there. A missing, altered or
+differently versioned statement refuses the update. Every release since v1.10.0 that has an archive
+to offer also has a signed `SHA256SUMS.txt` with versioned names, so no release asset was added for
+this. Rollback restores local backups and does not use it. On the workflow side, the attest job signs nothing under a
+release version unless it is that release: a candidate's `version-suffix` may not start with a
+version number, and a direct dispatch with a `release-tag` must run from that tag's ref.
+
 What this does and does not prove:
 
 - **Proves:** the cert chains to a trusted Fulcio root (embedded in the binary, see
   `internal/selfupdate/trusted_root_public_good.json`), the cert's OIDC issuer matches
   `https://token.actions.githubusercontent.com` exactly, the cert's SAN matches
   `^https://github.com/s3ntin3l8/branchdam-agent/`, and the signature is a valid
-  ECDSA-P256 over SHA-256 of the archive bytes.
+  ECDSA-P256 over SHA-256 of the archive bytes. The version installed is the one the signed
+  `SHA256SUMS.txt` states for that archive.
 - **Does not prove:** the signing time (Rekor / SCT / TSA verifiers are deliberately
   disabled). Fulcio certs are 10-minute validity windows; without Rekor, a signature
   is "trusted" only as long as the cert was within its 10-minute window at the moment

@@ -32,7 +32,7 @@ on:
         type: string
         default: ""
       version-suffix:
-        description: "Value stamped into main.version when no release-tag is given"
+        description: "Value stamped into main.version when no release-tag is given. Must not start with a version number."
         required: false
         default: "manual-test"
 
@@ -322,6 +322,28 @@ jobs:
     env:
       RELEASE_VERSION: ${{ inputs.release-tag || inputs.version-suffix }}
     steps:
+      # The signed SHA256SUMS.txt lists the archives under RELEASE_VERSION, and
+      # internal/selfupdate takes that as the signed statement of which release
+      # they are (release_statement.go). So nothing is signed under a version
+      # unless it is that release: a candidate keeps a placeholder, and a
+      # direct dispatch with a release-tag must run from that tag's ref (same
+      # condition as the upload job's guard; see its comment for why a run
+      # chained from release-please.yml is not held to it).
+      - name: Refuse to sign a misstated version
+        env:
+          RELEASE_TAG: ${{ inputs.release-tag }}
+          DIRECT_DISPATCH: ${{ github.event_name == 'workflow_dispatch' && contains(github.workflow_ref, '/.github/workflows/release-binaries.yml@') }}
+        run: |
+          set -euo pipefail
+          if [ -z "$RELEASE_TAG" ]; then
+            if [[ "$RELEASE_VERSION" =~ ^[vV]?[0-9] ]]; then
+              echo "::error::version-suffix '$RELEASE_VERSION' looks like a release version; use a placeholder such as manual-test" >&2
+              exit 1
+            fi
+          elif [ "$DIRECT_DISPATCH" = "true" ] && [ "$GITHUB_REF" != "refs/tags/$RELEASE_TAG" ]; then
+            echo "::error::signing $RELEASE_TAG requires ref refs/tags/$RELEASE_TAG, got $GITHUB_REF" >&2
+            exit 1
+          fi
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: dist
