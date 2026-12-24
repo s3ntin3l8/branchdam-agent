@@ -496,4 +496,3 @@ const BEHAVIOR_GROUPS = [
     ],
   },
 ];
-

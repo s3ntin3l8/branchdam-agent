@@ -688,4 +688,3 @@ function renderOverview(status, settings) {
     healthEl.insertBefore(pausedTile, grid);
   }
 }
-

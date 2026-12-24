@@ -192,7 +192,7 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  # darwin/arm64: requires a real macOS host, same as ci-cd.yml's
+  # darwin/arm64: requires a real macOS host, same as ci-darwin.yml's
   # build-darwin-full job -- fyne.io/systray's darwin backend is
   # Objective-C (cgo), and there is no darwin cgo cross-toolchain on
   # ubuntu-latest. Native build, so CGO_ENABLED defaults on (needed for the

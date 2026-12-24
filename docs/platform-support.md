@@ -118,8 +118,8 @@ needs cgo (Objective-C) and fails to even compile with `CGO_ENABLED=0`
 cross-toolchain on `ubuntu-latest`. That's why `internal/tray` isolates the systray import
 behind a `windows || darwin` build tag (`run_supported.go`, with `run_unsupported.go` as the
 stub for every other `GOOS`, including Linux, where CI actually builds/tests/lints this repo),
-and why the darwin binary is built natively on `macos-26` (both in CI's `build-darwin-full` job
-and in `release-binaries.yml`) rather than cross-compiled.
+and why the darwin binary is built natively on `macos-26` (both in the `build-darwin-full` job of
+`ci-darwin.yml` and in `release-binaries.yml`) rather than cross-compiled.
 
 ## Advanced menu (formerly "Settings")
 
