@@ -10,18 +10,16 @@ import (
 // AnnotationQuery reads one row per non-deleted catalog image with the
 // per-image state a catalog snapshot carries. It shares DefaultCatalogQuery's
 // image/path/volume joins (and its one-row-per-image guarantee) and adds the
-// image_user_attributes columns marker, rating and edit_date_int_64, plus the
-// guid of the image's current history state (the row of
+// image_user_attributes columns marker, rating, color and edit_date_int_64, plus
+// the guid of the image's current history state (the row of
 // image_history_state_proxy with current = 1; the highest proxy id wins if a
 // catalog ever holds two). The guid names the History/<guid> JSON file the
-// edit tools are read from. image_user_attributes.color is deliberately NOT
-// read: Luminar Neo has no colour labels (see docs/luminar-catalog.md). The
-// query is not overridable by --query-file: that flag corrects which images
-// the catalog exposes for pairing, and the column meanings below are fixed to
-// db_version 155.
+// edit tools are read from. The query is not overridable by --query-file: that
+// flag corrects which images the catalog exposes for pairing, and the column
+// meanings below are fixed to db_version 155.
 //
-// Column shape, in order (9 columns): image_id, volume_mount, dir_path,
-// file_name, trashed, marker, rating, edit_date, history_guid.
+// Column shape, in order (10 columns): image_id, volume_mount, dir_path,
+// file_name, trashed, marker, rating, color, edit_date, history_guid.
 const AnnotationQuery = `
 SELECT
     CAST(i._id_int_64 AS TEXT)                                                             AS image_id,
@@ -31,6 +29,7 @@ SELECT
     COALESCE(ua.trash_bool, 0)                                                              AS trashed,
     COALESCE(ua.marker, 0)                                                                  AS marker,
     COALESCE(ua.rating, 0)                                                                  AS rating,
+    COALESCE(ua.color, 0)                                                                   AS color,
     COALESCE(ua.edit_date_int_64, 0)                                                        AS edit_date,
     COALESCE((
         SELECT s.guid_wide_ch
@@ -54,8 +53,8 @@ WHERE i.marked_to_delete_bool = 0
 ORDER BY i._id_int_64
 `
 
-// CatalogAnnotation is one image's rating, flag and edit state as the catalog
-// stores it, already mapped to the wire vocabulary.
+// CatalogAnnotation is one image's rating, flag, colour label and edit state
+// as the catalog stores it, already mapped to the wire vocabulary.
 type CatalogAnnotation struct {
 	ImageID     string
 	VolumeMount string
@@ -64,6 +63,7 @@ type CatalogAnnotation struct {
 	Trashed     bool
 	Rating      int    // 0 (none) to 5
 	Pick        string // "pick", "reject" or ""
+	ColorLabel  string // "Red", "Yellow", "Green", "Blue", "Purple" or ""
 	EditedAt    int64  // unix seconds; 0 when never edited
 	HistoryGUID string // current history state's guid; "" when none
 }
@@ -79,7 +79,7 @@ func (a CatalogAnnotation) FullPath() (string, bool) {
 // HasAnnotation reports whether the image may carry something worth sending;
 // an edit date still has to pass readEdit.
 func (a CatalogAnnotation) HasAnnotation() bool {
-	return a.Rating > 0 || a.Pick != "" || a.EditedAt > 0
+	return a.Rating > 0 || a.Pick != "" || a.ColorLabel != "" || a.EditedAt > 0
 }
 
 // pickFromMarker maps image_user_attributes.marker: 0 none, 1 pick, 2 reject.
@@ -96,8 +96,28 @@ func pickFromMarker(marker int64) string {
 	return ""
 }
 
+// colorLabelFromCode maps image_user_attributes.color: 1 red, 2 yellow, 3
+// green, 4 blue, 5 purple. The mapping comes from the schema; no labelled image
+// was in the verified catalog.
+func colorLabelFromCode(code int64) string {
+	switch code {
+	case 1:
+		return "Red"
+	case 2:
+		return "Yellow"
+	case 3:
+		return "Green"
+	case 4:
+		return "Blue"
+	case 5:
+		return "Purple"
+	}
+	return ""
+}
+
 // Annotations reads every non-deleted image's annotation state. A value the
-// mapping does not know (a rating outside 0..5, an unknown marker code) reads as none rather than failing the pass: sending nothing for a
+// mapping does not know (a rating outside 0..5, an unknown marker or colour
+// code) reads as none rather than failing the pass: sending nothing for a
 // field is safe, sending a guess is not.
 func (c *Catalog) Annotations(ctx context.Context) ([]CatalogAnnotation, error) {
 	rows, err := c.db.QueryContext(ctx, AnnotationQuery)
@@ -109,12 +129,12 @@ func (c *Catalog) Annotations(ctx context.Context) ([]CatalogAnnotation, error) 
 	var out []CatalogAnnotation
 	for rows.Next() {
 		var (
-			a                             CatalogAnnotation
-			volumeMount                   sql.NullString
-			trashed, marker, rating, edit sql.NullInt64
-			historyGUID                   sql.NullString
+			a                                    CatalogAnnotation
+			volumeMount                          sql.NullString
+			trashed, marker, rating, color, edit sql.NullInt64
+			historyGUID                          sql.NullString
 		)
-		if err := rows.Scan(&a.ImageID, &volumeMount, &a.DirPath, &a.FileName, &trashed, &marker, &rating, &edit, &historyGUID); err != nil {
+		if err := rows.Scan(&a.ImageID, &volumeMount, &a.DirPath, &a.FileName, &trashed, &marker, &rating, &color, &edit, &historyGUID); err != nil {
 			return nil, fmt.Errorf("luminar: scan annotation row: %w", err)
 		}
 		if a.FileName == "" {
@@ -123,6 +143,7 @@ func (c *Catalog) Annotations(ctx context.Context) ([]CatalogAnnotation, error) 
 		a.VolumeMount = volumeMount.String
 		a.Trashed = trashed.Int64 != 0
 		a.Pick = pickFromMarker(marker.Int64)
+		a.ColorLabel = colorLabelFromCode(color.Int64)
 		if rating.Int64 > 0 && rating.Int64 <= 5 {
 			a.Rating = int(rating.Int64)
 		}

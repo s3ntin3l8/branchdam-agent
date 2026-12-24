@@ -17,7 +17,8 @@ Checked 2026-08-28 against a real Luminar Neo catalog:
 | Catalog size | 995 images |
 | Derivative pairs found | 2 (`_upscale`, `_panorama`) |
 
-The catalog file itself is a bare SQLite database (`user_version` set, WAL journal mode), named
+The catalog file itself is a bare SQLite database (`user_version` set,
+`delete` journal mode on the verified catalog), named
 `*.luminarneo` (e.g. `Luminar Neo Catalog.luminarneo`), not a `catalog.db` inside a bundle
 directory as Skylum's own support docs describe for the on-disk layout.
 
@@ -231,6 +232,7 @@ all skipped."
 
 ## Why `?mode=ro`, never `?immutable=1`
 
+The verified catalog uses `delete` journal mode, but reading must also work on a WAL catalog.
 Verified empirically in `internal/luminar/catalog_wal_test.go`'s `TestModeROSeesLiveWAL`: with a
 WAL-mode SQLite database whose writer connection is held open (the realistic case — a catalog
 someone has open in Luminar right now) and a row written but not yet checkpointed out of the `-wal`
@@ -253,13 +255,12 @@ the first 32 hex characters of the SHA-256 of the catalog's absolute path (`lumi
 |---|---|---|
 | `rating` | `image_user_attributes.rating` | 1 to 5; 0 or out of range is omitted |
 | `pick` | `image_user_attributes.marker` | 1 → `pick`, 2 → `reject`, else omitted |
+| `colorLabel` | `image_user_attributes.color` | 1 → `Red`, 2 → `Yellow`, 3 → `Green`, 4 → `Blue`, 5 → `Purple`, else omitted |
 | `edit.editedAt` | `image_user_attributes.edit_date_int_64` | unix seconds; `edit` is sent only for an edited photo, see below |
 | `edit.tools` | `History/<state guid>` file | distinct `tool_name` values, plus `Crop`, see below |
 
-`colorLabel` is never sent. `image_user_attributes.color` exists in the schema (0 on every image of
-the verified catalog) but Luminar Neo's UI has no colour labels; it looks like a leftover of older
-Luminar versions, so the agent does not read it. Albums (`filters`/`filters_images` hold only the
-root) are not read either.
+The `color` mapping comes from the schema: no image in the verified catalog had a label. Albums
+(`filters`/`filters_images` hold only the root) are not read.
 
 **Current history state's guid.** `image_history_state_proxy` (`_image_id_int_64`, `_state_id_int_64`,
 `current`) links an image to its history states; the row with `current = 1` is the current one
@@ -281,8 +282,8 @@ plain rotation. The JSON file `History/<guid>` in the folder holding the catalog
 Luminar writes the values as strings and an empty list as `""`.
 `crop_canvas` holds `crop_rotation`, `crop_rect` (`x`, `y`, `w`, `h`) and further values; any
 non-zero number in it counts as a crop, and it reads as zero only if `crop_rect` is complete and
-every value is zero. A photo with no `edit` still sends its rating and pick; with neither it is left
-out, so the next complete snapshot removes an earlier edit state on the server.
+every value is zero. A photo with no `edit` still sends its rating, pick and colour label; with none of
+them it is left out, so the next complete snapshot removes an earlier edit state on the server.
 
 **Edit steps.** `edit.tools` is the distinct `layers_array[].edits_array[].tool_name` values in
 document order, at most 50 names of 64 characters (the server's limits, `Crop` included). Observed
@@ -292,9 +293,10 @@ and `WaterAIEffect`. Only images with an edit date read a history file.
 Unverified: `marker` 0/1/2 occur in the verified catalog (181/232/582 of 995); 1 = pick and 2 =
 reject comes from the conditions stored in `smart_filters`.
 
-**Which images go in.** Candidates are non-trashed images with a rating above 0, a pick or reject, or
-an edit (as classified above). Other images are neither resolved (no hashing is spent on them) nor sent, and a trashed
-image is not sent either (a complete snapshot removes its annotation). Each candidate resolves
+**Which images go in.** Candidates are non-trashed images with a rating above 0, a pick or reject, a
+colour label, or an edit (as classified above). Other images are neither resolved (no hashing is spent
+on them) nor sent, and a trashed image is not sent either (a complete snapshot removes its
+annotation). Each candidate resolves
 through the same chain as the edges (`buildNodeResolver`: `queue.db`, the optional node-index file,
 then BLAKE3 through `check-content`).
 
