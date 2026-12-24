@@ -253,8 +253,8 @@ the first 32 hex characters of the SHA-256 of the catalog's absolute path (`lumi
 |---|---|---|
 | `rating` | `image_user_attributes.rating` | 1 to 5; 0 or out of range is omitted |
 | `pick` | `image_user_attributes.marker` | 1 → `pick`, 2 → `reject`, else omitted |
-| `edit.editedAt` | `image_user_attributes.edit_date_int_64` | unix seconds; 0 omits `edit` |
-| `edit.tools` | `History/<state guid>` file | distinct `tool_name` values, see below |
+| `edit.editedAt` | `image_user_attributes.edit_date_int_64` | unix seconds; `edit` is sent only for an edited photo, see below |
+| `edit.tools` | `History/<state guid>` file | distinct `tool_name` values, plus `Crop`, see below |
 
 `colorLabel` is never sent. `image_user_attributes.color` exists in the schema (0 on every image of
 the verified catalog) but Luminar Neo's UI has no colour labels; it looks like a leftover of older
@@ -268,19 +268,32 @@ _state_id_int_64` gives the state, and **`img_history_states.guid_wide_ch`** is 
 (visible with `luminar-sync -dump-schema`). `img_history_states.data_wide_ch` is empty and
 `name_wide_ch` holds no step names.
 
-**Edit steps.** The steps live in the JSON file `History/<guid>` in the folder holding the catalog
-file. `layers_array[].edits_array[].tool_name` is read in document order; `edit.tools` is the
-distinct names in order of first appearance, at most 50 names of 64 characters (the server's
-limits). Observed names include `AIEnhanceAdjustmentLayer`, `AIStructureEffect`, `DenoiseAIRaw`,
-`DefaultEffectsRAW` and `WaterAIEffect`. A missing or unparsable file (or a guid that is not a
-plain file name) is an edit with `tools: []`, never a failure. Only images with an edit date read a
-history file.
+**Is the photo edited?** `edit_date_int_64` alone does not say: a history row can be a no-op or a
+plain rotation. The JSON file `History/<guid>` in the folder holding the catalog file decides:
+
+| Current history state | Recognised by | Sent |
+|---|---|---|
+| Adjustments, preset or sync | a non-empty `layers_array[].edits_array` | `edit` with the tool names, plus `Crop` if also cropped |
+| Crop or straighten only | no edits, a non-zero `crop_canvas` | `edit` with tools `["Crop"]` |
+| Nothing, including a plain rotation | no edits, an all-zero `crop_canvas` | no `edit` |
+| Cannot tell | no state; a missing, too large (16 MiB) or unreadable file; or no edit or crop found while `layers_array`, an `edits_array` or `crop_canvas` is absent or of an unrecognised shape (for example no `crop_canvas`) | `edit` with `tools: []` |
+
+Luminar writes the values as strings and an empty list as `""`.
+`crop_canvas` holds `crop_rotation`, `crop_rect` (`x`, `y`, `w`, `h`) and further values; any
+non-zero number in it counts as a crop, and it reads as zero only if `crop_rect` is complete and
+every value is zero. A photo with no `edit` still sends its rating and pick; with neither it is left
+out, so the next complete snapshot removes an earlier edit state on the server.
+
+**Edit steps.** `edit.tools` is the distinct `layers_array[].edits_array[].tool_name` values in
+document order, at most 50 names of 64 characters (the server's limits, `Crop` included). Observed
+names include `AIEnhanceAdjustmentLayer`, `AIStructureEffect`, `DenoiseAIRaw`, `DefaultEffectsRAW`
+and `WaterAIEffect`. Only images with an edit date read a history file.
 
 Unverified: `marker` 0/1/2 occur in the verified catalog (181/232/582 of 995); 1 = pick and 2 =
 reject comes from the conditions stored in `smart_filters`.
 
 **Which images go in.** Candidates are non-trashed images with a rating above 0, a pick or reject, or
-an edit date. Other images are neither resolved (no hashing is spent on them) nor sent, and a trashed
+an edit (as classified above). Other images are neither resolved (no hashing is spent on them) nor sent, and a trashed
 image is not sent either (a complete snapshot removes its annotation). Each candidate resolves
 through the same chain as the edges (`buildNodeResolver`: `queue.db`, the optional node-index file,
 then BLAKE3 through `check-content`).

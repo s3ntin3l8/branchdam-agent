@@ -64,12 +64,12 @@ type Stats struct {
 
 	// Catalog snapshot (ratings, picks, rejects, edit state). The counts
 	// cover the candidates: non-trashed images with a rating, a pick or
-	// reject, or an edit date.
+	// reject, or an edit.
 	SnapshotImages             int  // candidate images considered
 	SnapshotRated              int  // of those, with a rating
 	SnapshotPicks              int  // ... marked pick
 	SnapshotRejects            int  // ... marked reject
-	SnapshotEdited             int  // ... with an edit date
+	SnapshotEdited             int  // ... edited: adjusted, cropped or cannot tell
 	SnapshotResolved           int  // candidates that resolved to a node UUID
 	SnapshotUnresolved         int  // candidates with no node UUID (or not looked at: budget)
 	SnapshotItems              int  // annotated images sent (or, in a dry run, that would be)

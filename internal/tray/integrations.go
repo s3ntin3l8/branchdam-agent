@@ -82,7 +82,7 @@ type SyncSummary struct {
 	AnnotationsRated      int // of those, with a rating
 	AnnotationsPicks      int // ... marked pick
 	AnnotationsRejects    int // ... marked reject
-	AnnotationsEdited     int // ... with an edit date
+	AnnotationsEdited     int // ... edited: adjusted, cropped or cannot tell
 	AnnotationsUnresolved int // annotated catalog items the server doesn't know (no resolved node UUID)
 	AnnotationsSkipped    int // annotated items skipped server-side (unknown node or invalid)
 	Err                   error

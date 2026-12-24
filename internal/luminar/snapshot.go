@@ -76,7 +76,8 @@ func (c *ResolvedCache) replace(entries map[string]string) {
 
 // syncSnapshot reads every image's annotations, resolves each candidate to a
 // node UUID and posts the snapshot. A candidate is a non-trashed image with
-// something to say: a rating, a pick or reject, or an edit date. Images with
+// something to say: a rating, a pick or reject, or an edit (see readEdit; an
+// edit date alone does not make one). Images with
 // nothing set are neither resolved (no hashing spent on them) nor sent, and a
 // trashed image is neither (its annotation is meaningless once trashed, and a
 // complete snapshot removes it).
@@ -108,6 +109,18 @@ candidates:
 			}
 			return err
 		}
+		// An edit date alone is not an edit: a history row can be a no-op
+		// or a plain rotation. A photo with nothing else to say is left
+		// out, so a complete snapshot removes what was reported before.
+		var edit *branchdam.CatalogSnapshotEdit
+		if a.EditedAt > 0 {
+			if kind, tools := readEdit(s.CatalogPath, a.HistoryGUID); kind != editNone {
+				edit = &branchdam.CatalogSnapshotEdit{EditedAt: a.EditedAt, Tools: tools}
+			}
+		}
+		if a.Rating == 0 && a.Pick == "" && edit == nil {
+			continue
+		}
 		stats.SnapshotImages++
 		if a.Rating > 0 {
 			stats.SnapshotRated++
@@ -118,7 +131,7 @@ candidates:
 		case "reject":
 			stats.SnapshotRejects++
 		}
-		if a.EditedAt > 0 {
+		if edit != nil {
 			stats.SnapshotEdited++
 		}
 		p, ok := a.FullPath()
@@ -166,12 +179,7 @@ candidates:
 			NodeUUID: uuid,
 			Rating:   a.Rating,
 			Pick:     a.Pick,
-		}
-		if a.EditedAt > 0 {
-			item.Edit = &branchdam.CatalogSnapshotEdit{
-				EditedAt: a.EditedAt,
-				Tools:    EditTools(s.CatalogPath, a.HistoryGUID),
-			}
+			Edit:     edit,
 		}
 		items = append(items, item)
 	}

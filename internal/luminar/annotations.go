@@ -76,7 +76,8 @@ func (a CatalogAnnotation) FullPath() (string, bool) {
 	return path.Join(a.VolumeMount, a.DirPath, a.FileName), true
 }
 
-// HasAnnotation reports whether the image carries anything worth sending.
+// HasAnnotation reports whether the image may carry something worth sending;
+// an edit date still has to pass readEdit.
 func (a CatalogAnnotation) HasAnnotation() bool {
 	return a.Rating > 0 || a.Pick != "" || a.EditedAt > 0
 }
