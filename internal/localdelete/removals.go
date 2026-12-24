@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/s3ntin3l8/branchdam-agent/internal/branchdam"
 	"github.com/s3ntin3l8/branchdam-agent/internal/ostrash"
@@ -46,9 +47,12 @@ type Trasher func(path string) error
 // "everywhere" trash. Scope is the agent's Tier-1 scratch only: a queue.db
 // row's local copy under editRoot, never anything else.
 //
-//   - unchanged (size and mtime still equal the recorded ones): moved to the
-//     OS trash (deleted if the trash is unavailable), acked "removed";
+//   - unchanged (size and mtime still equal the recorded ones) and proven to
+//     exist elsewhere: moved to the OS trash (deleted if the trash is
+//     unavailable), acked "removed";
 //   - changed since ingest: kept, acked "kept_modified";
+//   - unchanged, but not proven to exist elsewhere (see missingProof): kept
+//     and not acked, so the removal stays queued for a later pass;
 //   - no row, no file, or no editRoot configured: acked "not_found";
 //   - not a regular file, or resolving (symlinks included) outside
 //     editRoot: untouched, acked "declined".
@@ -125,6 +129,31 @@ func RemoveTrashed(ctx context.Context, client RemovalClient, store *queue.Store
 	return res, nil
 }
 
+// heldLogged remembers which rows have had their held removal logged: every
+// pass refetches a held removal, and one line per row and process is enough.
+var heldLogged sync.Map // queue row node_uuid -> struct{}
+
+// missingProof names what stops rec's local copy from being removed, or ""
+// when the bytes are known to exist elsewhere: an offline or online row's
+// archive copy is DONE, an upload row's upload is DONE. A row that never had
+// that step (SKIPPED, or an origin this version does not know) has no proof
+// either, so its copy is kept and its removal is never acked.
+func missingProof(rec queue.Record) string {
+	switch rec.Origin {
+	case queue.OriginOffline, queue.OriginOnline:
+		if rec.ArchiveCopyStatus != queue.StatusDone {
+			return "archive copy is " + rec.ArchiveCopyStatus
+		}
+	case queue.OriginUpload:
+		if rec.UploadStatus != queue.StatusDone {
+			return "upload is " + rec.UploadStatus
+		}
+	default:
+		return "unknown row origin " + rec.Origin
+	}
+	return ""
+}
+
 // removeOne decides one removal. ok is false when it could not be decided
 // (nothing is acked and the copy is left as it was).
 func removeOne(ctx context.Context, store *queue.Store, resolvedRoot string, it branchdam.Removal, trash Trasher) (result string, ok bool) {
@@ -168,6 +197,15 @@ func removeOne(ctx context.Context, store *queue.Store, resolvedRoot string, it 
 	}
 	if info.Size() != rec.SizeBytes || info.ModTime().Unix() != rec.MtimeUnix {
 		return branchdam.RemovalKeptModified, true
+	}
+	// The server's trash may not hold the bytes (it never received them), so
+	// this can be the only copy. Not acked: the drain keeps working on the
+	// row and a later pass removes the copy.
+	if step := missingProof(rec); step != "" {
+		if _, logged := heldLogged.LoadOrStore(rec.NodeUUID, struct{}{}); !logged {
+			slog.Warn("removals: keeping the local copy, it may be the only one; the removal stays queued", "path", path, "nodeUuid", it.NodeUUID, "pending", step)
+		}
+		return "", false
 	}
 	// Mark first so the deleted-copy sweep never reports this as the user's.
 	if err := store.MarkLocalCopyAgentRemoved(ctx, rec.NodeUUID); err != nil {
