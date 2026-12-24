@@ -76,11 +76,11 @@ func (c *ResolvedCache) replace(entries map[string]string) {
 
 // syncSnapshot reads every image's annotations, resolves each candidate to a
 // node UUID and posts the snapshot. A candidate is a non-trashed image with
-// something to say: a rating, a pick or reject, or an edit (see readEdit; an
-// edit date alone does not make one). Images with
-// nothing set are neither resolved (no hashing spent on them) nor sent, and a
-// trashed image is neither (its annotation is meaningless once trashed, and a
-// complete snapshot removes it).
+// something to say: a rating, a pick or reject, a colour label, or an edit
+// (see readEdit; an edit date alone does not make one). Images with nothing
+// set are neither resolved (no hashing spent on them) nor sent, and a trashed
+// image is neither (its annotation is meaningless once trashed, and a complete
+// snapshot removes it).
 //
 // Complete is true only when every candidate was resolved, so a pass cut short
 // by the hash budget, a failed lookup or the pass timeout never makes the
@@ -118,7 +118,7 @@ candidates:
 				edit = &branchdam.CatalogSnapshotEdit{EditedAt: a.EditedAt, Tools: tools}
 			}
 		}
-		if a.Rating == 0 && a.Pick == "" && edit == nil {
+		if a.Rating == 0 && a.Pick == "" && a.ColorLabel == "" && edit == nil {
 			continue
 		}
 		stats.SnapshotImages++
@@ -133,6 +133,9 @@ candidates:
 		}
 		if edit != nil {
 			stats.SnapshotEdited++
+		}
+		if a.ColorLabel != "" {
+			stats.SnapshotLabelled++
 		}
 		p, ok := a.FullPath()
 		if !ok {
@@ -176,10 +179,11 @@ candidates:
 		}
 		seen[uuid] = true
 		item := branchdam.CatalogSnapshotItem{
-			NodeUUID: uuid,
-			Rating:   a.Rating,
-			Pick:     a.Pick,
-			Edit:     edit,
+			NodeUUID:   uuid,
+			Rating:     a.Rating,
+			Pick:       a.Pick,
+			ColorLabel: a.ColorLabel,
+			Edit:       edit,
 		}
 		items = append(items, item)
 	}
@@ -218,7 +222,7 @@ candidates:
 	if s.DryRun {
 		s.logger().Info("luminar-sync: (dry run) would post catalog snapshot",
 			"images", stats.SnapshotImages, "rated", stats.SnapshotRated, "picks", stats.SnapshotPicks,
-			"rejects", stats.SnapshotRejects, "edited", stats.SnapshotEdited,
+			"rejects", stats.SnapshotRejects, "edited", stats.SnapshotEdited, "labelled", stats.SnapshotLabelled,
 			"resolved", stats.SnapshotResolved, "unresolved", stats.SnapshotUnresolved,
 			"items", len(items), "complete", complete)
 		return nil

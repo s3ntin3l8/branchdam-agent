@@ -208,8 +208,8 @@ func runLuminarSyncCmd(args []string) int {
 	)
 	if !*noAnnotations {
 		fmt.Printf(
-			"luminar-sync: catalog snapshot: %d image(s) with annotations (%d rated, %d picked, %d rejected, %d edited), %d resolved, %d unresolved, %d item(s), complete=%t; server applied %d, skipped %d unknown node, %d invalid, removed %d\n",
-			stats.SnapshotImages, stats.SnapshotRated, stats.SnapshotPicks, stats.SnapshotRejects, stats.SnapshotEdited,
+			"luminar-sync: catalog snapshot: %d image(s) with annotations (%d rated, %d picked, %d rejected, %d edited, %d labelled), %d resolved, %d unresolved, %d item(s), complete=%t; server applied %d, skipped %d unknown node, %d invalid, removed %d\n",
+			stats.SnapshotImages, stats.SnapshotRated, stats.SnapshotPicks, stats.SnapshotRejects, stats.SnapshotEdited, stats.SnapshotLabelled,
 			stats.SnapshotResolved, stats.SnapshotUnresolved, stats.SnapshotItems, stats.SnapshotComplete,
 			stats.SnapshotApplied, stats.SnapshotSkippedUnknownNode, stats.SnapshotSkippedInvalid, stats.SnapshotRemoved,
 		)

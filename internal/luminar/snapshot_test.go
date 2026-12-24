@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -32,9 +33,9 @@ func (f *fakePoster) PostCatalogSnapshot(_ context.Context, s branchdam.CatalogS
 
 // annotatedCatalog builds the fixture catalog and annotates it:
 //
-//	101  pick, 5 stars, edited (history g-101: distinct tools, repeats)
-//	102  reject, rating 9 (out of range, dropped), colour 5 (never sent)
-//	103  4 stars, colour 1 (never sent)
+//	101  pick, 5 stars, red label, edited (history g-101: distinct tools, repeats)
+//	102  reject, rating 9 (out of range, dropped), purple label
+//	103  4 stars, red label
 //	105  trashed pick, 3 stars (never sent)
 //	113  edited, history g-113 unparsable
 //
@@ -77,8 +78,6 @@ func annotatedCatalogMount(t *testing.T, dropUnmounted bool, mount string) (*Cat
 		`INSERT INTO image_user_attributes (_id_int_64, _out_id_int_64, edit_date_int_64) VALUES (203, 113, 42)`,
 		`INSERT INTO image_user_attributes (_id_int_64, _out_id_int_64, color, rating) VALUES (204, 103, 1, 4)`,
 		`UPDATE image_user_attributes SET marker = 1, rating = 3 WHERE _out_id_int_64 = 105`,
-		// 107's only non-default attribute is colour: not an annotation.
-		`INSERT INTO image_user_attributes (_id_int_64, _out_id_int_64, color) VALUES (206, 107, 1)`,
 		// 111 sits on the unmounted volume: a candidate with no path.
 		`INSERT INTO image_user_attributes (_id_int_64, _out_id_int_64, rating) VALUES (205, 111, 2)`,
 		// 101 has an older state and a current one; 113's current state
@@ -139,8 +138,8 @@ func TestSnapshotCompleteWhenEveryImageResolves(t *testing.T) {
 	if snap.Catalog.App != "luminar-neo" || snap.Catalog.Key != CatalogKey(catPath) || len(snap.Catalog.Key) != 32 {
 		t.Errorf("catalog = %+v", snap.Catalog)
 	}
-	// 101 (full), 102 (reject only), 103 (rating only), 113 (edit only).
-	// 105 is trashed and not sent; no item carries a colour label.
+	// 101 (full), 102 (reject and label), 103 (rating and label), 113 (edit only).
+	// 105 is trashed and not sent.
 	if len(snap.Items) != 4 {
 		t.Fatalf("items = %+v", snap.Items)
 	}
@@ -161,10 +160,12 @@ func TestSnapshotCompleteWhenEveryImageResolves(t *testing.T) {
 	if i3.Edit == nil || i3.Edit.EditedAt != 42 || i3.Pick != "" || i3.Edit.Tools == nil || len(i3.Edit.Tools) != 0 {
 		t.Errorf("item 113 = %+v (edit %+v)", i3, i3.Edit)
 	}
-	for _, it := range snap.Items {
-		if it.ColorLabel != "" {
-			t.Errorf("item %s carries colour label %q", it.NodeUUID, it.ColorLabel)
+	for i, want := range []string{"Red", "Purple", "Red", ""} {
+		if got := snap.Items[i].ColorLabel; got != want {
+			t.Errorf("item %d colour label = %q, want %q", i, got, want)
 		}
+	}
+	for _, it := range snap.Items {
 		if strings.Contains(it.NodeUUID, "IMG_2000.jpeg") {
 			t.Errorf("trashed image sent: %+v", it)
 		}
@@ -172,7 +173,7 @@ func TestSnapshotCompleteWhenEveryImageResolves(t *testing.T) {
 	if stats.SnapshotApplied != 4 || stats.SnapshotRemoved != 1 || stats.SnapshotUnresolved != 0 || stats.SnapshotResolved != 4 {
 		t.Errorf("stats = %+v", stats)
 	}
-	if stats.SnapshotRated != 2 || stats.SnapshotPicks != 1 || stats.SnapshotRejects != 1 || stats.SnapshotEdited != 2 {
+	if stats.SnapshotRated != 2 || stats.SnapshotPicks != 1 || stats.SnapshotRejects != 1 || stats.SnapshotEdited != 2 || stats.SnapshotLabelled != 3 {
 		t.Errorf("counts = %+v", stats)
 	}
 }
@@ -320,6 +321,56 @@ func TestAnnotationsMapping(t *testing.T) {
 	}
 	if by["113"].HistoryGUID != "g-113" || by["102"].HistoryGUID != "" {
 		t.Errorf("history guids: 113=%+v 102=%+v", by["113"], by["102"])
+	}
+}
+
+// Each image here has nothing but a colour value, so a known label alone must
+// get it posted, and no label or an unknown number must post no item.
+func TestSnapshotColorLabels(t *testing.T) {
+	for _, tc := range []struct {
+		code int
+		want string
+	}{
+		{0, ""}, {1, "Red"}, {2, "Yellow"}, {3, "Green"}, {4, "Blue"}, {5, "Purple"}, {6, ""}, {-1, ""},
+	} {
+		t.Run(fmt.Sprintf("color %d", tc.code), func(t *testing.T) {
+			path := createFixtureCatalog(t, t.TempDir())
+			db, err := sql.Open("sqlite", "file:"+path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = db.Exec(`INSERT INTO image_user_attributes (_id_int_64, _out_id_int_64, color) VALUES (201, 101, ?)`, tc.code)
+			_ = db.Close()
+			if err != nil {
+				t.Fatal(err)
+			}
+			cat, err := Open(context.Background(), path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = cat.Close() })
+
+			poster := &fakePoster{}
+			s := &Syncer{Catalog: cat, Index: allResolve{}, Client: poster, CatalogPath: path}
+			stats, err := s.Sync(context.Background())
+			if err != nil || stats.Errors != 0 {
+				t.Fatalf("err = %v, Errors = %d", err, stats.Errors)
+			}
+			if len(poster.snaps) != 1 {
+				t.Fatalf("snapshots = %d, want 1", len(poster.snaps))
+			}
+			items := poster.snaps[0].Items
+			if tc.want == "" {
+				if len(items) != 0 {
+					t.Errorf("items = %+v, want none", items)
+				}
+				return
+			}
+			want := branchdam.CatalogSnapshotItem{NodeUUID: "uuid:/Users/test/Pictures/IMG_1000.jpeg", ColorLabel: tc.want}
+			if len(items) != 1 || items[0] != want {
+				t.Errorf("items = %+v, want [%+v]", items, want)
+			}
+		})
 	}
 }
 

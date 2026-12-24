@@ -62,14 +62,15 @@ type Stats struct {
 	Emitted           int // edges actually posted (or, in a dry run, that would have been)
 	Errors            int // PostEdgeAttached or catalog-snapshot calls that returned an error
 
-	// Catalog snapshot (ratings, picks, rejects, edit state). The counts
-	// cover the candidates: non-trashed images with a rating, a pick or
-	// reject, or an edit.
+	// Catalog snapshot (ratings, picks, rejects, colour labels, edit
+	// state). The counts cover the candidates: non-trashed images with a
+	// rating, a pick or reject, a colour label, or an edit.
 	SnapshotImages             int  // candidate images considered
 	SnapshotRated              int  // of those, with a rating
 	SnapshotPicks              int  // ... marked pick
 	SnapshotRejects            int  // ... marked reject
 	SnapshotEdited             int  // ... edited: adjusted, cropped or cannot tell
+	SnapshotLabelled           int  // ... with a colour label
 	SnapshotResolved           int  // candidates that resolved to a node UUID
 	SnapshotUnresolved         int  // candidates with no node UUID (or not looked at: budget)
 	SnapshotItems              int  // annotated images sent (or, in a dry run, that would be)
