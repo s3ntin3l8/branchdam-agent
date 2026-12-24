@@ -55,9 +55,20 @@ func (f *fakeRemovalServer) AckRemovals(_ context.Context, rs []branchdam.Remova
 	return nil
 }
 
-// addCopy writes a file of content under root and a row recording its real
-// size and mtime, with the given server uuid.
+// addCopy is addUnarchivedCopy with the archive copy done, so a removal may
+// take the local file.
 func addCopy(t *testing.T, f *fixture, name string) string {
+	t.Helper()
+	p := addUnarchivedCopy(t, f, name)
+	if err := f.store.MarkArchiveCopyDone(context.Background(), "row-"+name); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// addUnarchivedCopy writes a file of content under root and a registered row
+// recording its real size and mtime, with its archive copy still pending.
+func addUnarchivedCopy(t *testing.T, f *fixture, name string) string {
 	t.Helper()
 	ctx := context.Background()
 	p := filepath.Join(f.root, name)
@@ -240,5 +251,108 @@ func TestRemoveTrashedFollowsCursorAcrossPages(t *testing.T) {
 	res, err := RemoveTrashed(context.Background(), srv, f.store, f.root, os.Remove)
 	if err != nil || res.Removed != 3 || len(srv.acks) != 3 {
 		t.Fatalf("res = %+v, err = %v, acks = %v", res, err, srv.acks)
+	}
+}
+
+func TestRemoveTrashedNeedsFinishedArchiveCopy(t *testing.T) {
+	trashers := map[string]Trasher{
+		"trash works": os.Remove,
+		"trash fails": func(string) error { return ostrash.ErrUnavailable },
+	}
+	for _, status := range []string{queue.StatusPending, queue.StatusFailed, queue.StatusDone} {
+		for trashName, trash := range trashers {
+			t.Run(status+"/"+trashName, func(t *testing.T) {
+				f := newFixture(t)
+				ctx := context.Background()
+				p := addUnarchivedCopy(t, f, "a.jpg")
+				var err error
+				switch status {
+				case queue.StatusFailed:
+					err = f.store.MarkArchiveCopyFailed(ctx, "row-a.jpg", "conflict")
+				case queue.StatusDone:
+					err = f.store.MarkArchiveCopyDone(ctx, "row-a.jpg")
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				srv := &fakeRemovalServer{pending: []branchdam.Removal{{ID: 1, NodeUUID: "row-a.jpg"}}}
+				calls := 0
+				res, err := RemoveTrashed(ctx, srv, f.store, f.root, func(path string) error {
+					calls++
+					return trash(path)
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, statErr := os.Lstat(p)
+				if status == queue.StatusDone {
+					if srv.acks[1] != "removed" || res.Removed != 1 || !errors.Is(statErr, os.ErrNotExist) {
+						t.Fatalf("acks = %v, res = %+v, stat = %v", srv.acks, res, statErr)
+					}
+					return
+				}
+				assertHeld(t, f, srv, res, p, calls)
+			})
+		}
+	}
+}
+
+// assertHeld checks an undecided removal: nothing acked or trashed, the copy
+// kept and its row not marked agent-removed.
+func assertHeld(t *testing.T, f *fixture, srv *fakeRemovalServer, res RemovalResult, path string, trashCalls int) {
+	t.Helper()
+	if len(srv.acks) != 0 || res.Total() != 0 || trashCalls != 0 {
+		t.Fatalf("acks = %v, res = %+v, trash calls = %d; want none", srv.acks, res, trashCalls)
+	}
+	if _, err := os.Lstat(path); err != nil {
+		t.Fatalf("local copy gone: %v", err)
+	}
+	// Only a row with no local-copy state is still a deletion candidate.
+	cands, err := f.store.LocalCopyCandidates(context.Background())
+	if err != nil || len(cands) != 1 {
+		t.Fatalf("candidates = %+v, %v; want the held row, unmarked", cands, err)
+	}
+}
+
+func TestRemoveTrashedHeldUntilArchiveCopyDone(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	p := addUnarchivedCopy(t, f, "a.jpg")
+	srv := &fakeRemovalServer{pending: []branchdam.Removal{{ID: 1, NodeUUID: "row-a.jpg"}}}
+	res, err := RemoveTrashed(ctx, srv, f.store, f.root, os.Remove)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertHeld(t, f, srv, res, p, 0)
+	rows, err := f.store.Pending(ctx)
+	if err != nil || len(rows) != 1 || rows[0].ArchiveCopyStatus != queue.StatusPending {
+		t.Fatalf("pending = %+v, %v; want the archive copy still queued", rows, err)
+	}
+	if err := f.store.MarkArchiveCopyDone(ctx, "row-a.jpg"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := RemoveTrashed(ctx, srv, f.store, f.root, os.Remove); err != nil || srv.acks[1] != "removed" {
+		t.Fatalf("err = %v, acks = %v", err, srv.acks)
+	}
+}
+
+func TestMissingProof(t *testing.T) {
+	for _, tc := range []struct {
+		origin, archive, upload string
+		proven                  bool
+	}{
+		{queue.OriginOffline, queue.StatusDone, queue.StatusSkipped, true},
+		{queue.OriginOnline, queue.StatusDone, queue.StatusSkipped, true},
+		{queue.OriginOffline, queue.StatusSkipped, queue.StatusSkipped, false},
+		{queue.OriginUpload, queue.StatusSkipped, queue.StatusDone, true},
+		{queue.OriginUpload, queue.StatusSkipped, queue.StatusPending, false},
+		{queue.OriginUpload, queue.StatusSkipped, queue.StatusFailed, false},
+		{queue.OriginUpload, queue.StatusSkipped, queue.StatusTrashedOnServer, false},
+		{"LATER", queue.StatusDone, queue.StatusDone, false},
+	} {
+		rec := queue.Record{Origin: tc.origin, ArchiveCopyStatus: tc.archive, UploadStatus: tc.upload}
+		if got := missingProof(rec); (got == "") != tc.proven {
+			t.Errorf("missingProof(%s, archive %s, upload %s) = %q, want proven %v", tc.origin, tc.archive, tc.upload, got, tc.proven)
+		}
 	}
 }
