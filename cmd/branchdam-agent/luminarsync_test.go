@@ -131,7 +131,7 @@ func TestRunLuminarSyncDryRunSnapshotCountsAndNoAnnotations(t *testing.T) {
 
 	var code int
 	out := captureStdout(t, func() { code = run(args) })
-	if code != 0 || !strings.Contains(out, "catalog snapshot: 0 image(s) with annotations (0 rated, 0 picked, 0 rejected, 0 edited)") {
+	if code != 0 || !strings.Contains(out, "catalog snapshot: 0 image(s) with annotations (0 rated, 0 picked, 0 rejected, 0 edited, 0 labelled)") {
 		t.Errorf("code = %d, output = %q", code, out)
 	}
 	out = captureStdout(t, func() { code = run(append(args, "-no-annotations")) })

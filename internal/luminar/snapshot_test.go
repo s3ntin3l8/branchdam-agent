@@ -138,7 +138,7 @@ func TestSnapshotCompleteWhenEveryImageResolves(t *testing.T) {
 	if snap.Catalog.App != "luminar-neo" || snap.Catalog.Key != CatalogKey(catPath) || len(snap.Catalog.Key) != 32 {
 		t.Errorf("catalog = %+v", snap.Catalog)
 	}
-	// 101 (full), 102 (reject only), 103 (rating only), 113 (edit only).
+	// 101 (full), 102 (reject and label), 103 (rating and label), 113 (edit only).
 	// 105 is trashed and not sent.
 	if len(snap.Items) != 4 {
 		t.Fatalf("items = %+v", snap.Items)
@@ -173,7 +173,7 @@ func TestSnapshotCompleteWhenEveryImageResolves(t *testing.T) {
 	if stats.SnapshotApplied != 4 || stats.SnapshotRemoved != 1 || stats.SnapshotUnresolved != 0 || stats.SnapshotResolved != 4 {
 		t.Errorf("stats = %+v", stats)
 	}
-	if stats.SnapshotRated != 2 || stats.SnapshotPicks != 1 || stats.SnapshotRejects != 1 || stats.SnapshotEdited != 2 {
+	if stats.SnapshotRated != 2 || stats.SnapshotPicks != 1 || stats.SnapshotRejects != 1 || stats.SnapshotEdited != 2 || stats.SnapshotLabelled != 3 {
 		t.Errorf("counts = %+v", stats)
 	}
 }

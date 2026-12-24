@@ -134,6 +134,9 @@ candidates:
 		if edit != nil {
 			stats.SnapshotEdited++
 		}
+		if a.ColorLabel != "" {
+			stats.SnapshotLabelled++
+		}
 		p, ok := a.FullPath()
 		if !ok {
 			complete = false
@@ -219,7 +222,7 @@ candidates:
 	if s.DryRun {
 		s.logger().Info("luminar-sync: (dry run) would post catalog snapshot",
 			"images", stats.SnapshotImages, "rated", stats.SnapshotRated, "picks", stats.SnapshotPicks,
-			"rejects", stats.SnapshotRejects, "edited", stats.SnapshotEdited,
+			"rejects", stats.SnapshotRejects, "edited", stats.SnapshotEdited, "labelled", stats.SnapshotLabelled,
 			"resolved", stats.SnapshotResolved, "unresolved", stats.SnapshotUnresolved,
 			"items", len(items), "complete", complete)
 		return nil

@@ -314,7 +314,7 @@ shot and starts afresh. A pass cut by the timeout still posts what it resolved, 
 The response counts (`applied`, `skippedUnknownNode`, `skippedInvalid`, `removed`) land in the run
 summary; a `400` or `413` is logged and counted as an error, and a `404`/`405` (a server without the
 endpoint) is skipped quietly. `-dry-run` logs and prints the counts (candidates with a rating, pick,
-reject, edit; resolved and unresolved) and posts nothing. Moving the catalog file changes its key, so
+reject, edit, colour label; resolved and unresolved) and posts nothing. Moving the catalog file changes its key, so
 the server treats it as a new catalog.
 
 `SchemaMappingVersion` is `neo-db155.2` since the query gained the history guid.
