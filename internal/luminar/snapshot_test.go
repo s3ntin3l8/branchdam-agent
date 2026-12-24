@@ -179,7 +179,8 @@ func TestSnapshotCompleteWhenEveryImageResolves(t *testing.T) {
 
 // The empty tool list of an unparsable history must reach the wire as [].
 func TestSnapshotItemsMarshalEmptyToolsAsArray(t *testing.T) {
-	item := branchdam.CatalogSnapshotItem{NodeUUID: "n", Edit: &branchdam.CatalogSnapshotEdit{EditedAt: 1, Tools: EditTools("/nope/catalog.db", "g")}}
+	_, tools := readEdit("/nope/catalog.db", "g")
+	item := branchdam.CatalogSnapshotItem{NodeUUID: "n", Edit: &branchdam.CatalogSnapshotEdit{EditedAt: 1, Tools: tools}}
 	b, err := json.Marshal(item)
 	if err != nil {
 		t.Fatal(err)
@@ -189,7 +190,7 @@ func TestSnapshotItemsMarshalEmptyToolsAsArray(t *testing.T) {
 	}
 }
 
-func TestEditToolsCapsAndRejectsTraversal(t *testing.T) {
+func TestReadEditCapsToolsAndRejectsTraversal(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(dir, "History"), 0o755); err != nil {
 		t.Fatal(err)
@@ -205,7 +206,7 @@ func TestEditToolsCapsAndRejectsTraversal(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "secret"), []byte(`{"layers_array":[{"edits_array":[{"tool_name":"leak"}]}]}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	tools := EditTools(filepath.Join(dir, "catalog.db"), "g")
+	_, tools := readEdit(filepath.Join(dir, "catalog.db"), "g")
 	if len(tools) != 50 {
 		t.Fatalf("len = %d, want 50", len(tools))
 	}
@@ -215,7 +216,7 @@ func TestEditToolsCapsAndRejectsTraversal(t *testing.T) {
 		}
 	}
 	for _, g := range []string{"../secret", "..", "", "a/b"} {
-		if got := EditTools(filepath.Join(dir, "catalog.db"), g); len(got) != 0 || got == nil {
+		if kind, got := readEdit(filepath.Join(dir, "catalog.db"), g); kind != editUnknown || len(got) != 0 || got == nil {
 			t.Errorf("guid %q -> %v, want []", g, got)
 		}
 	}
