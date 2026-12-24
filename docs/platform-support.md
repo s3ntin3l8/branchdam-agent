@@ -695,6 +695,10 @@ the `.dmg` instead of the `.tar.gz` -- checked against the vendored source
 which does not include `.dmg` -- an asset ending `-arm64.dmg` cannot match. Re-check this if
 go-selfupdate is ever upgraded past v1.6.0.
 
+If GitHub has no macOS runner free, `build-darwin` is cancelled without starting and the release
+gets no files. `.github/workflows/release-retry.yml` then re-runs the failed jobs; if it gives up,
+run `gh run rerun <run id> --failed`.
+
 **Release asset filenames (v1.9.0).** Every release asset's outer filename gained a
 `<version>` infix (e.g. `branchdam-agent-v1.9.0-darwin-arm64.dmg`) so downloads from different
 releases stop colliding in `~/Downloads` -- v1.8.0 shipped without one. This is safe for
