@@ -1,0 +1,26 @@
+name: Release Retry
+
+# A release needs a hosted macOS runner. When GitHub has none free, the job is
+# cancelled without starting and the release is left without its files. This
+# re-runs the failed jobs, only when that is the sole reason.
+#
+# workflow_run has access to secrets: keep this free of checkouts and of any
+# code from this repository.
+on:
+  workflow_run:
+    # Must equal the `name:` of release-please.yml.
+    workflows: ["Release Please"]
+    types: [completed]
+    branches: [main]
+
+permissions: {}
+
+jobs:
+  rerun:
+    if: ${{ github.event.workflow_run.conclusion != 'success' }}
+    permissions:
+      actions: write
+      checks: read
+    uses: s3ntin3l8/.github/.github/workflows/rerun-unacquired-jobs.yml@main
+    with:
+      run-id: ${{ github.event.workflow_run.id }}
