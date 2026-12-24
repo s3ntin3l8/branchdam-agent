@@ -276,7 +276,7 @@ plain rotation. The JSON file `History/<guid>` in the folder holding the catalog
 | Adjustments, preset or sync | a non-empty `layers_array[].edits_array` | `edit` with the tool names, plus `Crop` if also cropped |
 | Crop or straighten only | no edits, a non-zero `crop_canvas` | `edit` with tools `["Crop"]` |
 | Nothing, including a plain rotation | no edits, an all-zero `crop_canvas` | no `edit` |
-| Cannot tell | no state, or a missing, too large (16 MiB), unreadable or unknown file | `edit` with `tools: []` |
+| Cannot tell | no state; a missing, too large (16 MiB) or unreadable file; or no edit or crop found while `layers_array`, an `edits_array` or `crop_canvas` is absent or of an unrecognised shape (for example no `crop_canvas`) | `edit` with `tools: []` |
 
 Luminar writes the values as strings and an empty list as `""`.
 `crop_canvas` holds `crop_rotation`, `crop_rect` (`x`, `y`, `w`, `h`) and further values; any
