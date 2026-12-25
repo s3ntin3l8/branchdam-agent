@@ -75,8 +75,8 @@ func runQueueDrainCmd(args []string) int {
 
 	client := newServerClient(cfg, resolvedPath)
 
-	// Queued uploads are not bound by -timeout (an upload can outlast it);
-	// they stop when the process does. With pauseUploadOnMetered set they
+	// Archive copies and queued uploads are not bound by -timeout (either can
+	// outlast it); they stop on Ctrl-C or with the process. With pauseUploadOnMetered set they
 	// are also held back while the link is metered -- this command has no
 	// tray in front of it to skip the pass.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
