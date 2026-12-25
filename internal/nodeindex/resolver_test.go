@@ -365,3 +365,41 @@ func TestQueueResolverSourcePathSizeCheck(t *testing.T) {
 		t.Fatalf("Resolve with symlinked source_path = (%q, %v, %v), want (node-old-link, true, nil)", uuid, ok, err)
 	}
 }
+
+// denyRead makes path unreadable, skipping where mode bits don't apply
+// (Windows, or a test run as root).
+func denyRead(t *testing.T, path string) {
+	t.Helper()
+	if err := os.Chmod(path, 0); err != nil {
+		t.Fatal(err)
+	}
+	if f, err := os.Open(path); err == nil {
+		_ = f.Close()
+		t.Skip("cannot make a file unreadable here")
+	}
+}
+
+func TestContentHashResolverTreatsUnreadableFileAsUnresolved(t *testing.T) {
+	dir := t.TempDir()
+	locked := filepath.Join(dir, "locked.mov")
+	good := filepath.Join(dir, "good.mov")
+	for _, p := range []string{locked, good} {
+		if err := os.WriteFile(p, []byte("hello"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	denyRead(t, locked)
+
+	checker := &fakeCheckerWithDefault{uuid: "node-live"}
+	res := NewContentHashResolver(context.Background(), checker)
+
+	if uuid, ok, err := res.Resolve(locked); err != nil || ok || uuid != "" {
+		t.Fatalf("unreadable Resolve = (%q, %v, %v), want (\"\", false, nil)", uuid, ok, err)
+	}
+	if uuid, ok, err := res.Resolve(good); err != nil || !ok || uuid != "node-live" {
+		t.Fatalf("readable Resolve = (%q, %v, %v), want (node-live, true, nil)", uuid, ok, err)
+	}
+	if got := checker.calls.Load(); got != 1 {
+		t.Fatalf("CheckContent calls = %d, want 1", got)
+	}
+}

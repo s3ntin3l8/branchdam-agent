@@ -123,18 +123,18 @@ func (r *ContentHashResolver) Resolve(path string) (string, bool, error) {
 		if errors.Is(err, fs.ErrNotExist) {
 			return "", false, nil
 		}
-		return "", false, fmt.Errorf("nodeindex: open %q: %w", path, err)
+		return r.unreadable(key, fmt.Errorf("nodeindex: open %q: %w", path, err))
 	}
-	hash, hashErr := hashing.FullHash(ctxReader{ctx: r.ctx, r: f})
+	var read int64
+	hash, hashErr := hashing.FullHash(ctxReader{ctx: r.ctx, r: f, n: &read})
 	_ = f.Close()
 	if hashErr != nil {
-		return "", false, fmt.Errorf("nodeindex: hash %q: %w", path, hashErr)
+		// A failed read still spent its I/O, so it counts against the budget.
+		r.charge(read)
+		return r.unreadable(key, fmt.Errorf("nodeindex: hash %q: %w", path, hashErr))
 	}
 
-	r.hashed += size
-	if r.hashed >= r.budget {
-		r.budgetSpent = true
-	}
+	r.charge(size)
 
 	res, err := r.checker.CheckContent(r.ctx, branchdam.ContentCheckQuery{FullHash: hash})
 	if err != nil {
@@ -152,16 +152,39 @@ func (r *ContentHashResolver) Resolve(path string) (string, bool, error) {
 	return uuid, ok, nil
 }
 
+// charge adds n hashed bytes to the pass budget. r.mu must be held.
+func (r *ContentHashResolver) charge(n int64) {
+	r.hashed += n
+	if r.hashed >= r.budget {
+		r.budgetSpent = true
+	}
+}
+
+// unreadable reports a file that could not be opened or read as unresolved, so
+// one bad file does not abort the sync, and remembers it for the rest of the
+// pass. A done context is still returned as an error. r.mu must be held.
+func (r *ContentHashResolver) unreadable(key contentCacheKey, err error) (string, bool, error) {
+	if ctxErr := r.ctx.Err(); ctxErr != nil {
+		return "", false, fmt.Errorf("nodeindex: hash %q: %w", key.path, ctxErr)
+	}
+	slog.Warn("nodeindex: cannot read file; treating as unresolved", "path", key.path, "err", err)
+	r.cache[key] = contentCacheEntry{}
+	return "", false, nil
+}
+
 type ctxReader struct {
 	ctx context.Context
 	r   io.Reader
+	n   *int64 // bytes read so far
 }
 
 func (c ctxReader) Read(p []byte) (int, error) {
 	if err := c.ctx.Err(); err != nil {
 		return 0, err
 	}
-	return c.r.Read(p)
+	n, err := c.r.Read(p)
+	*c.n += int64(n)
+	return n, err
 }
 
 func isLiveLifecycleState(state string) bool {
