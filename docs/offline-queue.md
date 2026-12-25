@@ -158,9 +158,12 @@ left in place when an earlier attempt's post-rename read-back errored. Unlike a 
 just placed, it is never removed, since the agent can't prove it wrote it. `rebase` also has a terminal `FAILED`
 state, reached only when the server's rebase handler itself refused the request for a reason that
 won't change on its own (`internal/branchdam.HTTPError`'s `Classification()`: a problem+json
-400/404/409/410/413/422 such as an `ARCHIVED` node, a `fullHash` conflict or a read-only non-Tier-3
+400/404/409/410/413/422 such as an `ARCHIVED` node on a server that sends no `code`, a `fullHash` conflict or a read-only non-Tier-3
 target, or a recognised fatal `code`); 401/403/408/429, every 5xx and transport errors stay
-`PENDING` with backoff. `node_created` has no terminal state: even a registration the server
+`PENDING` with backoff. `NODE_NOT_FOUND` is in between: the server also answers it while the
+`EVENT_NODE_CREATED` is still unapplied, so the rebase is retried and turns `FAILED` only on the
+20th such answer in a row (the count is kept in `rebase_last_error`), which covers a trashed or
+archived node. `node_created` has no terminal state: even a registration the server
 rejects permanently (a 4xx it will never accept) stays `PENDING` and is retried with backoff, so
 such a row is found by its growing `node_created_attempts` and the server's reason in
 `node_created_last_error`.
