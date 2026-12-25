@@ -331,9 +331,10 @@ folder…" asks the same. Neither offers it in NAS mode, and detected cards alwa
 - `prune` never touches in-place files: it only acts on `queue.db` rows, and in place writes none.
 - `-in-place` is upload mode only: `ingest -in-place` exits 2 in NAS mode or with `-offline`.
 
-`-offline` requires `offline.queueDbPath` and `offline.tier0ContainerRoot` set in `config.yaml`
-(see `config.example.yaml`), and branchDAM must have a matching `TIER0_LOCAL_STAGING` storage
-location configured -- see [`docs/offline-queue.md`](docs/offline-queue.md) before relying on this
+`-offline` is NAS mode's offline ingest. It requires `offline.tier0ContainerRoot`,
+`ingest.archiveRoot` and `pathMappings` in `config.yaml` (see `config.example.yaml`) and the offline
+queue, which is on by default (`offline.queueDbPath` only moves it). branchDAM must also have a
+matching `TIER0_LOCAL_STAGING` storage location configured -- see [`docs/offline-queue.md`](docs/offline-queue.md) before relying on this
 against a real deployment.
 
 ### 5. Sync a Luminar catalog
@@ -364,7 +365,7 @@ also uses (once wired up) works for the CLI too -- an explicit flag always wins.
 already-scripted `luminar-sync -catalog X -node-index Y` invocation (cron, CI, ...) into a no-op
 that still exits 0. `-dry-run` has always meant "preview, don't post edges" here, and
 omitting it has always meant "do it" -- that stays true regardless of config. The config key
-governs only the tray's own timer-driven sync, once that lands. `-query-file`/`-derivative-suffixes`
+governs only the tray's own syncs (timer-driven and "Sync now"). `-query-file`/`-derivative-suffixes`
 are also CLI-only, on purpose -- see [`docs/luminar-catalog.md`](docs/luminar-catalog.md).
 
 ### 5a. Link Apple Photos edits to their originals and Live Photo halves (macOS)
@@ -395,8 +396,8 @@ go run ./cmd/branchdam-agent prune -config config.yaml
 go run ./cmd/branchdam-agent prune -config config.yaml -watch
 ```
 
-Requires `prune.enabled: true` in `config.yaml` (defaults to false -- opt-in, on purpose) and
-the same `offline.queueDbPath`/`ingest.localEditRoot` used by `-offline` ingest and
+Requires `prune.enabled: true` in `config.yaml` (defaults to false -- opt-in, on purpose), the
+offline queue (on by default) and the same `ingest.localEditRoot` used by `-offline` ingest and
 `queue-drain` above. Only files ingested via `ingest -offline` are ever candidates; a plain
 online `ingest` run has nothing for this to check against.
 
@@ -489,8 +490,9 @@ and skip this wait. Tip: moving a finished folder into the watched folder on the
 (a rename) preserves its old timestamps and is seen as complete as soon as the settle interval
 passes.
 
-**Offline queue.** When `offline.queueDbPath` is set, the tray opens `queue.db` itself and runs
-drain and prune passes on their own background timers (`offline.drainIntervalSecs`, default 5s;
+**Offline queue.** Unless `offline.queueEnabled: false`, the tray opens `queue.db` itself (next to
+`config.yaml`, or at `offline.queueDbPath`) and runs drain and prune passes on their own background
+timers (`offline.drainIntervalSecs`, default 5s;
 `prune.intervalMinutes`, default 30, only when `prune.enabled: true`) -- no separate
 `queue-drain -watch`/`prune -watch` process is needed while the tray is running (see
 [`docs/offline-queue.md`](docs/offline-queue.md)). "Drain queue now" and "Prune now" menu items run
@@ -498,16 +500,16 @@ the same passes on demand. The Wails window and tray tooltip show a real backlog
 permanently failed count from `queue.db`, never a fabricated number when the queue isn't
 configured or can't be read.
 
-**Integrations.** Luminar Neo and the DaVinci Resolve database sync each get a **top-level** tray
-menu item (e.g. "Luminar Neo"), not nested under Settings: an Enabled checkbox, a Dry run checkbox
-(defaults **on** -- resolves and logs what a pass would emit and posts no edges (content-hash lookup still asks the server), until an
-operator turns it off explicitly), a catalog file picker, a "Sync every" submenu (15 min / 60 min
-default / manual-only), and "Sync now". Files resolve to branchDAM nodes through the import queue
+**Integrations.** Luminar Neo, Apple Photos (macOS) and the DaVinci Resolve database sync are set up
+in the branchDAM window's **Integrations** panel, not in the tray menu. Each has an Enabled checkbox,
+a Dry run checkbox (defaults **on** -- resolves and logs what a pass would emit and posts no edges,
+until an operator turns it off explicitly), its catalog or library path (a database URL for Resolve),
+"Sync every", "Sync timeout" and "Sync now". Files resolve to branchDAM nodes through the import queue
 and a content-hash lookup, so there is no node index setting (an existing
-`integrations.nodeIndexPath` is still read as a silent fallback). The tray also runs each enabled integration's sync on its own background timer
-(`integrations.luminar.syncIntervalMinutes`), independent of the ingest/drain/prune timers so a sync
-pass never blocks a card ingest and vice versa -- see `config.example.yaml`'s `integrations:` block
-for every field. Every menu-driven change applies immediately, no restart required.
+`integrations.nodeIndexPath` is still read as a silent fallback). The tray runs each enabled
+integration's sync on its own background timer (`integrations.<name>.syncIntervalMinutes`),
+independent of the ingest/drain/prune timers so a sync pass never blocks a card ingest and vice versa
+-- see `config.example.yaml`'s `integrations:` block for the fields.
 
 Resolve database sync reads a configured or auto-discovered SQLite database, or a configured
 PostgreSQL Project Server, using read-only connections. Each successful pass sends the full
@@ -515,29 +517,22 @@ timeline snapshot to the server's synchronous `/api/v1/agent/resolve-snapshot` e
 media edges are created/refreshed and removed memberships make unreviewed edges inactive (retained
 for audit). Human-reviewed edges remain untouched and are flagged for manual resolution. A server
 without this endpoint returns an actionable sync error; there is no legacy event fallback. The
-database URL prompt is hidden and non-prefilled so credentials do not appear in process arguments
-or in the JSON status output. See [Resolve validation](docs/resolve-projectdb.md) before live deployment.
+database URL field is masked and not prefilled, so credentials are not shown on screen or in the
+JSON status output. See [Resolve validation](docs/resolve-projectdb.md) before live deployment.
 
 **DaVinci Resolve render hook.** An installer, not a sync integration, since the hook itself runs
 inside Resolve's own Python interpreter and takes no config beyond an optional
 `integrations.resolve.scriptsDir` override (see [`hooks/resolve/README.md`](hooks/resolve/README.md)).
-A top-level "DaVinci Resolve" tray menu item -- a sibling of the catalog-integration items, not
-nested under them -- covers this without ever touching a terminal:
-
-```
-DaVinci Resolve
-├─ "installed and up to date" / "not installed" / ...   [disabled, cached at startup]
-├─ Install / update render hook
-└─ Reveal Scripts folder
-```
+The branchDAM window's **Integrations** panel shows whether it is installed, with **Install** and
+**Reveal** buttons, so no terminal is needed.
 
 Installing always targets the most-writable candidate directory (the per-user `Scripts/Utility`
 folder on macOS, so an unprivileged operator never hits `EACCES` against the admin-owned
 system-wide one) unless the hook is already installed somewhere else, in which case it reinstalls
-in place. The status line is checked once at startup and refreshed after every "Install / update"
-click -- never on the regular 5s menu-refresh tick, since a filesystem stat plus a checksum read on
-a possibly-networked `scriptsDir` could otherwise hang the whole menu. The same install logic is
-also available headlessly, for a workstation that never runs the tray:
+in place. The status is cached: it is checked at tray startup and again after an install or a settings
+reload, never on every status poll, since a filesystem stat plus a checksum read on a
+possibly-networked `scriptsDir` could otherwise stall it. The same install logic is also available
+headlessly, for a workstation that never runs the tray:
 
 ```sh
 branchdam-agent resolve-hook -install [-dir <path>] [-config <path>]
@@ -559,7 +554,8 @@ what's verified and what isn't yet.
 **Settings.** All commonly-changed fields are configured through the native branchDAM window
 ("Open branchDAM" in the tray menu), not through hand-editing `config.yaml`: checkboxes for
 start-at-login, update checking (and its interval), and require-unbuffered-verify; text fields for
-the server URL, API key and the naming template. The Storage panel opens with an **Archive method**
+the server URL and API key; and the naming template, shown read-only because it is synced from the
+server on every handshake. The Storage panel opens with an **Archive method**
 radio (`ingest.uploadStream`): "Upload to server (recommended)" or "Copy to a mounted NAS folder".
 The working copy folder (`ingest.localEditRoot`) shows in both modes; the archive folder
 (`ingest.archiveRoot`) and path mappings show only in NAS mode. Most changes apply
