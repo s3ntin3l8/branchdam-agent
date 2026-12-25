@@ -126,21 +126,22 @@ func (r *Runner) startDetectorLocked() {
 			return kept, nil
 		}
 	}
-	offerDetected := func(paths []string) {
-		for i, path := range paths {
-			r.TriggerDetectedIngest(WithCardPosition(dctx, i+1, len(paths)), path)
-			r.mu.Lock()
-			cb := r.onCardIngested
-			r.mu.Unlock()
-			if cb != nil {
-				cb()
-			}
-		}
+	// Imports and prompts run on a worker of their own, so polling goes on
+	// while they do: a card removed and replaced meanwhile is noticed.
+	queue := newDetectionQueue()
+	identityFn := r.detectorIdentityFn
+	if identityFn == nil {
+		identityFn = ingest.ReadVolumeID
+	}
+	if r.detectorIdentities == nil {
+		r.detectorIdentities = map[string]ingest.VolumeID{}
 	}
 	detector := &ingest.Detector{
-		Known:    known,
-		List:     listFn,
-		Interval: interval,
+		Known:      known,
+		List:       r.listKeepingEjected(listFn),
+		Interval:   interval,
+		Identity:   identityFn,
+		Identities: r.detectorIdentities,
 		OnTick: func() {
 			ready := r.collectSettled(settleWait, r.now())
 			if len(ready) == 0 {
@@ -149,20 +150,27 @@ func (r *Runner) startDetectorLocked() {
 			if r.holdPausedInserts(ingest.Diff{Inserted: ready}) {
 				return
 			}
-			offerDetected(ready)
+			queue.push(r.detectedOffers(ready))
 		},
 	}
 	go func() {
 		defer close(done)
+		drained := make(chan struct{})
+		go func() {
+			defer close(drained)
+			r.offerDetected(dctx, queue)
+		}()
+		// Offers still queued on a restart run on the cancelled context,
+		// which forgets them so that the next detector offers them again.
+		defer func() {
+			queue.close()
+			<-drained
+		}()
 		err := detector.Watch(dctx, func(diff ingest.Diff) {
 			r.recordDetected(diff)
 			if len(diff.Removed) > 0 {
-				r.mu.Lock()
-				for _, path := range diff.Removed {
-					r.removeSettling(path)
-					delete(r.skipped, path)
-				}
-				r.mu.Unlock()
+				r.forgetRemoved(diff.Removed)
+				queue.drop(diff.Removed)
 			}
 			if r.holdPausedInserts(diff) {
 				return
@@ -170,7 +178,7 @@ func (r *Runner) startDetectorLocked() {
 			if len(diff.Inserted) == 0 {
 				return
 			}
-			offerDetected(r.partitionForSettle(diff.Inserted, settleWait))
+			queue.push(r.detectedOffers(r.partitionForSettle(diff.Inserted, settleWait)))
 		})
 		if err != nil && !errors.Is(err, context.Canceled) {
 			r.mu.Lock()

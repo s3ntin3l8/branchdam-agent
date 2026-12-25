@@ -35,6 +35,14 @@ type Detector struct {
 	// empty), on the Watch goroutine. Used by the tray runner to re-check
 	// non-mount-point folders that are waiting to settle.
 	OnTick func()
+	// Identity, if non-nil, identifies the volume at a listed path. A path
+	// that is listed again with another identity was swapped between two
+	// polls and is reported as both Removed and Inserted.
+	Identity func(path string) VolumeID
+	// Identities holds what Identity last answered per path. Pass a
+	// replaced Detector's map along with Known, so a swap during the
+	// restart is seen too. Nil is fine. Owned by Watch while it runs.
+	Identities map[string]VolumeID
 }
 
 // NewDetector builds a Detector over cardRoots (parent directories to scan
@@ -86,7 +94,7 @@ func ListVolumesUnder(cardRoots []string, requireDCIM bool) ([]string, error) {
 
 // Diff is one poll's result: volumes present now that weren't in the
 // previous poll (Inserted) and volumes that were present but have vanished
-// (Removed).
+// (Removed). A swapped volume (Detector.Identity) is in both.
 type Diff struct {
 	Inserted []string
 	Removed  []string
@@ -103,6 +111,10 @@ func (d *Detector) Watch(ctx context.Context, onDiff func(Diff)) error {
 	for _, v := range d.Known {
 		prev[v] = true
 	}
+	ids := d.Identities
+	if ids == nil {
+		ids = map[string]VolumeID{}
+	}
 	ticker := time.NewTicker(d.Interval)
 	defer ticker.Stop()
 
@@ -115,13 +127,26 @@ func (d *Detector) Watch(ctx context.Context, onDiff func(Diff)) error {
 		var diff Diff
 		for _, v := range cur {
 			curSet[v] = true
-			if !prev[v] {
+			var id VolumeID
+			if d.Identity != nil {
+				id = d.Identity(v)
+			}
+			switch {
+			case !prev[v]:
 				diff.Inserted = append(diff.Inserted, v)
+				ids[v] = id
+			case ids[v].replacedBy(id):
+				diff.Removed = append(diff.Removed, v)
+				diff.Inserted = append(diff.Inserted, v)
+				ids[v] = id
+			default:
+				ids[v] = ids[v].updatedWith(id)
 			}
 		}
 		for v := range prev {
 			if !curSet[v] {
 				diff.Removed = append(diff.Removed, v)
+				delete(ids, v)
 			}
 		}
 		prev = curSet

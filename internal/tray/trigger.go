@@ -83,6 +83,14 @@ func (r *Runner) triggerIngest(ctx context.Context, cardPath string, isDetection
 		slog.Info("tray: config incomplete, skipping ingest", "path", agentlog.Sanitize(cardPath))
 		return IngestSummary{CardPath: cardPath, Err: ErrConfigIncomplete}
 	}
+	// A detection is for the volume that was reported. If that one has gone,
+	// or goes while the prompt is open or the gate is busy, neither the
+	// answer nor the eject applies to what takes its place, which the
+	// detector offers itself.
+	removals := r.offeredRemovals(ctx, cardPath)
+	if isDetection && r.removalCount(cardPath) != removals {
+		return IngestSummary{CardPath: cardPath}
+	}
 	if isDetection {
 		r.mu.Lock()
 		if r.skipped != nil && r.skipped[cardPath] {
@@ -111,8 +119,15 @@ func (r *Runner) triggerIngest(ctx context.Context, cardPath string, isDetection
 				}
 				return IngestSummary{CardPath: cardPath, Err: err}
 			}
+			if r.removalCount(cardPath) != removals {
+				return IngestSummary{CardPath: cardPath}
+			}
 			if !proceed {
 				r.mu.Lock()
+				if r.removals[cardPath] != removals {
+					r.mu.Unlock()
+					return IngestSummary{CardPath: cardPath}
+				}
 				if r.skipped == nil {
 					r.skipped = make(map[string]bool)
 				}
@@ -140,6 +155,10 @@ func (r *Runner) triggerIngest(ctx context.Context, cardPath string, isDetection
 	if isDetection && ctx.Err() != nil {
 		r.forgetDetected(cardPath)
 		return IngestSummary{CardPath: cardPath, Err: ctx.Err()}
+	}
+	if isDetection && r.removalCount(cardPath) != removals {
+		slog.Info("tray: detected volume was removed before its import began", "path", agentlog.Sanitize(cardPath))
+		return IngestSummary{CardPath: cardPath}
 	}
 
 	r.mu.Lock()
@@ -342,11 +361,11 @@ func (r *Runner) triggerIngest(ctx context.Context, cardPath string, isDetection
 		notifier("branchDAM Agent", deferredNotice(summary, volName))
 	}
 
-	if shouldAutoEject(autoEject, isDetection, cardPath, cardRoots, destRoots, summary, isMountPointFn) {
+	if r.removalCount(cardPath) == removals && shouldAutoEject(autoEject, isDetection, cardPath, cardRoots, destRoots, summary, isMountPointFn) {
 		if ejectFn == nil {
 			ejectFn = eject.Eject
 		}
-		if err := ejectFn(cardPath); err != nil {
+		if err := r.ejectHoldingPath(cardPath, ejectFn); err != nil {
 			slog.Error("failed to eject card", "card", agentlog.Sanitize(cardPath), "err", agentlog.Sanitize(err.Error()))
 			if notifier != nil {
 				notifier("branchDAM Agent", "Eject failed — please eject manually")
