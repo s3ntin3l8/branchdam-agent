@@ -23,7 +23,8 @@ const (
 
 // errRootUnavailable reports an edit root whose missing files prove nothing:
 // it is gone, unreadable, or empty while queue.db still has copies under it
-// (an unmounted volume that leaves its mount-point directory behind).
+// (an unmounted volume that leaves its mount-point directory behind), including
+// copies already marked deleted and not yet reported.
 var errRootUnavailable = errors.New("localdelete: edit root is not available")
 
 func isMassDeletion(missing, tracked int) bool {
@@ -47,13 +48,14 @@ func checkRoot(ctx context.Context, store *queue.Store, root string) error {
 	if !empty {
 		return nil
 	}
-	cands, err := store.LocalCopyCandidates(ctx)
+	paths, err := store.TrackedLocalPaths(ctx)
 	if err != nil {
-		return err
+		// Without the rows an empty root cannot be trusted.
+		return fmt.Errorf("%w: %q is empty: %w", errRootUnavailable, root, err)
 	}
 	cleanRoot := filepath.Clean(root)
-	for _, r := range cands {
-		if underRoot(cleanRoot, r.LocalPath) {
+	for _, p := range paths {
+		if underRoot(cleanRoot, p) {
 			return fmt.Errorf("%w: %q is empty but queue.db has local copies under it", errRootUnavailable, root)
 		}
 	}

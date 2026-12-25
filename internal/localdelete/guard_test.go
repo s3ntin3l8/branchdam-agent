@@ -56,6 +56,50 @@ func TestUnavailableRootHoldsEarlierDeletions(t *testing.T) {
 	}
 }
 
+// Rows already marked deleted still count as copies under the root: once the
+// root is emptied they are neither sent, answered nor acked.
+func TestEmptiedRootAfterDetectionSendsNothing(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		total, gone int
+	}{
+		{name: "deleted", total: 1, gone: 1},
+		{name: "held", total: 25, gone: 25},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			names := numbered(tc.total)
+			f := newFixture(t, names...)
+			keepRootPopulated(t, f.root)
+			for _, n := range names[:tc.gone] {
+				f.del(t, n)
+			}
+			ctx := context.Background()
+			p := &fakePoster{}
+			res, err := Sweep(ctx, p, f.store, "agent", f.root, branchdam.DeleteDefaultAsk)
+			if err != nil || len(res.Awaiting) != tc.gone {
+				t.Fatalf("Sweep = %+v, %v; want %d awaiting", res, err, tc.gone)
+			}
+			f.del(t, ".keep")
+			for _, def := range []string{branchdam.DeleteDefaultTrash, branchdam.DeleteDefaultIgnore} {
+				res, err = Sweep(ctx, p, f.store, "agent", f.root, def)
+				if err != nil || res.Sent != 0 || len(res.Awaiting) != tc.gone {
+					t.Fatalf("Sweep(%s) = %+v, %v; want nothing sent", def, res, err)
+				}
+			}
+			if n, err := Answer(ctx, p, f.store, "agent", f.root, true); !errors.Is(err, errRootUnavailable) || n != 0 {
+				t.Fatalf("Answer = %d, %v; want errRootUnavailable", n, err)
+			}
+			srv := &fakeRemovalServer{pending: []branchdam.Removal{{ID: 1, NodeUUID: "uuid-" + names[0]}}}
+			if _, err := RemoveTrashed(ctx, srv, f.store, f.root, os.Remove); !errors.Is(err, errRootUnavailable) || len(srv.acks) != 0 {
+				t.Fatalf("RemoveTrashed err = %v, acks = %v; want the removal left queued", err, srv.acks)
+			}
+			if len(p.sent) != 0 {
+				t.Fatalf("sent = %+v, want nothing", p.sent)
+			}
+		})
+	}
+}
+
 func TestAnswerSkipsReturnedFile(t *testing.T) {
 	f := newFixture(t, "a.jpg", "b.jpg", "c.jpg")
 	f.del(t, "a.jpg")

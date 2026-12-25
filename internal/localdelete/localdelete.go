@@ -171,7 +171,7 @@ func ScopeFor(deleteDefault string) (scope string, ok bool) {
 // "ask" reports nothing and leaves the items in Awaiting until Answer. With
 // no default (an older server) nothing is sent and that is logged. A held
 // mass deletion waits for Answer under every default. Nothing is sent while
-// the edit root is unavailable.
+// the edit root is unavailable, or when detection failed for another reason.
 func Sweep(ctx context.Context, client Poster, store *queue.Store, agentID, root, deleteDefault string) (Result, error) {
 	res := Result{Policy: deleteDefault}
 	detected, derr := Detect(ctx, store, root)
@@ -183,8 +183,9 @@ func Sweep(ctx context.Context, client Poster, store *queue.Store, agentID, root
 	if err != nil {
 		return res, err
 	}
-	if errors.Is(derr, errRootUnavailable) {
-		// Whether a file is back cannot be checked either.
+	if derr != nil {
+		// Fail closed: the root was not shown to be usable, so neither is
+		// what is missing under it.
 		res.Awaiting = pending
 		return res, nil
 	}

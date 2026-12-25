@@ -66,6 +66,27 @@ func (s *Store) LocalCopyCandidates(ctx context.Context) ([]Record, error) {
 	return out, rows.Err()
 }
 
+// TrackedLocalPaths returns the local_path of every row whose copy is still
+// accounted for: present as far as recorded, being moved, or gone with the
+// deletion not yet reported. Unlike LocalCopyCandidates it is not limited to
+// reportable rows.
+func (s *Store) TrackedLocalPaths(ctx context.Context) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT local_path FROM queue_nodes WHERE local_copy_state IN ('', ?, ?, ?)`, LocalCopyMoving, LocalCopyDeleted, LocalCopyHeld)
+	if err != nil {
+		return nil, fmt.Errorf("queue: list tracked local paths: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []string
+	for rows.Next() {
+		var p string
+		if err := rows.Scan(&p); err != nil {
+			return nil, fmt.Errorf("queue: scan tracked local paths: %w", err)
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
 // deletedSQL matches the states of a deletion not yet reported.
 const deletedSQL = `local_copy_state IN ('` + LocalCopyDeleted + `', '` + LocalCopyHeld + `')`
 
