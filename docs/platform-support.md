@@ -1384,7 +1384,9 @@ appropriate:
     replacing the live text; "Pause ingest" and an incomplete config show their own tooltips.
 14. **Content dedup (#88):** ingest a card. Then re-insert the same
     card. Confirm the second ingest reports every file as
-    `duplicate: already in library as node X`, leaves no new file under
+    `duplicate: already in library as node X` (only for nodes in a Tier-3
+    location; a card registered offline and not yet archived is kept and
+    registered again), leaves no new file under
     `archiveRoot` or `localEditRoot` (each copy is written once, while
     hashing, and removed when the server confirms the duplicate), and
     submits no `EVENT_NODE_CREATED`. A copy that could not be removed is
