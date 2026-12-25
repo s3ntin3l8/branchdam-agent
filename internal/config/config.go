@@ -932,10 +932,10 @@ type Problem struct {
 
 const (
 	// SeverityWarning marks a Problem as advisory: surfaced to the operator
-	// but not blocking. Used today by checkServerBaseURL for cleartext
-	// http on a loopback host (issue #96) -- a legitimate local-dev
-	// posture that no operator should have to scrub through a hard
-	// failure to use.
+	// but not blocking. Used for cleartext http on a loopback host
+	// (checkServerBaseURL, issue #96) -- a legitimate local-dev posture --
+	// and for unknown keys in the config file (unknownKeyProblems), so a
+	// config written for an older or newer agent still works.
 	SeverityWarning = "warning"
 )
 

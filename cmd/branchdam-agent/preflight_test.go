@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -124,6 +126,38 @@ func TestRunPreflightChecksUnexpandedAPIKeyPlaceholder(t *testing.T) {
 	}
 	if !found {
 		t.Errorf("expected a FAIL check naming server.apiKey's unexpanded placeholder, got: %v", checks)
+	}
+}
+
+func TestRunPreflightChecksUnknownKeyIsWarnNotFail(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	body := `server:
+  baseUrl: https://localhost:8080
+  apiKey: 0123456789abcdef0123456789abcdef
+ingest:
+  pauseUploadsOnMetered: true
+`
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	client := &fakeHelloCaller{resp: &branchdam.HelloResponse{OK: true, Version: "0.42.0"}}
+
+	checks, ok := runPreflightChecks(context.Background(), cfg, client, fakeLookPathFound, fakeRunVersionOK)
+	if !ok {
+		t.Fatalf("an unknown key must not fail preflight overall, checks: %v", checks)
+	}
+	found := false
+	for _, c := range checks {
+		if c.Status == "WARN" && strings.Contains(c.Detail, "pauseUploadsOnMetered") {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("expected a WARN check naming the misspelled key, got: %v", checks)
 	}
 }
 
