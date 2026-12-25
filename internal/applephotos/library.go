@@ -26,6 +26,8 @@ import (
 	"strings"
 
 	_ "modernc.org/sqlite" // registers the "sqlite" database/sql driver
+
+	"github.com/s3ntin3l8/branchdam-agent/internal/sqliteuri"
 )
 
 // ErrNoFullDiskAccess is returned when macOS refuses to let this process
@@ -119,25 +121,12 @@ func openRaw(ctx context.Context, libraryPath string) (*Library, error) {
 	return &Library{db: db, path: libraryPath}, nil
 }
 
-// readOnlyDSN builds an absolute, percent-escaped file: URI with mode=ro,
-// as internal/queue's dsn does: the default library path contains a space,
-// and SQLite reads '?', '#' and '%' in a raw "file:"+path as URI syntax. No
-// journal_mode pragma is set -- changing it would write the file, which
-// mode=ro refuses. _query_only makes a later write statement fail too.
+// readOnlyDSN builds an escaped file: URI with mode=ro (internal/sqliteuri):
+// the default library path contains a space. No journal_mode pragma is set --
+// changing it would write the file, which mode=ro refuses. _query_only makes
+// a later write statement fail too.
 func readOnlyDSN(path string) (string, error) {
-	abs, err := filepath.Abs(path)
-	if err != nil {
-		return "", err
-	}
-	p := filepath.ToSlash(abs)
-	if !strings.HasPrefix(p, "/") {
-		p = "/" + p
-	}
-	q := url.Values{}
-	q.Set("mode", "ro")
-	q.Set("_query_only", "1")
-	u := url.URL{Scheme: "file", Path: p, RawQuery: q.Encode()}
-	return u.String(), nil
+	return sqliteuri.File(path, url.Values{"mode": {"ro"}, "_query_only": {"1"}})
 }
 
 // tableColumns returns the column names of table, or an empty set if the

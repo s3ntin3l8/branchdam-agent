@@ -220,25 +220,11 @@ func TestValidateIntegrationsTimeoutSecsNegative(t *testing.T) {
 	}
 }
 
-func TestValidateCatalogPathRejectsQueryAndFragmentChars(t *testing.T) {
-	for _, bad := range []string{"/path/cat?alog.db", "/path/cat#alog.db"} {
-		cfg := Config{Integrations: IntegrationsConfig{Luminar: CatalogSyncConfig{CatalogPath: bad}}}
-		problems := cfg.Validate()
-		found := false
-		for _, p := range problems {
-			if p.Field == "integrations.luminar.catalogPath" {
-				found = true
-			}
-		}
-		if !found {
-			t.Errorf("expected a problem for catalogPath %q, got %v", bad, problems)
-		}
-	}
-
-	// A plain path must not be flagged.
-	cfg := Config{Integrations: IntegrationsConfig{Luminar: CatalogSyncConfig{CatalogPath: "/path/catalog.db"}}}
+// The catalog readers escape the path into their file: URI.
+func TestValidateCatalogPathAllowsURICharacters(t *testing.T) {
+	cfg := Config{Integrations: IntegrationsConfig{Luminar: CatalogSyncConfig{CatalogPath: "/path/My%20 c?at#alog.db"}}}
 	if problems := cfg.Validate(); len(problems) != 0 {
-		t.Errorf("expected no problems for a plain catalogPath, got %v", problems)
+		t.Errorf("expected no problems, got %v", problems)
 	}
 }
 
@@ -347,8 +333,7 @@ func TestPruneIntervalMinutesOrDefault(t *testing.T) {
 	}
 }
 
-// Apple Photos percent-escapes its library path, so '?'/'#' are legal
-// there, but an unexpanded ${VAR} is still reported.
+// '?'/'#' are legal in an Apple Photos path, but an unexpanded ${VAR} is still reported.
 func TestValidateApplePhotosCatalogPath(t *testing.T) {
 	cfg := Config{Integrations: IntegrationsConfig{ApplePhotos: CatalogSyncConfig{CatalogPath: "/Users/x/Pho#tos?.photoslibrary"}}}
 	if problems := cfg.Validate(); len(problems) != 0 {

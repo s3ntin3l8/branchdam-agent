@@ -22,7 +22,6 @@ import (
 	"io/fs"
 	"net/url"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -30,6 +29,8 @@ import (
 	"github.com/google/uuid"
 	"modernc.org/sqlite" // also registers the "sqlite" database/sql driver
 	sqlite3 "modernc.org/sqlite/lib"
+
+	"github.com/s3ntin3l8/branchdam-agent/internal/sqliteuri"
 )
 
 // currentSchemaVersion is the latest schema version Open/migrate must bring
@@ -262,24 +263,11 @@ var readOnlyPragmas = []string{
 	"busy_timeout(5000)",
 }
 
-// dsn builds the driver DSN for the queue.db at path: an absolute
-// "file:" URI with the path percent-escaped, plus the _pragma list. The
-// driver hands a "file:" DSN to SQLite as a URI, and SQLite reads '?' as
-// the start of the parameters, '#' as a fragment and '%' as an escape --
-// so an unescaped "file:"+path silently opened a different file for a
-// path containing any of them. url.URL escapes exactly those (and
-// spaces). A Windows drive path becomes file:///C:/..., which SQLite
-// accepts. mode is a SQLite URI parameter ("" or "ro"). query_only is
-// set for a read-only open so a later statement cannot write.
+// dsn builds the driver DSN for the queue.db at path: an escaped "file:"
+// URI (internal/sqliteuri), plus the _pragma list. mode is a SQLite URI
+// parameter ("" or "ro"). query_only is set for a read-only open so a later
+// statement cannot write.
 func dsn(path, mode string, prags []string) (string, error) {
-	abs, err := filepath.Abs(path)
-	if err != nil {
-		return "", err
-	}
-	p := filepath.ToSlash(abs)
-	if !strings.HasPrefix(p, "/") {
-		p = "/" + p
-	}
 	q := url.Values{}
 	if mode != "" {
 		q.Set("mode", mode)
@@ -290,8 +278,7 @@ func dsn(path, mode string, prags []string) (string, error) {
 	for _, pr := range prags {
 		q.Add("_pragma", pr)
 	}
-	u := url.URL{Scheme: "file", Path: p, RawQuery: q.Encode()}
-	return u.String(), nil
+	return sqliteuri.File(path, q)
 }
 
 // Open opens (creating if needed) the queue.db at path, with its

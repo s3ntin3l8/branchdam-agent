@@ -391,9 +391,7 @@ type CatalogSyncConfig struct {
 	// handled (a nil syncer, never a Validate problem).
 	Enabled bool `yaml:"enabled"`
 	// CatalogPath is the third-party application's catalog file this
-	// integration reads read-only. Must not contain '?' or '#' -- see
-	// Validate() -- except for applephotos, whose reader percent-escapes
-	// the path into its file: URI.
+	// integration reads read-only.
 	CatalogPath string `yaml:"catalogPath"`
 	// DryRun, when true, resolves and logs what a sync pass would emit
 	// without posting any edge (content-hash resolution still contacts the
@@ -1065,18 +1063,10 @@ func (c Config) Validate() []Problem {
 		problems = append(problems, Problem{Field: "prune.intervalMinutes", Message: "must not be negative"})
 	}
 	problems = append(problems, checkCatalogSync("integrations.luminar", c.Integrations.Luminar)...)
-	// Apple Photos percent-escapes its library path into the file: URI
-	// (internal/applephotos.readOnlyDSN), so '?'/'#' in it are legal and
-	// only the path-agnostic checks apply.
-	applePhotos := c.Integrations.ApplePhotos
-	applePhotos.CatalogPath = ""
-	problems = append(problems, checkCatalogSync("integrations.applephotos", applePhotos)...)
+	problems = append(problems, checkCatalogSync("integrations.applephotos", c.Integrations.ApplePhotos)...)
 	// When lrcat (#47) lands, its CatalogSyncConfig goes through this
 	// SAME checkCatalogSync call (one per integration, field-prefixed by
-	// its own key) -- not a hand-copied pair of checks -- so it can't
-	// silently ship without the '?'/#' catalog-path safety net (unless,
-	// like applephotos above, it escapes the path itself) or the
-	// timeoutSecs sanity check.
+	// its own key) -- not a hand-copied check.
 
 	if c.Integrations.ResolveDB.TimeoutSecs < 0 {
 		problems = append(problems, Problem{Field: "integrations.resolvedb.timeoutSecs", Message: "must not be negative"})
@@ -1220,21 +1210,6 @@ func checkCatalogSync(prefix string, c CatalogSyncConfig) []Problem {
 
 	if c.TimeoutSecs < 0 {
 		problems = append(problems, Problem{Field: prefix + ".timeoutSecs", Message: "must not be negative"})
-	}
-
-	// internal/luminar.Open (and any future catalog-reader integration
-	// following the same convention) concatenates CatalogPath into a
-	// "file:<path>?mode=ro" SQLite URI and rejects '?'/'#' outright: a '?'
-	// could inject a second query parameter and silently open the catalog
-	// ?immutable=1, the one mode that package exists to never use against a
-	// live-WAL catalog. Checked here, inline, rather than by importing
-	// internal/luminar -- internal/config must stay dependency-free -- so a
-	// runtime-only failure becomes a config problem an operator sees once.
-	if strings.ContainsAny(c.CatalogPath, "?#") {
-		problems = append(problems, Problem{
-			Field:   prefix + ".catalogPath",
-			Message: "must not contain '?' or '#' -- the path is concatenated into a SQLite file: URI and would be misread as query parameters",
-		})
 	}
 
 	return problems
