@@ -189,7 +189,7 @@ Two independent knobs now, not one, because pairing moved out of SQL:
 
 ## Evidence stamping and the tier-1 promotion path
 
-Every emitted edge's `evidenceJson` includes `schemaMapping: "neo-db155.2"` (`luminar.SchemaMappingVersion`
+Every emitted edge's `evidenceJson` includes `schemaMapping: "neo-db155.3"` (`luminar.SchemaMappingVersion`
 — **not** `"verified"` unqualified: lineage itself is inferred from filenames, not read from the
 catalog, and only one Luminar Neo version has been checked), the catalog path, both file paths,
 both catalog row IDs, `matchRule: "filename-suffix"`, the matched `suffix`, `cameraModelMatch`/
@@ -316,4 +316,5 @@ endpoint) is skipped quietly. `-dry-run` logs and prints the counts (candidates 
 reject, edit, colour label; resolved and unresolved) and posts nothing. Moving the catalog file changes its key, so
 the server treats it as a new catalog.
 
-`SchemaMappingVersion` is `neo-db155.2` since the query gained the history guid.
+`SchemaMappingVersion` is `neo-db155.3`: `.2` came with the history guid in the query, `.3` with the
+rule that an uncorroborated cross-folder match no longer pairs.

@@ -16,11 +16,11 @@ import (
 // docs/luminar-catalog.md) -- not "verified" unqualified, since lineage
 // itself is inferred from filenames, not read from the catalog, and only
 // one Luminar Neo version has been checked. Bump this whenever
-// DefaultCatalogQuery or DefaultDerivativeSuffixes changes in a way that
+// DefaultCatalogQuery, DefaultDerivativeSuffixes or PairDerivatives changes in a way that
 // could change which pairs get emitted -- it is what lets a future
 // data-correction migration (the same pattern as branchDAM's own #132/00006)
 // find every edge a particular schema-mapping version produced.
-const SchemaMappingVersion = "neo-db155.2"
+const SchemaMappingVersion = "neo-db155.3"
 
 // Tier and Confidence are the plan's deliberately-conservative,
 // already-decided values for a Luminar-sourced edge -- see issue #6 and the
