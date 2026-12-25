@@ -511,7 +511,9 @@ function renderOverview(status, settings) {
     }),
   );
 
-  const integrations = settings.Integrations ?? [];
+  // XMP sidecar sync is on by default and needs no setup, so it does not
+  // count towards this step.
+  const integrations = (settings.Integrations ?? []).filter((iv) => iv.ID !== "xmp");
   const enabled = integrations.filter((iv) => iv.Enabled);
   const issuesByIv = enabled.map((iv) => [iv, integrationIssues(iv, settings)]).filter(([, issues]) => issues.length);
   const integrationsDetail = document.createElement("div");

@@ -832,6 +832,7 @@ type syncActionResult struct {
 	AnnotationsEdited     int       `json:"annotationsEdited,omitempty"`
 	AnnotationsUnresolved int       `json:"annotationsUnresolved,omitempty"`
 	AnnotationsSkipped    int       `json:"annotationsSkipped,omitempty"`
+	AnnotationsOnly       bool      `json:"annotationsOnly,omitempty"`
 	Err                   string    `json:"err,omitempty"`
 }
 
@@ -855,6 +856,7 @@ func newSyncActionResult(sum SyncSummary, ran bool) syncActionResult {
 		AnnotationsEdited:     sum.AnnotationsEdited,
 		AnnotationsUnresolved: sum.AnnotationsUnresolved,
 		AnnotationsSkipped:    sum.AnnotationsSkipped,
+		AnnotationsOnly:       sum.AnnotationsOnly,
 		Err:                   errString(sum.Err),
 	}
 }

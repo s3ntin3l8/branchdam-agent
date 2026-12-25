@@ -1,0 +1,321 @@
+// Package xmpsync sends the ratings, flags, colour labels and edit state that
+// editors write into .xmp sidecars under ingest.localEditRoot to branchDAM, as
+// a catalog snapshot with the app "xmp-sidecar". It only ever reads the
+// folder.
+package xmpsync
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/s3ntin3l8/branchdam-agent/internal/branchdam"
+	"github.com/s3ntin3l8/branchdam-agent/internal/nodeindex"
+)
+
+// postTimeout bounds each snapshot request.
+const postTimeout = 30 * time.Second
+
+// maxItems is the per-request cap; a variable so a test can lower it.
+var maxItems = branchdam.MaxCatalogSnapshotItems
+
+// ErrRefused is the one message for a server that does not know the app.
+var ErrRefused = errors.New("the server does not accept XMP sidecar ratings yet; update branchDAM, then restart the agent")
+
+// Latch remembers which servers refused the app, so no further pass is tried
+// against them until the process restarts (an agent update restarts it). The
+// zero value is ready.
+type Latch struct {
+	mu      sync.Mutex
+	refused map[string]bool
+}
+
+func (l *Latch) isSet(server string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.refused[server]
+}
+
+func (l *Latch) set(server string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.refused == nil {
+		l.refused = map[string]bool{}
+	}
+	l.refused[server] = true
+}
+
+// ContentResolver finds a node by a file's bytes. Undetermined tells a file
+// the pass could not look up from one the server does not know.
+type ContentResolver interface {
+	nodeindex.Resolver
+	Undetermined(path string) bool
+}
+
+// Syncer runs one pass.
+type Syncer struct {
+	Root      string
+	AgentID   string
+	Server    string // the server's base URL
+	StatePath string // "" keeps nothing between passes
+	Reader    Reader
+	Index     nodeindex.Resolver // by path; answers for files that are gone too
+	Content   ContentResolver    // by content; may be nil
+	Poster    branchdam.CatalogSnapshotPoster
+	Latch     *Latch
+	DryRun    bool
+}
+
+// Stats counts one pass. The annotation counts are of the items sent, or in a
+// dry run that would be; all are zero when nothing changed.
+type Stats struct {
+	Sent, Rated, Picks, Rejects, Edited int
+	// Unknown counts sidecars with values whose file has no known node.
+	Unknown int
+	// Unreadable counts sidecars exiftool could not read.
+	Unreadable int
+	Skipped    int // refused by the server: unknown node or invalid
+	Removed    int
+	Complete   bool
+}
+
+// CatalogKey is the stable catalog.key for this device's sidecars under root.
+func CatalogKey(agentID, root string) string {
+	if abs, err := filepath.Abs(root); err == nil {
+		root = abs
+	}
+	return branchdam.CatalogKeyFor(agentID + "\x00" + filepath.ToSlash(filepath.Clean(root)))
+}
+
+type found struct {
+	item  branchdam.CatalogSnapshotItem
+	mtime int64
+}
+
+// Sync scans the root and posts a snapshot when what it would say differs
+// from the last one the server accepted.
+func (s *Syncer) Sync(ctx context.Context) (Stats, error) {
+	var stats Stats
+	if s.Latch != nil && s.Latch.isSet(s.Server) {
+		return stats, ErrRefused
+	}
+	key := CatalogKey(s.AgentID, s.Root)
+	st := loadState(s.StatePath, key)
+
+	sidecars, complete, err := scan(filepath.Clean(s.Root))
+	if errors.Is(err, errRootUnavailable) {
+		// Nothing was ever seen here: a fresh install, not a lost volume.
+		if len(st.Entries) == 0 {
+			return stats, nil
+		}
+		return stats, err
+	}
+	if err != nil {
+		return stats, err
+	}
+	slices.SortFunc(sidecars, func(a, b sidecar) int { return strings.Compare(a.rel, b.rel) })
+
+	next := make(map[string]entry, len(sidecars))
+	byNode := map[string]found{}
+	for _, sc := range sidecars {
+		e, had := st.Entries[sc.rel]
+		if !had || e.Size != sc.size || e.Mtime != sc.mtime {
+			var v Values
+			rerr := ctx.Err()
+			if rerr == nil {
+				v, rerr = s.Reader.Read(ctx, sc.path)
+			}
+			if rerr != nil {
+				complete = false
+				stats.Unreadable++
+				slog.Debug("xmp-sync: cannot read sidecar", "path", sc.path, "err", rerr)
+				if !had {
+					continue
+				}
+				// Keep the old values; the old stamp makes the next
+				// pass read the file again.
+			} else {
+				e.Size, e.Mtime, e.Values = sc.size, sc.mtime, v
+			}
+		}
+		if e.Values == (Values{}) {
+			next[sc.rel] = e
+			continue
+		}
+		media := sc.media
+		// A pruned RAW must not hand its "stem.xmp" values to the JPG
+		// beside it: the file the node was found by stays the subject.
+		if e.Node != "" && e.Media != "" {
+			prev := filepath.Join(filepath.Dir(sc.path), e.Media)
+			if _, err := os.Lstat(prev); errors.Is(err, fs.ErrNotExist) {
+				media = prev
+			}
+		}
+		node, determined := s.resolve(media, &e)
+		next[sc.rel] = e
+		if !determined {
+			complete = false
+		}
+		if node == "" {
+			stats.Unknown++
+			continue
+		}
+		if prev, ok := byNode[node]; ok && prev.mtime >= e.Mtime {
+			continue
+		}
+		byNode[node] = found{item: item(node, e), mtime: e.Mtime}
+	}
+	if errors.Is(ctx.Err(), context.Canceled) {
+		return stats, ctx.Err()
+	}
+	if ctx.Err() != nil {
+		complete = false
+	}
+	if !complete {
+		for rel, e := range st.Entries {
+			if _, ok := next[rel]; !ok {
+				next[rel] = e
+			}
+		}
+	}
+	st.Entries = next
+
+	items := make([]branchdam.CatalogSnapshotItem, 0, len(byNode))
+	for _, f := range byNode {
+		items = append(items, f.item)
+	}
+	slices.SortFunc(items, func(a, b branchdam.CatalogSnapshotItem) int { return strings.Compare(a.NodeUUID, b.NodeUUID) })
+	chunks, complete := branchdam.ChunkCatalogSnapshot(items, maxItems, complete)
+	stats.Complete = complete
+
+	digest, err := digestOf(s.Server, items, complete)
+	if err != nil {
+		return stats, err
+	}
+	// With no items there is only something to say when it removes what an
+	// earlier snapshot sent.
+	send := digest != st.Posted && (len(items) > 0 || (complete && st.Posted != ""))
+	if send {
+		count(&stats, items)
+	}
+	if send && !s.DryRun {
+		ref := branchdam.CatalogRef{App: branchdam.CatalogAppXMPSidecar, Key: key}
+		total, _, err := branchdam.PostCatalogChunks(ctx, s.Poster, ref, chunks, complete, postTimeout)
+		if err != nil {
+			stats = Stats{Unknown: stats.Unknown, Unreadable: stats.Unreadable}
+			s.save(st)
+			// A 400 is how a server without the app in its allow-list
+			// answers; 404/405 predate the endpoint.
+			if errors.Is(err, branchdam.ErrCatalogSnapshotInvalid) || errors.Is(err, branchdam.ErrCatalogSnapshotUnsupported) {
+				if s.Latch != nil {
+					s.Latch.set(s.Server)
+				}
+				slog.Error("xmp-sync: "+ErrRefused.Error(), "err", err)
+				return stats, ErrRefused
+			}
+			return stats, fmt.Errorf("xmpsync: post catalog snapshot: %w", err)
+		}
+		st.Posted = digest
+		stats.Skipped = total.SkippedUnknownNode + total.SkippedInvalid
+		stats.Removed = total.Removed
+		slog.Info("xmp-sync: posted catalog snapshot", "items", len(items), "complete", complete,
+			"applied", total.Applied, "removed", total.Removed, "unknown", stats.Unknown, "unreadable", stats.Unreadable)
+	}
+	s.save(st)
+	return stats, nil
+}
+
+func (s *Syncer) save(st state) {
+	if err := saveState(s.StatePath, st); err != nil {
+		slog.Warn("xmp-sync: cannot save the sync state", "err", err)
+	}
+}
+
+// resolve returns the node of media, or "" when there is none to name, and
+// updates what e remembers. determined is false when the answer could not be
+// got, so a snapshot without this sidecar must not remove anything.
+func (s *Syncer) resolve(media string, e *entry) (node string, determined bool) {
+	// Without a file to look up (pruned, or no longer tellable among its
+	// siblings) the remembered node stands.
+	if media == "" {
+		return e.Node, true
+	}
+	info, statErr := os.Lstat(media)
+	present := statErr == nil && info.Mode().IsRegular()
+	uuid, ok, err := s.Index.Resolve(media)
+	if err == nil && !ok && present && s.Content != nil {
+		uuid, ok, err = s.Content.Resolve(media)
+	}
+	switch {
+	case err == nil && ok:
+		e.Node, e.Media, e.MediaSize, e.MediaMtime = uuid, filepath.Base(media), 0, 0
+		if present {
+			e.MediaSize, e.MediaMtime = info.Size(), info.ModTime().UnixNano()
+		}
+		return uuid, true
+	case errors.Is(statErr, fs.ErrNotExist):
+		return e.Node, err == nil || e.Node != ""
+	case err != nil || !present || (s.Content != nil && s.Content.Undetermined(media)):
+		if present && e.Node != "" && e.MediaSize == info.Size() && e.MediaMtime == info.ModTime().UnixNano() {
+			return e.Node, true
+		}
+		return "", false
+	}
+	e.Node, e.Media = "", ""
+	return "", true
+}
+
+func item(node string, e entry) branchdam.CatalogSnapshotItem {
+	it := branchdam.CatalogSnapshotItem{
+		NodeUUID:   node,
+		Rating:     e.Values.Rating,
+		Pick:       e.Values.Pick,
+		ColorLabel: e.Values.ColorLabel,
+	}
+	if e.Values.Edited {
+		it.Edit = &branchdam.CatalogSnapshotEdit{EditedAt: e.Mtime / int64(time.Second), Tools: []string{}}
+	}
+	return it
+}
+
+func count(stats *Stats, items []branchdam.CatalogSnapshotItem) {
+	stats.Sent = len(items)
+	for _, it := range items {
+		if it.Rating > 0 {
+			stats.Rated++
+		}
+		switch it.Pick {
+		case "pick":
+			stats.Picks++
+		case "reject":
+			stats.Rejects++
+		}
+		if it.Edit != nil {
+			stats.Edited++
+		}
+	}
+}
+
+func digestOf(server string, items []branchdam.CatalogSnapshotItem, complete bool) (string, error) {
+	data, err := json.Marshal(struct {
+		Server   string
+		Complete bool
+		Items    []branchdam.CatalogSnapshotItem
+	}{server, complete, items})
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:]), nil
+}

@@ -57,6 +57,9 @@ type IntegrationBuilder struct {
 	// showing the raw catalog path a filesystem picker would.
 	DatabaseURL bool
 
+	// NoPath marks an integration with no catalog path to set.
+	NoPath bool
+
 	// Ready reports whether cfg has everything this integration needs to
 	// actually run -- an integration that is disabled, or enabled but
 	// missing a required path, is simply absent from
@@ -297,6 +300,7 @@ var integrationBuilders = []IntegrationBuilder{
 			return time.Duration(applePhotosIntervalMinutes(cfg.Integrations.ApplePhotos)) * time.Minute
 		},
 	},
+	xmpBuilder,
 }
 
 // Apple Photos hashes every edited original, render and Live Photo pair on
@@ -393,6 +397,9 @@ func applyIntegrationStringChange(cfg *config.Config, key, v string) (handled bo
 	for _, b := range integrationBuilders {
 		switch key {
 		case b.ConfigKey("catalogPath"):
+			if b.NoPath {
+				return false
+			}
 			c := b.Current(*cfg)
 			c.CatalogPath = v
 			b.Apply(cfg, c)

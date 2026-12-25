@@ -211,6 +211,16 @@ func (r *ContentHashResolver) lookup(key contentCacheKey, hash string) (string, 
 	return uuid, ok, nil
 }
 
+// Undetermined reports that this pass left path unresolved without an answer
+// from the server (hash budget, too slow, unreadable or a failed lookup), as
+// opposed to the server not knowing its content.
+func (r *ContentHashResolver) Undetermined(path string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	_, ok := r.skips[path]
+	return ok
+}
+
 // skip records why path was not resolved. r.mu must be held.
 func (r *ContentHashResolver) skip(path, reason string) {
 	if r.skips == nil {
