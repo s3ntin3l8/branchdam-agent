@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -46,6 +47,10 @@ type Config struct {
 	SelfUpdate              SelfUpdateConfig   `yaml:"selfUpdate"`
 	Integrations            IntegrationsConfig `yaml:"integrations"`
 	StrictConfigPermissions bool               `yaml:"strictConfigPermissions"`
+
+	// unknownKeys is what Load found in the file that no field takes;
+	// Validate reports it.
+	unknownKeys []Problem
 }
 
 // strictConfigPermissionsSource is the resolved source of a Config's
@@ -772,6 +777,7 @@ func Load(path string) (Config, error) {
 	if err := yaml.Unmarshal([]byte(expanded), &cfg); err != nil {
 		return cfg, fmt.Errorf("parse config: %w", err)
 	}
+	cfg.unknownKeys = unknownKeyProblems([]byte(expanded))
 
 	if err := checkFilePermissions(path, cfg); err != nil {
 		return cfg, err
@@ -926,10 +932,10 @@ type Problem struct {
 
 const (
 	// SeverityWarning marks a Problem as advisory: surfaced to the operator
-	// but not blocking. Used today by checkServerBaseURL for cleartext
-	// http on a loopback host (issue #96) -- a legitimate local-dev
-	// posture that no operator should have to scrub through a hard
-	// failure to use.
+	// but not blocking. Used for cleartext http on a loopback host
+	// (checkServerBaseURL, issue #96) -- a legitimate local-dev posture --
+	// and for unknown keys in the config file (unknownKeyProblems), so a
+	// config written for an older or newer agent still works.
 	SeverityWarning = "warning"
 )
 
@@ -962,7 +968,7 @@ func (p Problem) Advisory() bool {
 // and fails downstream in a way that looks like a server misconfiguration
 // (a 503 from a too-short apiKey) rather than a local one.
 func (c Config) Validate() []Problem {
-	var problems []Problem
+	problems := slices.Clone(c.unknownKeys)
 
 	// checkPlaceholder's message names the matched placeholder (e.g.
 	// "${BRANCHDAM_AGENT_API_KEY}") -- genuinely useful for an operator
