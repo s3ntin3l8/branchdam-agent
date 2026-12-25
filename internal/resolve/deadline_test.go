@@ -62,9 +62,9 @@ func TestSnapshotPostsWhenDeadlineExpiresWhileResolving(t *testing.T) {
 	client := &ctxCheckingSubmitter{}
 	s := &Syncer{
 		DB: db, AgentID: "agent-a", DatabaseURL: "file:/tmp/resolve.db",
-		UseSnapshot: true, SnapshotClient: client,
-		Index:        ctxIndex{ctx: ctx},
-		ContentIndex: nodeindex.NewContentHashResolver(ctx, &stallsOnSecond{}),
+		SnapshotClient: client,
+		Index:          ctxIndex{ctx: ctx},
+		ContentIndex:   nodeindex.NewContentHashResolver(ctx, &stallsOnSecond{}),
 	}
 	if _, err := s.Sync(ctx); err != nil {
 		t.Fatal(err)
@@ -106,7 +106,7 @@ func TestSnapshotPostSurvivesDeadlineExpiringDuringIt(t *testing.T) {
 	client := &slowSubmitter{pass: ctx}
 	s := &Syncer{
 		DB: db, AgentID: "agent-a", DatabaseURL: "file:/tmp/resolve.db",
-		UseSnapshot: true, SnapshotClient: client, Index: ctxIndex{ctx: ctx},
+		SnapshotClient: client, Index: ctxIndex{ctx: ctx},
 	}
 	if _, err := s.Sync(ctx); err != nil {
 		t.Fatal(err)
@@ -131,7 +131,7 @@ func TestSnapshotNotPostedWhenPassCancelled(t *testing.T) {
 	client := &fakeSnapshotSubmitter{}
 	s := &Syncer{
 		DB: db, AgentID: "agent-a", DatabaseURL: "file:/tmp/resolve.db",
-		UseSnapshot: true, SnapshotClient: client, Index: cancellingIndex{cancel: cancel},
+		SnapshotClient: client, Index: cancellingIndex{cancel: cancel},
 	}
 	if _, err := s.Sync(ctx); !errors.Is(err, context.Canceled) {
 		t.Fatalf("err = %v, want context.Canceled", err)

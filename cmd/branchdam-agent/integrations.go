@@ -217,12 +217,8 @@ var integrationBuilders = []IntegrationBuilder{
 			// each pass has anything to do.
 			databaseURL := r.DatabaseURL
 
-			var edgeClient resolve.EdgeAttacher
-			var vEmitter resolve.VirtualNodeEmitter
 			var snapshotClient resolve.SnapshotSubmitter
 			if !r.DryRun && client != nil {
-				edgeClient = client
-				vEmitter = client
 				snapshotClient = client
 			}
 			var checker nodeindex.ContentChecker
@@ -234,10 +230,7 @@ var integrationBuilders = []IntegrationBuilder{
 				rewrites[i] = resolve.PathRewrite{From: rw.From, To: rw.To}
 			}
 			return &resolveDBSyncer{
-				useSnapshot:    true,
-				client:         edgeClient,
 				checker:        checker,
-				virtualEmitter: vEmitter,
 				snapshotClient: snapshotClient,
 				agentID:        cfg.AgentID,
 				databaseURL:    databaseURL,
@@ -652,10 +645,7 @@ func openQueueResolver(ctx context.Context, queueDBPath string) (nodeindex.Resol
 // restart. client is nil in dry-run mode, mirroring luminarSyncer's own
 // treatment.
 type resolveDBSyncer struct {
-	useSnapshot    bool
-	client         resolve.EdgeAttacher
 	checker        nodeindex.ContentChecker
-	virtualEmitter resolve.VirtualNodeEmitter
 	snapshotClient resolve.SnapshotSubmitter
 	agentID        string
 	databaseURL    string
@@ -665,15 +655,12 @@ type resolveDBSyncer struct {
 	pathRewrites   []resolve.PathRewrite
 	virtualRoot    string
 	timeout        time.Duration
-	// prevMemberships is the set from the previous successful sync pass,
-	// loaded from runtime.json and advanced in-place by the
-	// OnSaveMemberships bridge after each pass. Enables delta detection.
+	// prevMemberships is the legacy local membership baseline from
+	// runtime.json. It is only read, to derive the legacy timeline IDs
+	// until the first snapshot is confirmed.
 	prevMemberships []tray.SyncMembershipEntry
-	// onSaveMemberships persists the current pass's emitted membership
-	// set to runtime.json. Nil means no persistence (test).
-	onSaveMemberships func(entries []tray.SyncMembershipEntry) error
-	previousScopeID   string
-	onSaveScope       func(scopeID string) error
+	previousScopeID string
+	onSaveScope     func(scopeID string) error
 	// hashes: see luminarSyncer.hashes.
 	hashes nodeindex.HashCache
 }
@@ -719,36 +706,17 @@ func (s *resolveDBSyncer) Sync(ctx context.Context) (tray.SyncSummary, error) {
 	defer closeResolver()
 
 	syncer := &resolve.Syncer{
-		DB:              db,
-		Index:           fastIdx,
-		RewrittenIndex:  fileIdx,
-		ContentIndex:    contentIdx,
-		Client:          s.client,
-		VirtualEmitter:  s.virtualEmitter,
-		SnapshotClient:  s.snapshotClient,
-		UseSnapshot:     s.useSnapshot,
-		AgentID:         s.agentID,
-		DatabaseURL:     databaseURL,
-		DryRun:          s.dryRun,
-		PathRewrites:    s.pathRewrites,
-		VirtualRoot:     s.virtualRoot,
-		PrevMemberships: trayToResolveMemberships(s.prevMemberships),
-		OnSaveMemberships: func(entries []resolve.MembershipEntry) error {
-			// Bridge: advance the in-session baseline, then persist to
-			// runtime.json. Order matters: s.prevMemberships must be
-			// set BEFORE the next call to Sync() reads it, otherwise
-			// every pass in a long-running session would compare
-			// against the same startup snapshot -- a clip added mid-
-			// session would be re-emitted as a duplicate edge, and a
-			// removed clip would be re-logged as removed forever.
-			trayEntries := resolveToTrayMemberships(entries)
-			s.prevMemberships = trayEntries
-			if s.onSaveMemberships != nil {
-				return s.onSaveMemberships(trayEntries)
-			}
-			return nil
-		},
-		RetireScopeID: s.previousScopeID,
+		DB:             db,
+		Index:          fastIdx,
+		RewrittenIndex: fileIdx,
+		ContentIndex:   contentIdx,
+		SnapshotClient: s.snapshotClient,
+		AgentID:        s.agentID,
+		DatabaseURL:    databaseURL,
+		DryRun:         s.dryRun,
+		PathRewrites:   s.pathRewrites,
+		VirtualRoot:    s.virtualRoot,
+		RetireScopeID:  s.previousScopeID,
 		OnSuccessfulSnapshot: func(scopeID string) error {
 			s.previousScopeID = scopeID
 			if s.onSaveScope != nil {
@@ -780,9 +748,9 @@ func (s *resolveDBSyncer) Sync(ctx context.Context) (tray.SyncSummary, error) {
 		// Source-less members still reach the server to protect an existing
 		// edge; the Resolve UI labels this count "unresolved", not "skipped".
 		Skipped: stats.Unresolved + stats.NoRewrite,
-		Errors:  stats.Errors + stats.ReviewedConflicts,
 		// Reviewed edges remain intact but need operator attention.
 		// Surface them in the tray's existing error count.
+		Errors:        stats.ReviewedConflicts,
 		VirtualNodes:  stats.VirtualNodes,
 		EdgesAttached: stats.EdgesAttached,
 		Removed:       stats.Removed,
@@ -875,32 +843,6 @@ const integrationSyncTimeout = 10 * time.Minute
 // network path (mounted share, NAS), the bound keeps tray startup from
 // hanging on an unreachable host.
 const discoveryTimeout = 5 * time.Second
-
-// trayToResolveMemberships converts tray.SyncMembershipEntry slice to
-// resolve.MembershipEntry slice for wiring into resolve.Syncer.
-func trayToResolveMemberships(in []tray.SyncMembershipEntry) []resolve.MembershipEntry {
-	if len(in) == 0 {
-		return nil
-	}
-	out := make([]resolve.MembershipEntry, len(in))
-	for i, e := range in {
-		out[i] = resolve.MembershipEntry{MediaPath: e.MediaPath, TimelineID: e.TimelineID}
-	}
-	return out
-}
-
-// resolveToTrayMemberships converts resolve.MembershipEntry slice to
-// tray.SyncMembershipEntry slice for the tray callback bridge.
-func resolveToTrayMemberships(in []resolve.MembershipEntry) []tray.SyncMembershipEntry {
-	if len(in) == 0 {
-		return nil
-	}
-	out := make([]tray.SyncMembershipEntry, len(in))
-	for i, e := range in {
-		out[i] = tray.SyncMembershipEntry{MediaPath: e.MediaPath, TimelineID: e.TimelineID}
-	}
-	return out
-}
 
 // formatResolvePathRewrites formats a PathRewrite slice as a
 // comma-separated "from:to" string for display in the tray menu.

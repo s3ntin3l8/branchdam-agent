@@ -1,11 +1,5 @@
 package resolve
 
-import (
-	"fmt"
-	"os"
-	"strings"
-)
-
 // DefaultTimelineQuery maps Resolve timeline clips to their original file
 // paths. Verified against a live DaVinci Resolve 19 Project Server instance
 // (PostgreSQL 13, "Norway 2025" project, 4 timelines, 365 media pool items).
@@ -49,19 +43,3 @@ JOIN "Sm2Sequence" seq ON tr."Sequence" = seq."Sm2Sequence_id"
 JOIN "Sm2Timeline" t ON seq."Sm2Timeline_id" = t."Sm2Timeline_id"
 WHERE i."MediaFilePath" IS NOT NULL
 `
-
-// LoadQueryFile reads a SQL query from path, for --query-file override.
-// Returns the file's contents verbatim (trimmed of surrounding whitespace);
-// no validation beyond that is done here — TimelineClips itself validates
-// the resulting column shape once the query actually runs.
-func LoadQueryFile(path string) (string, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return "", fmt.Errorf("resolve: read query file %s: %w", path, err)
-	}
-	q := strings.TrimSpace(string(data))
-	if q == "" {
-		return "", fmt.Errorf("resolve: query file %s is empty", path)
-	}
-	return q, nil
-}

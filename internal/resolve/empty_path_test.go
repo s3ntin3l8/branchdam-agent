@@ -23,7 +23,7 @@ func TestSyncSkipsEmptyMediaPath(t *testing.T) {
 	client := &fakeSnapshotSubmitter{response: branchdam.ResolveSnapshotResponse{}}
 	s := &Syncer{
 		DB: db, AgentID: "agent-a", DatabaseURL: "file::memory:",
-		UseSnapshot: true, SnapshotClient: client, Index: &fakeIndex{},
+		SnapshotClient: client, Index: &fakeIndex{},
 	}
 	stats, err := s.Sync(context.Background())
 	if err != nil {
@@ -55,7 +55,7 @@ func TestSyncFailsWhenEveryMediaPathIsEmpty(t *testing.T) {
 	client := &fakeSnapshotSubmitter{}
 	s := &Syncer{
 		DB: db, AgentID: "agent-a", DatabaseURL: "file::memory:",
-		UseSnapshot: true, SnapshotClient: client, Index: &fakeIndex{},
+		SnapshotClient: client, Index: &fakeIndex{},
 	}
 	_, err = s.Sync(context.Background())
 	if err == nil || !strings.Contains(err.Error(), "schema mismatch") {
