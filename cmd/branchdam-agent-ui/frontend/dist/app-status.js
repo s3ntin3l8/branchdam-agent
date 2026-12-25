@@ -133,6 +133,7 @@ function renderSetupBanner(status) {
   const btn = document.createElement("button");
   btn.type = "button";
   btn.textContent = "Open checklist";
+  btn.dataset.focusKey = "setup-banner";
   btn.addEventListener("click", () => showCategory("panel-overview"));
   el.appendChild(btn);
   el.classList.add("visible");
@@ -259,10 +260,12 @@ function renderServer(status) {
           // Reveal the inline field instead of the DOM's prompt() dialog --
           // see this block's own doc comment above renderServer.
           pairingOpen = true;
-          renderServer(status);
+          setFieldStatus(statusEl, "");
+          setFieldStatus(liveStatusSpan("server|pairing"), "");
+          keepFocus(() => renderServer(status));
         },
       },
-    ], true),
+    ], true, "server"),
   );
 
   if (pairingOpen) {
@@ -286,6 +289,7 @@ function renderPairingRow(status) {
 
   const input = document.createElement("input");
   input.type = "text";
+  input.setAttribute("aria-label", "Pairing URL");
   input.placeholder = "Paste the branchdam:// pairing URL from branchDAM's Companion Pairing page";
   input.value = pairingValue;
   input.addEventListener("input", () => {
@@ -293,12 +297,12 @@ function renderPairingRow(status) {
   });
   row.appendChild(input);
 
-  const status_ = document.createElement("span");
-  status_.className = "field-status";
+  const status_ = liveStatusSpan("server|pairing");
 
   const pairBtn = document.createElement("button");
   pairBtn.type = "button";
   pairBtn.textContent = "Pair";
+  pairBtn.dataset.focusKey = "server|pairing|pair";
   const busy = inFlightActions.has("pairServer");
   if (busy) {
     pairBtn.disabled = true;
@@ -349,10 +353,11 @@ function renderPairingRow(status) {
   const cancelBtn = document.createElement("button");
   cancelBtn.type = "button";
   cancelBtn.textContent = "Cancel";
+  cancelBtn.dataset.focusKey = "server|pairing|cancel";
   cancelBtn.addEventListener("click", () => {
     pairingOpen = false;
     pairingValue = "";
-    renderServer(status);
+    keepFocus(() => renderServer(status));
   });
   row.appendChild(cancelBtn);
 
@@ -467,6 +472,7 @@ function ingestBusyRows(status, nowMs = Date.now(), { compact = false } = {}) {
 
 function cancelIngestButton(status) {
   return {
+    key: "cancel",
     label: "Cancel ingest",
     busyText: "Stopping…",
     disabled: !status.busy || !!status.ingestCancelRequested,
@@ -487,6 +493,7 @@ function cancelIngestButton(status) {
 
 function pauseIngestButton(status) {
   return {
+    key: "pause",
     label: status.paused ? "Resume" : "Pause",
     busyText: status.paused ? "Resuming…" : "Pausing…",
     busy: inFlightActions.has("pause"),
@@ -634,7 +641,7 @@ function renderIngest(status, nowMs = Date.now()) {
       },
       cancelIngestButton(status),
       pauseIngestButton(status),
-    ], true),
+    ], true, "ingest"),
   );
 }
 
@@ -658,7 +665,7 @@ async function refreshFailedRows() {
     failedRowsLoading = false;
   }
   const holder = byId("queue-failed");
-  if (holder) renderFailedRows(holder);
+  if (holder) keepFocus(() => renderFailedRows(holder));
 }
 
 const FAILED_STEP_LABELS = {
@@ -705,7 +712,7 @@ function renderFailedRows(holder) {
             await retried(statusEl, await runTracked(key, () => app.RetryFailedRow(row.nodeUuid)));
           },
         },
-      ]),
+      ], false, `failed:${row.nodeUuid}`),
     );
   }
   holder.appendChild(
@@ -720,7 +727,7 @@ function renderFailedRows(holder) {
           await retried(statusEl, await runTracked("retryAll", () => app.RetryAllFailed()));
         },
       },
-    ], true),
+    ], true, "failed"),
   );
 }
 
@@ -741,7 +748,7 @@ function renderDeletedCopies(holder, copies) {
   intro.textContent = "You deleted these local edit copies. Also trash them on the server?";
   holder.appendChild(intro);
   for (const c of copies) {
-    holder.appendChild(actionButtonRow(c.fileName || c.nodeUuid, escapeHtml(c.localPath || ""), []));
+    holder.appendChild(actionButtonRow(c.fileName || c.nodeUuid, escapeHtml(c.localPath || ""), [], false, `deleted:${c.nodeUuid}`));
   }
   const answer = (label, busyText, key, trash) => ({
     label,
@@ -763,7 +770,7 @@ function renderDeletedCopies(holder, copies) {
     actionButtonRow("Deleted copy actions", "", [
       answer("Trash on server", "Sending…", "deletedCopies:trash", true),
       answer("Keep on server", "Sending…", "deletedCopies:keep", false),
-    ], true),
+    ], true, "deleted"),
   );
 }
 
@@ -864,7 +871,7 @@ function renderQueue(status, settings) {
       },
     });
   }
-  container.appendChild(actionButtonRow("Queue actions", "", buttons, true));
+  container.appendChild(actionButtonRow("Queue actions", "", buttons, true, "queue"));
 
   const deleted = document.createElement("div");
   deleted.id = "queue-deleted-copies";
@@ -935,7 +942,10 @@ function refreshEnabledByID(sv) {
 // full 160px+ indent for nothing. The row itself still carries the same
 // text as an aria-label either way, so it stays announced to assistive
 // tech regardless.
-function actionButtonRow(id, detailHtml, buttons, hideLabel) {
+// scope names the panel (or one row in it): together with a button's key
+// (or label) it identifies the control and the row's status span across the
+// poll's rebuilds.
+function actionButtonRow(id, detailHtml, buttons, hideLabel, scope = id) {
   const row = document.createElement("div");
   // .action-row is a grid-column template distinct from the settings
   // form's .field-row shape (label/marker/input/browse/status) -- this
@@ -954,8 +964,7 @@ function actionButtonRow(id, detailHtml, buttons, hideLabel) {
   detail.innerHTML = detailHtml;
   row.appendChild(detail);
 
-  const status = document.createElement("span");
-  status.className = "field-status";
+  const status = liveStatusSpan(scope);
   const alreadyBusy = buttons.find((b) => b.busy);
   if (alreadyBusy) setFieldStatus(status, alreadyBusy.busyText ?? "Working…");
 
@@ -972,9 +981,12 @@ function actionButtonRow(id, detailHtml, buttons, hideLabel) {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.textContent = b.label;
+    btn.dataset.focusKey = `${scope}|${b.key ?? b.label}`;
     if (b.primary) btn.className = "primary";
     if (b.disabled || b.busy) btn.disabled = true;
     btn.addEventListener("click", async () => {
+      // Disabling drops focus; remember it for restoreFocus.
+      if (document.activeElement === btn) wantedFocus = btn.dataset.focusKey;
       btn.disabled = true;
       setFieldStatus(status, b.busyText ?? "Working…");
       try {
@@ -983,6 +995,7 @@ function actionButtonRow(id, detailHtml, buttons, hideLabel) {
         setFieldStatus(status, String(err), "error");
       } finally {
         btn.disabled = !!b.disabled;
+        restoreFocus();
       }
     });
     actions.appendChild(btn);
@@ -1105,7 +1118,7 @@ function renderIntegrations(status) {
             await poll(); // refresh this row (and everything else) from the new status immediately, rather than waiting up to POLL_INTERVAL_MS
           },
         },
-      ]),
+      ], false, `integration:${i.ID}`),
     );
   }
 }

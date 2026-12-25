@@ -240,13 +240,13 @@ function renderArchiveLocationPicker(f, sv) {
   const input = document.createElement("input");
   input.type = "text";
   input.value = sv.ArchiveRoot ?? "";
+  labelControl(folderLabel, input);
   folderRow.appendChild(input);
   const browse = document.createElement("button");
   browse.type = "button";
   browse.textContent = "Browse…";
   folderRow.appendChild(browse);
-  const folderStatus = document.createElement("span");
-  folderStatus.className = "field-status";
+  const folderStatus = statusSpan();
   folderRow.appendChild(folderStatus);
   wrap.appendChild(folderRow);
 
@@ -263,9 +263,9 @@ function renderArchiveLocationPicker(f, sv) {
   custom.textContent = "Custom";
   select.appendChild(custom);
   for (const loc of serverLocationsOfTier(sv, TIER3)) select.appendChild(locationOption(loc));
+  labelControl(locLabel, select);
   locRow.appendChild(select);
-  const locStatus = document.createElement("span");
-  locStatus.className = "field-status";
+  const locStatus = statusSpan();
   locRow.appendChild(locStatus);
   wrap.appendChild(locRow);
   wrap.appendChild(
@@ -388,9 +388,9 @@ function renderTier0LocationField(f, sv) {
   }
   for (const loc of locs) select.appendChild(locationOption(loc, true));
   select.value = match ? String(match.ID) : "";
+  labelControl(label, select);
   row.appendChild(select);
-  const status = document.createElement("span");
-  status.className = "field-status";
+  const status = statusSpan();
   row.appendChild(status);
 
   let lastGood = select.value;
@@ -442,9 +442,9 @@ function renderUploadTargetField(f, sv) {
   }
   for (const loc of locs) select.appendChild(locationOption(loc));
   select.value = String(current);
+  labelControl(label, select);
   row.appendChild(select);
-  const status = document.createElement("span");
-  status.className = "field-status";
+  const status = statusSpan();
   row.appendChild(status);
 
   let lastGood = select.value;

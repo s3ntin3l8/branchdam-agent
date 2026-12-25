@@ -72,6 +72,8 @@ func TestTier0PickerSelectsReadOnlyLocation(t *testing.T) {
 	src := strings.ReplaceAll(string(raw), "\r\n", "\n")
 	var b strings.Builder
 	b.WriteString(`
+const labelControl = () => {};
+const statusSpan = () => document.createElement("span");
 const document = { createElement(tag) {
   const el = { tag, children: [], dataset: {}, listeners: {},
     appendChild(c) { this.children.push(c); return c; },
@@ -296,6 +298,8 @@ func TestOverviewIngestCardFullStatusAndSpeed(t *testing.T) {
 	src := strings.ReplaceAll(string(raw), "\r\n", "\n")
 	var b strings.Builder
 	b.WriteString(`
+const liveStatusSpan = () => makeEl("span");
+const restoreFocus = () => {};
 function makeEl(tag) {
   const el = {
     tagName: tag.toUpperCase(),
@@ -303,6 +307,7 @@ function makeEl(tag) {
     textContent: "",
     innerHTML: "",
     attrs: {},
+    dataset: {},
     children: [],
     listeners: {},
     appendChild(child) { this.children.push(child); return child; },
@@ -723,6 +728,8 @@ func TestWindowsRemovableDriveDetectionUI(t *testing.T) {
 	b.WriteString(`
 function makeEl(tag) {
   return {
+    setAttribute() {},
+    dataset: {},
     tagName: tag.toUpperCase(),
     id: "",
     className: "",
@@ -744,6 +751,8 @@ const getApp = () => null;
 const saveSetting = () => {};
 const setFieldStatus = () => {};
 let lastStatus = null;
+const labelControl = () => {};
+const statusSpan = () => makeEl("span");
 `)
 	for _, fn := range []string{"cardDetectionMain", "cardMountEmptyNote", "formatDetectedDrive", "renderDetectedDrives", "fieldNote", "renderFolderListField"} {
 		b.WriteString(extractJSFunction(t, src, fn))

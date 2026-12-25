@@ -36,6 +36,10 @@ function render(view) {
   const status = view.status ?? {};
   const settings = view.settings ?? {};
   lastStatus = status;
+  keepFocus(() => renderPanels(status, settings, view));
+}
+
+function renderPanels(status, settings, view) {
   renderSetupBanner(status);
   renderOverview(status, settings);
   renderServer(status);
@@ -49,7 +53,8 @@ function render(view) {
 
 function showError(message) {
   const el = byId("error-banner");
-  el.textContent = message;
+  // Only on a change, so the alert is not re-read on every failing poll.
+  if (el.textContent !== message) el.textContent = message;
   el.classList.add("visible");
 }
 
