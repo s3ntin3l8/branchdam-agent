@@ -10,7 +10,12 @@ import (
 // dev (a FAT or exFAT card's serial number), or "". The device number alone
 // is not enough: a card reader slot keeps it across a swap.
 func volumeSerial(_ string, dev uint64) string {
-	const dir = "/dev/disk/by-uuid"
+	return serialIn("/dev/disk/by-uuid", dev)
+}
+
+// serialIn returns the name of the entry in dir that resolves to the block
+// device dev, or "".
+func serialIn(dir string, dev uint64) string {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return ""

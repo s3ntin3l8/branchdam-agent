@@ -42,16 +42,15 @@ func (v *volumeList) list() ([]string, error) {
 	return slices.Clone(v.paths), nil
 }
 
-// setAndWait changes the volumes and waits until the detector has seen it.
-func (v *volumeList) setAndWait(t *testing.T, paths ...string) {
+// setAndWait changes the volumes and reports whether the detector went on to
+// see it. It does not fail the test itself: it also runs off the test goroutine.
+func (v *volumeList) setAndWait(t *testing.T, paths ...string) bool {
 	t.Helper()
 	v.mu.Lock()
 	v.paths = paths
 	v.mu.Unlock()
 	seen := v.polls.Load() + 3
-	if !waitFor(t, func() bool { return v.polls.Load() >= seen }) {
-		t.Fatal("the detector stopped polling")
-	}
+	return waitFor(t, func() bool { return v.polls.Load() >= seen })
 }
 
 func startSwapRunner(t *testing.T, r *Runner, vols *volumeList) {
@@ -79,8 +78,9 @@ func TestCardSwappedDuringAnotherImportIsOffered(t *testing.T) {
 	if !waitFor(t, func() bool { return ing.callsFor(b) == 1 }) {
 		t.Fatal("card B was never imported")
 	}
-	vols.setAndWait(t, b)
-	vols.setAndWait(t, a, b)
+	if !vols.setAndWait(t, b) || !vols.setAndWait(t, a, b) {
+		t.Fatal("the detector stopped polling")
+	}
 	release()
 
 	if !waitFor(t, func() bool { return ing.callsFor(a) == 2 }) {
@@ -138,8 +138,9 @@ func TestAnswerForRemovedCardDoesNotApplyToItsReplacement(t *testing.T) {
 			if !waitFor(t, func() bool { return gate.asked.Load() == 1 }) {
 				t.Fatal("card was never offered")
 			}
-			vols.setAndWait(t)
-			vols.setAndWait(t, a)
+			if !vols.setAndWait(t) || !vols.setAndWait(t, a) {
+				t.Fatal("the detector stopped polling")
+			}
 			gate.answer <- answer
 
 			if !waitFor(t, func() bool { return gate.asked.Load() == 2 }) {
@@ -162,10 +163,14 @@ func TestFailedEjectDoesNotReofferCard(t *testing.T) {
 	r := NewRunner(ing, []string{"/r"}, "")
 	r.SetAutoEject(true)
 	var ejects atomic.Int64
+	polled := make(chan bool, 1)
 	r.ejectFn = func(string) error {
 		ejects.Add(1)
-		vols.setAndWait(t)
-		vols.setAndWait(t, a)
+		ok := vols.setAndWait(t) && vols.setAndWait(t, a)
+		select {
+		case polled <- ok:
+		default:
+		}
 		return errors.New("eject failed")
 	}
 	r.SetIngestGate(acceptGate{gate})
@@ -173,6 +178,9 @@ func TestFailedEjectDoesNotReofferCard(t *testing.T) {
 
 	if !waitFor(t, func() bool { return ejects.Load() == 1 }) {
 		t.Fatal("card was never ejected")
+	}
+	if !<-polled {
+		t.Fatal("the detector stopped polling during the eject")
 	}
 	time.Sleep(100 * time.Millisecond)
 	if n := gate.count(a); n != 1 {
