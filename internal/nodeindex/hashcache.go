@@ -1,0 +1,68 @@
+package nodeindex
+
+import (
+	"sync"
+	"time"
+)
+
+// tooSlowRetry is how long a file whose over-budget hash outlasted the pass
+// deadline is left alone before it is tried again.
+const tooSlowRetry = 24 * time.Hour
+
+// HashCache carries BLAKE3 digests from one sync pass to the next, so a pass
+// cut short by the hash budget resumes with the files it has not hashed yet.
+// An entry holds only while the file keeps its size and mtime.
+//
+// It deliberately keeps digests, not node UUIDs: every pass asks the server
+// again, so a node that was trashed stops resolving and a file uploaded later
+// is found, without an expiry to tune. Safe for concurrent use; the zero value
+// is ready.
+type HashCache struct {
+	mu      sync.Mutex
+	entries map[string]hashEntry
+}
+
+type hashEntry struct {
+	size  int64
+	mtime int64
+	hash  string
+	// retryAfter is set, with an empty hash, on a file too slow to hash
+	// within one pass.
+	retryAfter time.Time
+}
+
+func (c *HashCache) get(k contentCacheKey) (hashEntry, bool) {
+	if c == nil {
+		return hashEntry{}, false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	e, ok := c.entries[k.path]
+	if !ok || e.size != k.size || e.mtime != k.mtimeUnix {
+		return hashEntry{}, false
+	}
+	if e.hash == "" && !time.Now().Before(e.retryAfter) {
+		return hashEntry{}, false
+	}
+	return e, true
+}
+
+func (c *HashCache) put(k contentCacheKey, e hashEntry) {
+	if c == nil {
+		return
+	}
+	e.size, e.mtime = k.size, k.mtimeUnix
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.entries == nil {
+		c.entries = make(map[string]hashEntry)
+	}
+	c.entries[k.path] = e
+}
+
+// WithHashCache makes the resolver reuse, and add to, the digests in c.
+func WithHashCache(c *HashCache) ContentHashOption {
+	return func(r *ContentHashResolver) {
+		r.hashes = c
+	}
+}
