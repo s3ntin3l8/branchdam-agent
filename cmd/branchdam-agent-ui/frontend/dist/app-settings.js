@@ -821,6 +821,7 @@ function renderPathMappingField(f, sv) {
   refreshCustomMappings = (sv2) => {
     entries = (sv2.PathMappingEntries ?? []).map((e) => ({ ws: e.workstationPath, cp: e.containerPath }));
     render();
+    delete wrap.dataset.unsaved; // a refused edit is gone with the old rows
   };
   if (f.note) wrap.appendChild(fieldNote(f.note));
   return wrap;

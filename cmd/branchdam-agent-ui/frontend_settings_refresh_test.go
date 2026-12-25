@@ -199,6 +199,20 @@ const pollAfter = async (ms) => { now += ms; noteConfigRevision({ configRevision
     await pollAfter(20000);
     assert.equal(renders, before + 1);
   }
+
+  // The archive picker's save replaces the mapping rows, and with them a
+  // refused edit.
+  const before = renders;
+  form.children = [mappings];
+  reject = true;
+  fire(button(mappings, "Add mapping"), "click");
+  fire(button(mappings, "Remove"), "click");
+  await settle();
+  assert.equal(mappings.dataset.unsaved, "1");
+  refreshCustomMappings({ PathMappingEntries: [] });
+  revision++;
+  await pollAfter(20000);
+  assert.equal(renders, before + 1);
 })().catch((err) => { console.error(err); process.exit(1); });
 `)
 	if out, err := nodeScriptCmd(t, node, b.String()).CombinedOutput(); err != nil {
