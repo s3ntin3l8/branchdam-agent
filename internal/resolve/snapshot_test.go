@@ -45,7 +45,7 @@ func TestSnapshotAggregatesPlacementsAndProtectsUnresolved(t *testing.T) {
 	expectedScope := ScopeID("file:/tmp/resolve.db?mode=ro")
 	s := &Syncer{
 		DB: db, AgentID: "agent-a", DatabaseURL: "file:/tmp/resolve.db?mode=ro",
-		UseSnapshot: true, SnapshotClient: client,
+		SnapshotClient:       client,
 		Index:                &fakeIndex{entries: map[string]string{"/storage/a.mov": "018f0000-0000-7000-8000-000000000101"}},
 		PathRewrites:         []PathRewrite{{From: `D:\Videos\`, To: "/storage/"}},
 		LegacyTimelineIDs:    []string{"old-tl"},
@@ -84,7 +84,7 @@ func TestSnapshotFailureDoesNotAdvanceState(t *testing.T) {
 	client := &fakeSnapshotSubmitter{err: errors.New("server returned HTTP 404")}
 	saves := 0
 	s := &Syncer{DB: db, AgentID: "agent-a", DatabaseURL: "file:/tmp/resolve.db",
-		UseSnapshot: true, SnapshotClient: client,
+		SnapshotClient:       client,
 		Index:                &fakeIndex{entries: map[string]string{"/storage/a.mov": "018f0000-0000-7000-8000-000000000101"}},
 		PathRewrites:         []PathRewrite{{From: `D:\Videos\`, To: "/storage/"}},
 		OnSuccessfulSnapshot: func(string) error { saves++; return nil },
@@ -105,7 +105,7 @@ func TestSnapshotEmptyDatabaseSubmitsAuthoritativeEmptySnapshot(t *testing.T) {
 	wantScope := ScopeID("file:/tmp/resolve.db")
 	s := &Syncer{
 		DB: db, AgentID: "agent-a", DatabaseURL: "file:/tmp/resolve.db",
-		UseSnapshot: true, SnapshotClient: client,
+		SnapshotClient:          client,
 		LegacyTimelineNodeUUIDs: []string{"legacy-node"},
 		LegacyTimelineIDs:       []string{"old-timeline"},
 		OnSuccessfulSnapshot: func(scope string) error {
@@ -144,8 +144,8 @@ func TestSnapshotQueryFailureDoesNotSubmitEmptySnapshot(t *testing.T) {
 	saves := 0
 	s := &Syncer{
 		DB: db, AgentID: "agent-a", DatabaseURL: "file:/tmp/resolve.db",
-		Query:       `SELECT missing_column FROM missing_table`,
-		UseSnapshot: true, SnapshotClient: client,
+		Query:                `SELECT missing_column FROM missing_table`,
+		SnapshotClient:       client,
 		OnSuccessfulSnapshot: func(string) error { saves++; return nil },
 	}
 	if _, err := s.Sync(context.Background()); err == nil {
@@ -168,9 +168,9 @@ func TestSnapshotStatsOriginalPathNotContainerPath(t *testing.T) {
 	defer func() { _ = db.Close() }()
 	client := &fakeSnapshotSubmitter{}
 	s := &Syncer{DB: db, AgentID: "agent-a", DatabaseURL: "file:/tmp/resolve.db",
-		UseSnapshot: true, SnapshotClient: client,
-		PathRewrites: []PathRewrite{{From: dir + string(os.PathSeparator), To: "/server-only/"}},
-		Index:        &fakeIndex{entries: map[string]string{"/server-only/a.mov": "018f0000-0000-7000-8000-000000000101"}},
+		SnapshotClient: client,
+		PathRewrites:   []PathRewrite{{From: dir + string(os.PathSeparator), To: "/server-only/"}},
+		Index:          &fakeIndex{entries: map[string]string{"/server-only/a.mov": "018f0000-0000-7000-8000-000000000101"}},
 	}
 	stats, err := s.Sync(context.Background())
 	if err != nil || stats.FileMissing != 0 {
@@ -196,7 +196,7 @@ func TestSnapshotMergesPathAliasesResolvedToSameNode(t *testing.T) {
 	defer func() { _ = db.Close() }()
 	client := &fakeSnapshotSubmitter{}
 	s := &Syncer{
-		DB: db, AgentID: "agent-a", DatabaseURL: "file:/tmp/resolve.db", UseSnapshot: true, SnapshotClient: client,
+		DB: db, AgentID: "agent-a", DatabaseURL: "file:/tmp/resolve.db", SnapshotClient: client,
 		Index: &fakeIndex{entries: map[string]string{
 			"/storage/A.mov": "018f0000-0000-7000-8000-000000000101",
 			"/storage/a.mov": "018f0000-0000-7000-8000-000000000101",
@@ -300,7 +300,6 @@ func TestSnapshotResolvesWorkstationPathFromQueueAfterRepath(t *testing.T) {
 		DB:             db,
 		AgentID:        "agent-a",
 		DatabaseURL:    "file:/tmp/resolve.db?mode=ro",
-		UseSnapshot:    true,
 		SnapshotClient: client,
 		Index:          nodeindex.Chain{nodeindex.NewQueueResolver(ctx, store)},
 		PathRewrites:   []PathRewrite{{From: "/other/", To: "/storage/repathed/"}},
@@ -343,7 +342,6 @@ func TestSnapshotFallsBackToRewrittenIndexForFileIndex(t *testing.T) {
 		DB:             db,
 		AgentID:        "agent-a",
 		DatabaseURL:    "file:/tmp/resolve.db?mode=ro",
-		UseSnapshot:    true,
 		SnapshotClient: client,
 		Index:          nodeindex.Chain{fileIdx},
 		RewrittenIndex: fileIdx,
@@ -390,7 +388,6 @@ func TestSnapshotConsultsRewrittenIndexBeforeContentIndex(t *testing.T) {
 		DB:             db,
 		AgentID:        "agent-a",
 		DatabaseURL:    "file:/tmp/resolve.db?mode=ro",
-		UseSnapshot:    true,
 		SnapshotClient: client,
 		Index:          nodeindex.Chain{fileIdx},
 		RewrittenIndex: fileIdx,
@@ -441,7 +438,6 @@ func TestSnapshotResolvesContentIndexWithWorkstationPath(t *testing.T) {
 		DB:             db,
 		AgentID:        "agent-a",
 		DatabaseURL:    "file:/tmp/resolve.db?mode=ro",
-		UseSnapshot:    true,
 		SnapshotClient: client,
 		Index:          nodeindex.Chain{emptyIdx},
 		RewrittenIndex: emptyIdx,

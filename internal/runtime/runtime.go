@@ -75,12 +75,11 @@ type State struct {
 	NamingTemplateServer string `json:"namingTemplateServer,omitempty"`
 }
 
-// MembershipEntry is one (media path, timeline ID) pair from a Resolve
-// sync pass. Stored in State.ResolveEmittedMemberships for delta
-// detection across sync passes.
+// MembershipEntry is one (media path, timeline ID) pair of the legacy
+// Resolve membership baseline, kept in State.ResolveEmittedMemberships.
 //
-// Duplicated in internal/resolve and internal/tray — kept in sync by
-// convention to avoid import cycles between the three packages.
+// Duplicated in internal/tray — kept in sync by convention to avoid an
+// import cycle between the two packages.
 type MembershipEntry struct {
 	MediaPath  string `json:"mp"`
 	TimelineID string `json:"tl"`

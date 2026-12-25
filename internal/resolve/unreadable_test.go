@@ -38,8 +38,8 @@ func TestSnapshotContinuesPastAnUnreadableClip(t *testing.T) {
 	client := &fakeSnapshotSubmitter{}
 	s := &Syncer{
 		DB: db, AgentID: "agent-a", DatabaseURL: "file:/tmp/resolve.db",
-		UseSnapshot: true, SnapshotClient: client,
-		ContentIndex: nodeindex.NewContentHashResolver(context.Background(), knowsEverything{}),
+		SnapshotClient: client,
+		ContentIndex:   nodeindex.NewContentHashResolver(context.Background(), knowsEverything{}),
 	}
 	stats, err := s.Sync(context.Background())
 	if err != nil {

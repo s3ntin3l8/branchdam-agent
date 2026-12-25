@@ -1349,10 +1349,9 @@ func (s *configSettings) reload() error {
 	if resolveSyncer != nil {
 		// Re-wire the freshly-built resolve syncer against the runtime
 		// state file. Without this, a settings reload (e.g. apiKey or
-		// baseUrl rotation) would install a fresh resolveDBSyncer
-		// with nil prevMemberships/onSaveMemberships: delta detection
-		// and persistence silently stop until process restart -- first
-		// pass re-emits every edge as new and nothing is persisted.
+		// baseUrl rotation) would install a fresh resolveDBSyncer that
+		// has neither the last confirmed database scope nor a way to
+		// persist a new one until process restart.
 		wireResolveSyncer(s.runner, resolveSyncer)
 	}
 

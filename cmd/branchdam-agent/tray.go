@@ -1377,20 +1377,19 @@ func syncSaveCallback(ops runtimeStateOps, runtimePath string) func(id tray.Inte
 	}
 }
 
-// wireResolveSyncer connects the resolve DB syncer's delta-detection
-// fields (prevMemberships, onSaveMemberships) to the runner and
-// runtime state. Called once at startup after buildIntegrationDeps,
-// and again on every settings reload (settings.go) so a rebuilt
-// resolveDBSyncer gets the same wiring.
+// wireResolveSyncer connects the resolve DB syncer to the runtime state
+// file. Called once at startup after buildIntegrationDeps, and again on
+// every settings reload (settings.go) so a rebuilt resolveDBSyncer gets the
+// same wiring.
 func wireResolveSyncer(_ *tray.Runner, syncer *resolveDBSyncer) {
 	runtimePath, pathErr := runtimeState.Path()
 	if pathErr != nil {
-		slog.Warn("could not resolve runtime state path; resolve delta detection unavailable this session", "err", pathErr)
+		slog.Warn("could not resolve runtime state path; resolve database scope will not be persisted this session", "err", pathErr)
 		return
 	}
 
-	// Load previous membership set from the runtime state file so the
-	// first sync pass can perform delta detection.
+	// Load the legacy membership set (migration hints for the first
+	// snapshot) and the last confirmed database scope.
 	runtimeStateWriteMu.Lock()
 	rt, err := runtimeState.Load(runtimePath)
 	runtimeStateWriteMu.Unlock()
@@ -1405,15 +1404,9 @@ func wireResolveSyncer(_ *tray.Runner, syncer *resolveDBSyncer) {
 		syncer.previousScopeID = rt.ResolveScopeID
 	}
 
-	if syncer.useSnapshot {
-		// A confirmed server snapshot supersedes the legacy local
-		// membership baseline. Keep old entries as migration hints.
-		syncer.onSaveScope = wireResolveScopeCallback(runtimePath)
-	} else {
-		// Compatibility path for existing tests and supervised legacy
-		// syncers; production always uses the confirmed snapshot.
-		syncer.onSaveMemberships = wireResolveSyncCallback(runtimePath)
-	}
+	// A confirmed server snapshot supersedes the legacy local membership
+	// baseline.
+	syncer.onSaveScope = wireResolveScopeCallback(runtimePath)
 }
 
 func wireResolveScopeCallback(runtimePath string) func(scopeID string) error {
@@ -1428,30 +1421,6 @@ func wireResolveScopeCallback(runtimePath string) func(scopeID string) error {
 		rt.ResolveEmittedMemberships = nil
 		rt.ResolveMembershipCapReached = false
 		return runtimeState.Save(runtimePath, rt)
-	}
-}
-
-// wireResolveSyncCallback is the historical membership persistence path
-// kept for legacy tests; production uses wireResolveScopeCallback.
-func wireResolveSyncCallback(runtimePath string) func(entries []tray.SyncMembershipEntry) error {
-	return func(entries []tray.SyncMembershipEntry) error {
-		runtimeStateWriteMu.Lock()
-		defer runtimeStateWriteMu.Unlock()
-		// Preserve handshake/scope fields under the same mutex used by
-		// their callbacks; atomic Save alone cannot prevent lost updates.
-		rt, err := runtimeState.Load(runtimePath)
-		if err != nil {
-			return err
-		}
-		st := rt
-		st.ResolveEmittedMemberships = nil
-		if len(entries) > 0 {
-			st.ResolveEmittedMemberships = make([]runtimeState.MembershipEntry, len(entries))
-			for i, m := range entries {
-				st.ResolveEmittedMemberships[i] = runtimeState.MembershipEntry{MediaPath: m.MediaPath, TimelineID: m.TimelineID}
-			}
-		}
-		return runtimeState.Save(runtimePath, st)
 	}
 }
 

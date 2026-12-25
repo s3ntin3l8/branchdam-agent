@@ -203,8 +203,7 @@ func TestWireRuntimeStateWithOpsFreshInstall(t *testing.T) {
 // ResolveEmittedMemberships. Before the fix, a successful drain after
 // the last resolve-sync overwrote runtime.json with a bare
 // {LastHandshakeAt} state, erasing the membership baseline -- so the
-// next restart loaded an empty baseline and every edge was re-emitted
-// as new (cross-restart delta detection silently off).
+// next restart loaded an empty baseline (losing the legacy migration hints).
 func TestHandshakeSavePreservesResolveMemberships(t *testing.T) {
 	r := tray.NewRunner(&fakeIngester{}, nil, "")
 
@@ -309,85 +308,6 @@ func TestWireRuntimeStatePersistenceRealWiringReachesTheDisk(t *testing.T) {
 	}
 }
 
-// TestWireResolveSyncerWiresDeltaDetectionCallbacks verifies the resolve
-// integration's delta-detection callbacks are populated after wiring.
-// Without this, every sync pass would re-emit every edge (hasPrev=false)
-// and never persist -- the exact regression that motivated issue #184's
-// full hand-off chain (#195 runtime state, #196 delta detection,
-// #197+#198 wiring). onSaveMemberships persists to runtime.json and
-// must be non-nil and do the right thing when invoked.
-func TestWireResolveSyncerWiresDeltaDetectionCallbacks(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
-	t.Setenv("XDG_STATE_HOME", t.TempDir())
-	t.Setenv("LOCALAPPDATA", t.TempDir())
-
-	cfg := config.Config{
-		Server:  config.ServerConfig{BaseURL: "http://localhost:8080", APIKey: "testtesttesttesttesttesttesttest"},
-		AgentID: "test-agent",
-		Integrations: config.IntegrationsConfig{
-			NodeIndexPath: "/dev/null/non-existent-but-Ready-only-checks-string",
-			ResolveDB: config.ResolveDBConfig{
-				Enabled:     true,
-				DatabaseURL: "file:/dev/null/db?mode=ro",
-				DryRun:      true, // skip the node index existence check
-			},
-		},
-	}
-
-	deps, syncer := buildIntegrationDeps(cfg, nil)
-	if syncer == nil {
-		t.Fatal("buildIntegrationDeps returned nil syncer for an enabled ResolveDB config")
-		return
-	}
-	syncer.useSnapshot = false // exercise the historical membership bridge
-	if _, ok := deps[tray.IntegrationResolveDB]; !ok {
-		t.Fatal("ResolveDB not in built deps map")
-	}
-
-	// Pre-wiring: the freshly-built syncer has no callbacks set.
-	// (We can't read these directly without exposing them, but
-	// we know wireResolveSyncer is what sets them.)
-	if syncer.prevMemberships != nil {
-		t.Errorf("pre-wiring prevMemberships = %v, want nil", syncer.prevMemberships)
-	}
-	if syncer.onSaveMemberships != nil {
-		t.Error("pre-wiring onSaveMemberships is set; should only be set by wireResolveSyncer")
-	}
-
-	r := tray.NewRunner(&fakeIngester{}, nil, "")
-	wireResolveSyncer(r, syncer)
-
-	if syncer.onSaveMemberships == nil {
-		t.Fatal("after wireResolveSyncer: onSaveMemberships is nil -- next restart loses the delta baseline")
-	}
-
-	// onSaveMemberships must persist the membership set to runtime.json.
-	// Same contract as onSuccessfulHandshake: a failing save is logged,
-	// never blocks the sync pass -- but the call must succeed for a
-	// happy-path round-trip.
-	fresh := []tray.SyncMembershipEntry{
-		{MediaPath: "/storage/clip1.mp4", TimelineID: "tl-1"},
-		{MediaPath: "/storage/clip2.mp4", TimelineID: "tl-1"},
-	}
-	if err := syncer.onSaveMemberships(fresh); err != nil {
-		t.Fatalf("onSaveMemberships failed on happy path: %v", err)
-	}
-	rtPath, err := runtimeState.Path()
-	if err != nil {
-		t.Fatal(err)
-	}
-	rt, err := runtimeState.Load(rtPath)
-	if err != nil {
-		t.Fatalf("runtimeState.Load after onSaveMemberships: %v", err)
-	}
-	if len(rt.ResolveEmittedMemberships) != 2 {
-		t.Errorf("runtime.json ResolveEmittedMemberships len = %d, want 2 (next-restart seed missing)", len(rt.ResolveEmittedMemberships))
-	}
-	if rt.ResolveEmittedMemberships[0].MediaPath != "/storage/clip1.mp4" {
-		t.Errorf("runtime.json [0] = %+v, want {clip1.mp4 tl-1}", rt.ResolveEmittedMemberships[0])
-	}
-}
-
 // TestBuildIntegrationDepsReturnsNilResolveSyncerWhenNotReady confirms
 // the second return value from buildIntegrationDeps is the honest
 // "not configured" signal when the resolve integration isn't Ready.
@@ -474,183 +394,6 @@ func buildTestResolveDB(t *testing.T, timeline, seq, track, item, mediaPath stri
 	return dbPath
 }
 
-// addClipToResolveDB inserts an additional clip into an existing test
-// Resolve DB. Used to simulate a clip being added mid-session: pass 1
-// sees N clips, pass 2 (after addClipToResolveDB) sees N+1.
-func addClipToResolveDB(t *testing.T, dbPath, itemID, mediaPath string) {
-	t.Helper()
-	raw, err := sql.Open("sqlite", dbPath)
-	if err != nil {
-		t.Fatalf("sql.Open: %v", err)
-	}
-	defer func() { _ = raw.Close() }()
-	if _, err := raw.ExecContext(context.Background(),
-		`INSERT INTO "Sm2TiItem" VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		itemID, "clip2.mp4", mediaPath, "0", "100", "50", "trk-1"); err != nil {
-		t.Fatalf("insert item: %v", err)
-	}
-}
-
-// TestResolveDBSyncerAdvancesPrevMembershipsAcrossPasses is the
-// in-session regression guard flagged in the review: the OnSaveMemberships
-// bridge must advance s.prevMemberships after each successful pass,
-// otherwise every pass compares against the same startup snapshot --
-// a clip added mid-session is re-emitted as a duplicate edge on each
-// subsequent pass, and a removed clip is re-logged as removed every
-// remaining pass.
-//
-// The test wires a real resolveDBSyncer against a real SQLite Resolve
-// DB and a real (test-temp) node index JSON, then runs Sync() twice --
-// pass 1 sees one clip, pass 2 sees two (added via addClipToResolveDB
-// plus a node-index file rewrite). After pass 1, syncer.prevMemberships
-// must contain clip1 and the runner's carry-forward must match. After
-// pass 2, both must contain BOTH clips -- not just the newly-emitted
-// clip2 -- so clip1 is correctly classified as Unchanged and skip-emit
-// on pass 2 (the load-bearing in-session delta detection behavior).
-//
-// DryRun=false is required so the OnSaveMemberships bridge actually
-// fires (the !s.DryRun guard in resolve.Syncer prevents it from running
-// during dry runs -- otherwise a dry-run would pollute the in-session
-// baseline with simulated emissions that the real pass would skip as
-// already-emitted). We inject a no-op fake client so PostEdgeAttached
-// returns success without a real server.
-func TestResolveDBSyncerAdvancesPrevMembershipsAcrossPasses(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
-	t.Setenv("XDG_STATE_HOME", t.TempDir())
-	t.Setenv("LOCALAPPDATA", t.TempDir())
-
-	dbPath := buildTestResolveDB(t,
-		"tl-1", "seq-1", "trk-1", "item-1",
-		`D:\Videos\clip1.mp4`)
-
-	// Build the node-index file in a tempdir we control so we can
-	// rewrite it between passes (the resolve syncer loads it once at
-	// the top of Sync(), so we don't need to mutate it in-memory).
-	indexDir := t.TempDir()
-	indexPath := filepath.Join(indexDir, "node-index.json")
-	indexEntries := map[string]string{
-		"/storage/videos/clip1.mp4": "node-1",
-	}
-	if err := os.WriteFile(indexPath, indexJSON(indexEntries), 0o644); err != nil {
-		t.Fatalf("write initial node index: %v", err)
-	}
-
-	cfg := config.Config{
-		AgentID: "test-agent",
-		Integrations: config.IntegrationsConfig{
-			NodeIndexPath: indexPath,
-			ResolveDB: config.ResolveDBConfig{
-				Enabled:     true,
-				DatabaseURL: "file:" + dbPath + "?mode=ro",
-				DryRun:      false, // required so the OnSaveMemberships bridge fires
-				PathRewrites: []config.ResolvePathRewrite{
-					{From: `D:\Videos\`, To: "/storage/videos/"},
-				},
-			},
-		},
-	}
-
-	_, syncer := buildIntegrationDeps(cfg, nil)
-	if syncer == nil {
-		t.Fatal("buildIntegrationDeps returned nil syncer for an enabled ResolveDB config")
-		return
-	}
-	syncer.useSnapshot = false // exercise the historical membership bridge
-	// Inject a fake client so PostEdgeAttached returns success without
-	// a real branchDAM server. Required because DryRun=false needs a
-	// working client to exercise the OnSaveMemberships bridge.
-	syncer.client = fakeResolveClient{}
-	syncer.virtualEmitter = fakeResolveClient{}
-
-	r := tray.NewRunner(&fakeIngester{}, nil, "")
-	wireResolveSyncer(r, syncer)
-
-	// Pre-pass: no baseline (startup fresh).
-	if len(syncer.prevMemberships) != 0 {
-		t.Errorf("pre-pass syncer.prevMemberships len = %d, want 0", len(syncer.prevMemberships))
-	}
-
-	// Pass 1: emits clip1.
-	summary1, err := syncer.Sync(context.Background())
-	if err != nil {
-		t.Fatalf("pass 1: %v", err)
-	}
-	if summary1.Emitted != 1 {
-		t.Errorf("pass 1 Emitted = %d, want 1", summary1.Emitted)
-	}
-	if summary1.Errors != 0 {
-		t.Errorf("pass 1 Errors = %d, want 0", summary1.Errors)
-	}
-	if got := syncer.prevMemberships; len(got) != 1 {
-		t.Errorf("after pass 1, syncer.prevMemberships len = %d, want 1 -- the in-session baseline did not advance", len(got))
-	} else if got[0].MediaPath != `D:\Videos\clip1.mp4` {
-		t.Errorf("after pass 1, syncer.prevMemberships[0] = %+v, want {clip1.mp4 tl-1}", got[0])
-	}
-
-	// Mid-session: add a new clip to the Resolve DB and the node index.
-	// Without the in-session fix, pass 2 would either re-emit clip1
-	// (if the baseline was reset to nil) or fail to see clip2 as new
-	// (if the OnSaveMemberships bridge never updated s.prevMemberships).
-	addClipToResolveDB(t, dbPath, "item-2", `D:\Videos\clip2.mp4`)
-	indexEntries["/storage/videos/clip2.mp4"] = "node-2"
-	if err := os.WriteFile(indexPath, indexJSON(indexEntries), 0o644); err != nil {
-		t.Fatalf("rewrite node index: %v", err)
-	}
-
-	// Pass 2: clip1 unchanged (no re-emit), clip2 new.
-	summary2, err := syncer.Sync(context.Background())
-	if err != nil {
-		t.Fatalf("pass 2: %v", err)
-	}
-	if summary2.Emitted != 1 {
-		// With the fix, only clip2 newly emits (clip1 is unchanged,
-		// so it's skipped). Without the fix, pass 2 would either emit
-		// nothing (if the baseline was over-broad and excluded both
-		// clips) or re-emit clip1 (if the baseline was reset to nil).
-		t.Errorf("pass 2 Emitted = %d, want 1 (only clip2 should emit; clip1 is unchanged)", summary2.Emitted)
-	}
-	if summary2.Errors != 0 {
-		t.Errorf("pass 2 Errors = %d, want 0", summary2.Errors)
-	}
-
-	// The in-session baseline should now hold BOTH clips, not just the
-	// newly-emitted clip2. This is the load-bearing check: the
-	// OnSaveMemberships bridge must include unchanged clips in the
-	// next-pass baseline, otherwise an all-unchanged pass would emit
-	// nothing and the baseline would reset to empty on the next sync.
-	got := syncer.prevMemberships
-	if len(got) != 2 {
-		t.Fatalf("after pass 2, syncer.prevMemberships len = %d, want 2 (clip1 + clip2): %+v", len(got), got)
-	}
-	gotPaths := map[string]string{}
-	for _, m := range got {
-		gotPaths[m.MediaPath] = m.TimelineID
-	}
-	wantPaths := map[string]string{
-		`D:\Videos\clip1.mp4`: "tl-1",
-		`D:\Videos\clip2.mp4`: "tl-1",
-	}
-	for path, timeline := range wantPaths {
-		if gotPaths[path] != timeline {
-			t.Errorf("after pass 2, missing or wrong entry for %q (got %+v, want timeline=%q)", path, gotPaths[path], timeline)
-		}
-	}
-}
-
-// fakeResolveClient satisfies both resolve.EdgeAttacher and
-// resolve.VirtualNodeEmitter with no-op success responses. Used by
-// the in-session baseline regression test to exercise the
-// OnSaveMemberships bridge without a real branchDAM server.
-type fakeResolveClient struct{}
-
-func (fakeResolveClient) PostEdgeAttached(_ context.Context, _ string, _ branchdam.EdgeAttachedPayload) (*branchdam.EventResponse, error) {
-	return &branchdam.EventResponse{EventID: "fake"}, nil
-}
-
-func (fakeResolveClient) PostVirtualNodeCreated(_ context.Context, _ string, _ branchdam.VirtualNodeCreated) (*branchdam.EventResponse, error) {
-	return &branchdam.EventResponse{EventID: "fake"}, nil
-}
-
 // indexJSON serializes a map[string]string to a JSON object body,
 // matching nodeindex.FileIndex's on-disk shape.
 func indexJSON(entries map[string]string) []byte {
@@ -714,7 +457,7 @@ func TestWireResolveSnapshotMigratesLegacyMembershipState(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	syncer := &resolveDBSyncer{useSnapshot: true}
+	syncer := &resolveDBSyncer{}
 	wireResolveSyncer(nil, syncer)
 	if syncer.onSaveScope == nil || len(syncer.prevMemberships) != 1 || syncer.previousScopeID != "" {
 		t.Fatalf("wiring = %+v", syncer)
@@ -755,7 +498,7 @@ func TestResolveDBSyncerScopeRetirementHandshake(t *testing.T) {
 	const oldScope = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	savedScopes := []string{}
 	syncer := &resolveDBSyncer{
-		useSnapshot: true, snapshotClient: client, agentID: "agent-a",
+		snapshotClient: client, agentID: "agent-a",
 		databaseURL: "file:" + dbPath + "?mode=ro", nodeIndexPath: indexPath,
 		pathRewrites: []resolve.PathRewrite{{From: `D:\Videos\`, To: "/storage/videos/"}},
 		virtualRoot:  "/virtual/resolve", timeout: 5 * time.Second, previousScopeID: oldScope,
@@ -951,27 +694,7 @@ func TestStoredSyncStampSurvivesHandshakeAndResolveSaves(t *testing.T) {
 		t.Errorf("applephotos stamp lost after handshake save: %v", st.IntegrationLastSyncAt)
 	}
 
-	// 3. Later Resolve membership save must preserve applephotos stamp, LastHandshakeAt,
-	// and ResolveMembershipCapReached.
-	st.ResolveMembershipCapReached = true
-	if err := runtimeState.Save(rtPath, st); err != nil {
-		t.Fatal(err)
-	}
-	if err := wireResolveSyncCallback(rtPath)([]tray.SyncMembershipEntry{{MediaPath: "/a.mp4", TimelineID: "tl-1"}}); err != nil {
-		t.Fatal(err)
-	}
-	st, err = runtimeState.Load(rtPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !st.IntegrationLastSyncAt["applephotos"].Equal(appleSum.At) {
-		t.Errorf("applephotos stamp lost after Resolve membership save: %v", st.IntegrationLastSyncAt)
-	}
-	if len(st.ResolveEmittedMemberships) != 1 || !st.LastHandshakeAt.Equal(hsAt) || !st.ResolveMembershipCapReached {
-		t.Errorf("Resolve/handshake state lost: %+v", st)
-	}
-
-	// 4. Later Resolve scope save must preserve applephotos stamp and LastHandshakeAt.
+	// 3. Later Resolve scope save must preserve applephotos stamp and LastHandshakeAt.
 	if err := wireResolveScopeCallback(rtPath)("scope-abc"); err != nil {
 		t.Fatal(err)
 	}
@@ -986,7 +709,7 @@ func TestStoredSyncStampSurvivesHandshakeAndResolveSaves(t *testing.T) {
 		t.Errorf("Resolve scope/handshake state lost: %+v", st)
 	}
 
-	// 5. Subsequent luminar sync must preserve applephotos, handshake, and Resolve scope.
+	// 4. Subsequent luminar sync must preserve applephotos, handshake, and Resolve scope.
 	lumSum, ran := r.TriggerSync(t.Context(), tray.IntegrationLuminar)
 	if !ran || lumSum.Err != nil {
 		t.Fatalf("luminar TriggerSync = (%+v, %v)", lumSum, ran)
