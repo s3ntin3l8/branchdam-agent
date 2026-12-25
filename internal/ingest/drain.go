@@ -145,6 +145,9 @@ func Drain(ctx context.Context, client drainClient, store *queue.Store, agentID 
 	} else {
 		stats.HandshakeOK = hs.OK
 		stats.ServerVersion = hs.ServerVersion
+		if drainOpts.onNamingTemplate != nil {
+			drainOpts.onNamingTemplate(hs.NamingTemplate)
+		}
 		if t := hs.IngestTarget; t != nil {
 			stats.ServerSpaceKnown = true
 			stats.ServerFreeBytes = t.FreeBytes

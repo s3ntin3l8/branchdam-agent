@@ -770,6 +770,7 @@ func runTrayCmd(args []string) int {
 
 	settings := newConfigSettings(resolvedPath, cfg, runner)
 	settings.SetServerLocations(serverLocations)
+	settings.SetServerClient(client)
 	settings.lifetime = ctx
 
 	// Integration syncers (issue #57): started unconditionally, unlike the
@@ -838,7 +839,7 @@ func runTrayCmd(args []string) int {
 			settings.SetQueueStore(queueStore)
 
 			deleteDefaults := &deleteDefaultHolder{}
-			var drainer tray.Drainer = &queueDrainer{deleteDefault: deleteDefaults, client: client, store: queueStore, agentID: cfg.AgentID, uploadCtx: ctx, uploadGate: runner.UploadGate, resumableMinBytes: cfg.Ingest.ResumableUploadMinBytes, preflightTimeoutSecs: cfg.Ingest.PreflightTimeoutSecs}
+			var drainer tray.Drainer = &queueDrainer{onNamingTemplate: settings.templateSink(cfg.Server.BaseURL), deleteDefault: deleteDefaults, client: client, store: queueStore, agentID: cfg.AgentID, uploadCtx: ctx, uploadGate: runner.UploadGate, resumableMinBytes: cfg.Ingest.ResumableUploadMinBytes, preflightTimeoutSecs: cfg.Ingest.PreflightTimeoutSecs}
 			var pruner tray.Pruner
 			if cfg.Prune.Enabled {
 				pruner = &queuePruner{client: client, store: queueStore, cfg: cfg}
@@ -1326,13 +1327,8 @@ func handshakeSaveCallback(ops runtimeStateOps, runtimePath string) func(t time.
 		if err != nil {
 			return err
 		}
-		return ops.Save(runtimePath, runtimeState.State{
-			LastHandshakeAt:             t,
-			ResolveEmittedMemberships:   cur.ResolveEmittedMemberships,
-			ResolveMembershipCapReached: cur.ResolveMembershipCapReached,
-			ResolveScopeID:              cur.ResolveScopeID,
-			IntegrationLastSyncAt:       cur.IntegrationLastSyncAt,
-		})
+		cur.LastHandshakeAt = t
+		return ops.Save(runtimePath, cur)
 	}
 }
 
@@ -1418,12 +1414,8 @@ func wireResolveSyncCallback(runtimePath string) func(entries []tray.SyncMembers
 		if err != nil {
 			return err
 		}
-		st := runtimeState.State{
-			LastHandshakeAt:             rt.LastHandshakeAt,
-			ResolveScopeID:              rt.ResolveScopeID,
-			ResolveMembershipCapReached: rt.ResolveMembershipCapReached,
-			IntegrationLastSyncAt:       rt.IntegrationLastSyncAt,
-		}
+		st := rt
+		st.ResolveEmittedMemberships = nil
 		if len(entries) > 0 {
 			st.ResolveEmittedMemberships = make([]runtimeState.MembershipEntry, len(entries))
 			for i, m := range entries {

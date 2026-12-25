@@ -124,6 +124,9 @@ type queueDrainer struct {
 	// deleteDefault receives each successful handshake's delete default
 	// for the local-deletion reporter. Nil when none is wired.
 	deleteDefault *deleteDefaultHolder
+	// onNamingTemplate receives each successful handshake's naming
+	// template, before the pass's queued work. Nil when none is wired.
+	onNamingTemplate func(template string)
 }
 
 func (d *queueDrainer) Drain(ctx context.Context) (tray.DrainSummary, error) {
@@ -133,6 +136,9 @@ func (d *queueDrainer) Drain(ctx context.Context) (tray.DrainSummary, error) {
 	}
 	if d.uploadGate != nil {
 		opts = append(opts, ingest.WithUploadGate(d.uploadGate))
+	}
+	if d.onNamingTemplate != nil {
+		opts = append(opts, ingest.WithOnNamingTemplate(d.onNamingTemplate))
 	}
 	stats, err := ingest.Drain(ctx, d.client, d.store, d.agentID, nil, opts...)
 	var lastHandshakeAt time.Time
