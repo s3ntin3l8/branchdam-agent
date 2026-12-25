@@ -39,7 +39,11 @@ const ADVANCED_GROUPS = [
         addLabel: "Add entry",
         placeholder: "Volume path or label",
         emptyNote: "None — every new card asks before importing (if the card prompt is on).",
-        note: "Volume paths or labels imported without asking. The card prompt's “Always auto-import” answer adds to this list.",
+        note: "Volume paths or labels imported without asking. The card prompt's “Always auto-import” answer adds to this list; for a Windows drive it adds the card's serial number (volume:1A2B-3C4D).",
+        rowNote: (v) => {
+          const drive = /^([a-z]):[\\/]+$/i.exec(v);
+          return drive ? `Any drive in ${drive[1].toUpperCase()}: is imported without asking.` : "";
+        },
       },
       {
         key: "ingest.preflightTimeoutSecs",
@@ -1133,7 +1137,7 @@ function renderTextListField(f, sv) {
       row.appendChild(remove);
 
       if (i === values.length - 1) row.appendChild(status);
-      rows.appendChild(row);
+      rows.appendChild(withNote(row, f.rowNote?.(val)));
     });
 
     const addRow = document.createElement("div");

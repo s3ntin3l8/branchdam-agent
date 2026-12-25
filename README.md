@@ -473,7 +473,10 @@ or empty, the tray performs a one-time backfill to `["/Volumes"]` on startup (re
 **Settings → Storage → Card mount folders** keeps auto-detection off). Because the detector starts
 with no known volumes, every disk or share already mounted under `/Volumes` (such as external
 drives, Time Machine disks, or NAS shares) is offered once for import when the tray starts — nothing
-is imported without your confirmation (or a matching `ingest.autoImportPaths` entry). On Windows and
+is imported without your confirmation (or a matching `ingest.autoImportPaths` entry). An entry is a
+mount path, a volume label, or (Windows) `volume:1A2B-3C4D`, a volume's serial number. **Always
+auto-import** stores the serial for a Windows drive, because a drive-letter entry such as `E:\`
+matches any drive mounted there. On Windows and
 Linux, an existing `config.yaml` is left as it is.
 
 If you copy cards yourself into a plain watched folder (for example `~/CardDumps`), any new

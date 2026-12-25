@@ -26,7 +26,7 @@ func TestFormatByteSize(t *testing.T) {
 
 func TestLookupVolumeLabelAndSizeFallback(t *testing.T) {
 	// For a path that doesn't exist on host, label should fall back to filepath.Base
-	label, _ := lookupVolumeLabelAndSize(context.Background(), "/Volumes/CANON_R5")
+	label, _, _ := lookupVolumeLabelAndSize(context.Background(), "/Volumes/CANON_R5")
 	if label != "CANON_R5" {
 		t.Errorf("lookupVolumeLabelAndSize label = %q, want %q", label, "CANON_R5")
 	}

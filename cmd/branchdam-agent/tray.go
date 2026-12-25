@@ -190,7 +190,7 @@ func trayResortPrompt(run dialogRunner) tray.ResortPrompt {
 type trayIngestGate struct {
 	dialog   dialogRunner
 	settings *configSettings
-	lookup   func(ctx context.Context, path string) (label string, size string)
+	lookup   func(ctx context.Context, path string) (label, size, id string)
 	// count pre-counts what an import would pick up, for the prompt text,
 	// bounded by countTimeout.
 	count        func(ctx context.Context, root string, allowed []string) (ingest.ImportableCounts, error)
@@ -216,26 +216,26 @@ func newTrayIngestGate(dialog dialogRunner, settings *configSettings) *trayInges
 
 func (g *trayIngestGate) Confirm(ctx context.Context, volumePath, volumeName string) (bool, error) {
 	cfg := g.settings.currentConfig()
-	cleanPath := filepath.Clean(volumePath)
 	baseName := filepath.Base(volumePath)
 
-	// Check if volumePath or volumeName matches any entry in ingest.autoImportPaths
-	for _, p := range cfg.Ingest.AutoImportPaths {
-		if p == volumePath || filepath.Clean(p) == cleanPath || p == volumeName || p == baseName {
-			return true, nil
-		}
+	// An entry naming the mount path needs no look at the volume.
+	if matchesAutoImportPath(cfg.Ingest.AutoImportPaths, volumePath, volumeName) {
+		return true, nil
 	}
 
-	label, size := baseName, ""
+	label, size, id := baseName, "", ""
 	if g.lookup != nil {
-		l, s := g.lookup(ctx, volumePath)
+		l, s, i := g.lookup(ctx, volumePath)
 		if l != "" {
 			label = l
 		}
-		size = s
+		size, id = s, i
 	}
 	if volumeName != "" && label == baseName {
 		label = volumeName
+	}
+	if matchesAutoImportVolume(cfg.Ingest.AutoImportPaths, label, id) {
+		return true, nil
 	}
 
 	counts, dcim, err := g.inspectVolume(ctx, volumePath, cfg.Ingest.AllowedExtensions)
@@ -274,13 +274,22 @@ func (g *trayIngestGate) Confirm(ctx context.Context, volumePath, volumeName str
 	case dialogExitOK:
 		return true, nil
 	case dialogExitExtraButton:
-		// Always auto-import: write the volume label/path to ingest.autoImportPaths in config
+		// Always auto-import: remember the volume in ingest.autoImportPaths.
+		entry := volumePath
+		if isDriveRoot(volumePath) {
+			if id == "" {
+				// Storing the letter would cover whatever mounts there next.
+				slog.Warn("the volume has no readable serial number; not remembering it for auto-import", "volume", volumePath)
+				return true, nil
+			}
+			entry = volumeIDEntry(id, label)
+		}
 		newPaths := append([]string(nil), cfg.Ingest.AutoImportPaths...)
-		if !slices.Contains(newPaths, volumePath) {
-			newPaths = append(newPaths, volumePath)
+		if !slices.Contains(newPaths, entry) {
+			newPaths = append(newPaths, entry)
 		}
 		if err := g.settings.SetStringSlice("ingest.autoImportPaths", newPaths); err != nil {
-			slog.Warn("failed to persist auto-import path", "path", volumePath, "err", err)
+			slog.Warn("failed to persist auto-import path", "path", entry, "err", err)
 		}
 		return true, nil
 	case dialogExitCanceled:
@@ -393,12 +402,19 @@ func formatDateRange(oldest, newest time.Time) string {
 	return oldest.Format(full) + " – " + newest.Format(full)
 }
 
-func lookupVolumeLabelAndSize(ctx context.Context, path string) (label string, sizeStr string) {
+func lookupVolumeLabelAndSize(ctx context.Context, path string) (label, sizeStr, id string) {
 	label = filepath.Base(path)
 	ctx, cancel := context.WithTimeout(ctx, 1*time.Second)
 	defer cancel()
 
 	switch runtime.GOOS {
+	case "windows":
+		// An unlabelled volume keeps the path as its label.
+		l, serial := windowsVolumeInfo(ctx, path)
+		if l != "" {
+			label = l
+		}
+		id = serial
 	case "darwin":
 		out, err := exec.CommandContext(ctx, "diskutil", "info", path).Output()
 		if err == nil {
@@ -454,7 +470,7 @@ func lookupVolumeLabelAndSize(ctx context.Context, path string) (label string, s
 			}
 		}
 	}
-	return label, sizeStr
+	return label, sizeStr, id
 }
 
 func formatByteSize(bytes uint64) string {
