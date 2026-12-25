@@ -168,3 +168,57 @@ func TestIngestCardOfflineFailedStepAtAnotherMountPath(t *testing.T) {
 		t.Fatalf("outcome = %v err = %v", fr.Outcome(), fr.Err)
 	}
 }
+
+// A name that is free on disk but claimed by another row is not free: the
+// replacement must not take over that row's path.
+func TestIngestCardOfflineReplacementSkipsClaimedName(t *testing.T) {
+	ctx := context.Background()
+	e, cardRoot, rec := queuedOfflineFile(t)
+	if err := os.WriteFile(rec.LocalPath, []byte("edited-bytes!!"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	failArchiveCopy(t, e, rec)
+	dir, base := filepath.Split(rec.LocalPath)
+	claimed := filepath.Join(dir, SuffixedFilename(base, "_2"))
+	if err := e.Queue.InsertPending(ctx, queue.NewRecord{
+		NodeUUID: "other-row", Kind: queue.KindMedia, Origin: queue.OriginUpload,
+		SourcePath: "other-source", LocalPath: claimed,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	fr := reingestOne(t, e, cardRoot)
+	if want := filepath.Join(dir, SuffixedFilename(base, "_3")); fr.Err != nil || fr.LocalPath != want {
+		t.Fatalf("local = %s err = %v, want %s", fr.LocalPath, fr.Err, want)
+	}
+	other, found, err := e.Queue.ByLocalPath(ctx, claimed)
+	if err != nil || !found || other.NodeUUID != "other-row" {
+		t.Errorf("claim on %s = %q (found %v, err %v), want other-row", claimed, other.NodeUUID, found, err)
+	}
+}
+
+// A row that left FAILED after it was read (here it is still PENDING against a
+// stale record) is not re-pointed, and the fresh copy is removed.
+func TestReplaceLocalCopyRowNoLongerFailed(t *testing.T) {
+	ctx := context.Background()
+	e, _, rec := queuedOfflineFile(t)
+	info, err := os.Stat(rec.SourcePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, _, err := e.replaceLocalCopy(ctx, rec.SourcePath, info, rec); err == nil || !strings.Contains(err.Error(), "row changed") {
+		t.Fatalf("err = %v, want the row-changed error", err)
+	}
+	row, _, err := e.Queue.ByNodeUUID(ctx, rec.NodeUUID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row.LocalPath != rec.LocalPath {
+		t.Errorf("row local = %s, want %s", row.LocalPath, rec.LocalPath)
+	}
+	entries, err := os.ReadDir(filepath.Dir(rec.LocalPath))
+	if err != nil || len(entries) != 1 {
+		t.Errorf("local dir = %v (err %v), want only the first copy", entries, err)
+	}
+}
