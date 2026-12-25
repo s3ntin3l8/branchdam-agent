@@ -45,8 +45,13 @@ func TestConfigSettingsStartOnLoginErrorEscapesLogLineBreaks(t *testing.T) {
 			slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
 			t.Cleanup(func() { slog.SetDefault(originalLogger) })
 
-			if err := s.SetBool("tray.startOnLogin", tt.enabled); err != nil {
-				t.Fatalf("SetBool: %v", err)
+			err := s.SetBool("tray.startOnLogin", tt.enabled)
+			if err == nil || !strings.Contains(err.Error(), "registration failed") {
+				t.Fatalf("SetBool = %v, want the registration error", err)
+			}
+			// The change is saved and applied even so.
+			if got := s.Snapshot().StartOnLogin; got != tt.enabled {
+				t.Errorf("StartOnLogin = %v, want %v", got, tt.enabled)
 			}
 
 			var startOnLoginLine string
