@@ -338,6 +338,7 @@ type spyActions struct {
 	retryCounts      QueueRetryCounts
 	retryErr         error
 	answerTrash      *bool
+	answerRows       []string
 	answerSent       int
 	answerErr        error
 	retryNodeUUID    *string
@@ -389,7 +390,8 @@ func (a *spyActions) RetryFailedQueueRows(_ context.Context, nodeUUID string) (Q
 	a.retryNodeUUID = &nodeUUID
 	return a.retryCounts, a.retryErr
 }
-func (a *spyActions) AnswerDeletedCopies(_ context.Context, trash bool) (int, error) {
+func (a *spyActions) AnswerDeletedCopies(_ context.Context, rowIDs []string, trash bool) (int, error) {
+	a.answerRows = rowIDs
 	a.answerTrash = &trash
 	return a.answerSent, a.answerErr
 }

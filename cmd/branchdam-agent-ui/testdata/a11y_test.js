@@ -153,7 +153,7 @@ const status = {
   configIncomplete: true,
   missingFields: ["agentId"],
   queueStatus: { Configured: true, PruneEnabled: true, Counts: { Failed: 1 } },
-  deletedCopies: [{ nodeUuid: "n1", fileName: "a.jpg", localPath: "/local/a.jpg" }],
+  deletedCopies: [{ rowId: "n1", nodeUuid: "n1", fileName: "a.jpg", localPath: "/local/a.jpg" }],
   integrations: [{ ID: "luminar", Title: "Same title", Registered: true }],
   hooks: [{ ID: "resolve", Title: "Same title" }],
   selfUpdate: { Enabled: true, CurrentVersion: "1.0.0" },

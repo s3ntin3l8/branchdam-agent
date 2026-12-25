@@ -630,15 +630,16 @@ func (a *App) OpenInbox() error {
 	return err
 }
 
-// AnswerDeletedCopies answers "Also trash on server?" for every pending
-// deleted local copy -- POST /api/actions/deleted-copies-answer. trash true
-// sends scope everywhere (Trash on server), false scope here (Keep on
+// AnswerDeletedCopies answers "Also trash on server?" for the listed
+// deleted local copies (rowIDs) -- POST
+// /api/actions/deleted-copies-answer. trash true sends scope everywhere (Trash on server), false scope here (Keep on
 // server). Returns the raw {"sent", "err"} JSON. One POST per copy, so it
 // uses passClient like drain and prune.
-func (a *App) AnswerDeletedCopies(trash bool) (string, error) {
+func (a *App) AnswerDeletedCopies(rowIDs []string, trash bool) (string, error) {
 	reqBody, err := json.Marshal(struct {
-		Trash bool `json:"trash"`
-	}{Trash: trash})
+		Trash  bool     `json:"trash"`
+		RowIDs []string `json:"rowIds"`
+	}{Trash: trash, RowIDs: rowIDs})
 	if err != nil {
 		return "", err
 	}

@@ -17,6 +17,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/s3ntin3l8/branchdam-agent/internal/branchdam"
@@ -37,8 +38,10 @@ type Item struct {
 	FileName  string `json:"fileName"`
 	LocalPath string `json:"localPath"`
 
-	rowUUID string // the queue row's node_uuid, for marking it reported
-	held    bool   // part of a mass deletion: never sent without an answer
+	// RowID is the queue row's node_uuid: it names the row an Answer covers
+	// and marks it reported. Two rows can share a NodeUUID.
+	RowID string `json:"rowId"`
+	held  bool   // part of a mass deletion: never sent without an answer
 }
 
 // Result is one Sweep's outcome.
@@ -149,7 +152,7 @@ func Pending(ctx context.Context, store *queue.Store) ([]Item, error) {
 	}
 	items := make([]Item, 0, len(recs))
 	for _, r := range recs {
-		items = append(items, Item{NodeUUID: r.ReportNodeUUID(), FileName: r.FileName, LocalPath: r.LocalPath, rowUUID: r.NodeUUID, held: held[r.NodeUUID]})
+		items = append(items, Item{NodeUUID: r.ReportNodeUUID(), FileName: r.FileName, LocalPath: r.LocalPath, RowID: r.NodeUUID, held: held[r.NodeUUID]})
 	}
 	return items, nil
 }
@@ -220,7 +223,7 @@ func Sweep(ctx context.Context, client Poster, store *queue.Store, agentID, root
 	case len(pending) > 0:
 		slog.Info("local deletions: the server sent no deleteDefault (older server); reporting nothing", "deleted", len(pending))
 		for _, it := range pending {
-			if err := store.MarkLocalCopySkipped(ctx, it.rowUUID); err != nil {
+			if err := store.MarkLocalCopySkipped(ctx, it.RowID); err != nil {
 				return res, err
 			}
 		}
@@ -228,10 +231,13 @@ func Sweep(ctx context.Context, client Poster, store *queue.Store, agentID, root
 	return res, nil
 }
 
-// Answer reports every pending deletion with scope, the operator's answer
-// to an "ask" prompt: trash=true sends everywhere, false sends here. It sends
-// nothing while root is unavailable, and skips a file that is back.
-func Answer(ctx context.Context, client Poster, store *queue.Store, agentID, root string, trash bool) (int, error) {
+// Answer reports the pending deletions named by rowIDs (Item.RowID) with
+// scope, the operator's answer to an "ask" prompt: trash=true sends
+// everywhere, false sends here. rowIDs are the rows the operator was shown:
+// a deletion detected since stays pending, and one no longer pending is
+// ignored. It sends nothing while root is unavailable, and skips a file that
+// is back.
+func Answer(ctx context.Context, client Poster, store *queue.Store, agentID, root string, rowIDs []string, trash bool) (int, error) {
 	scope := branchdam.DeleteScopeHere
 	if trash {
 		scope = branchdam.DeleteScopeEverywhere
@@ -245,7 +251,12 @@ func Answer(ctx context.Context, client Poster, store *queue.Store, agentID, roo
 	if err != nil {
 		return 0, err
 	}
-	sent, _, err := send(ctx, client, store, agentID, scope, pending)
+	listed := make(map[string]bool, len(rowIDs))
+	for _, id := range rowIDs {
+		listed[id] = true
+	}
+	shown := slices.DeleteFunc(pending, func(it Item) bool { return !listed[it.RowID] })
+	sent, _, err := send(ctx, client, store, agentID, scope, shown)
 	return sent, err
 }
 
@@ -268,7 +279,7 @@ func send(ctx context.Context, client Poster, store *queue.Store, agentID, scope
 		if _, err := client.PostNodeDeleted(ctx, agentID, branchdam.NodeDeletedPayload{NodeUUID: it.NodeUUID, Scope: scope}); err != nil {
 			return sent, append(left, items[i:]...), fmt.Errorf("localdelete: report %s: %w", it.NodeUUID, err)
 		}
-		if err := store.MarkLocalCopyReported(ctx, it.rowUUID); err != nil {
+		if err := store.MarkLocalCopyReported(ctx, it.RowID); err != nil {
 			return sent, append(left, items[i:]...), err
 		}
 		sent++

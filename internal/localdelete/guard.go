@@ -83,7 +83,7 @@ func dropReturned(ctx context.Context, store *queue.Store, items []Item) (gone, 
 	for _, it := range items {
 		switch _, serr := os.Lstat(it.LocalPath); {
 		case serr == nil:
-			if err := store.ClearLocalCopyDeleted(ctx, it.rowUUID); err != nil {
+			if err := store.ClearLocalCopyDeleted(ctx, it.RowID); err != nil {
 				return nil, nil, err
 			}
 		case errors.Is(serr, fs.ErrNotExist):

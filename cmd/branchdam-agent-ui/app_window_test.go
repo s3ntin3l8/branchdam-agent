@@ -229,8 +229,8 @@ func TestWindowActionBindingsHitTheirRoutes(t *testing.T) {
 		{"rollback", (*App).RollbackUpdate, http.MethodPost, "/api/actions/rollback-update", ""},
 		{"failed rows", (*App).FailedQueueJSON, http.MethodGet, "/api/queue/failed", ""},
 		{"retry row", func(a *App) (string, error) { return a.RetryFailedRow("n1") }, http.MethodPost, "/api/actions/queue-retry", `{"nodeUuid":"n1"}`},
-		{"trash deleted copies", func(a *App) (string, error) { return a.AnswerDeletedCopies(true) }, http.MethodPost, "/api/actions/deleted-copies-answer", `{"trash":true}`},
-		{"keep deleted copies", func(a *App) (string, error) { return a.AnswerDeletedCopies(false) }, http.MethodPost, "/api/actions/deleted-copies-answer", `{"trash":false}`},
+		{"trash deleted copies", func(a *App) (string, error) { return a.AnswerDeletedCopies([]string{"r1"}, true) }, http.MethodPost, "/api/actions/deleted-copies-answer", `{"trash":true,"rowIds":["r1"]}`},
+		{"keep deleted copies", func(a *App) (string, error) { return a.AnswerDeletedCopies([]string{"r1"}, false) }, http.MethodPost, "/api/actions/deleted-copies-answer", `{"trash":false,"rowIds":["r1"]}`},
 		{"retry all", (*App).RetryAllFailed, http.MethodPost, "/api/actions/queue-retry", `{"all":true}`},
 	}
 	for _, tc := range tests {
@@ -327,7 +327,7 @@ func TestWindowRendersDeletedCopies(t *testing.T) {
 	body := string(src)
 	for _, want := range []string{
 		"status.deletedCopies", "c.fileName", "c.localPath", "c.nodeUuid",
-		"app.AnswerDeletedCopies(trash)", `"Trash on server"`, `"Keep on server"`,
+		"app.AnswerDeletedCopies(copies.map((c) => c.rowId), trash)", `"Trash on server"`, `"Keep on server"`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("frontend/dist/app.js no longer contains %q", want)

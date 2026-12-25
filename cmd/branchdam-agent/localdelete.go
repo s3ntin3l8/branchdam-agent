@@ -78,7 +78,7 @@ type localDeleteReporter struct {
 func toTrayCopies(items []localdelete.Item) []tray.DeletedCopy {
 	out := make([]tray.DeletedCopy, 0, len(items))
 	for _, it := range items {
-		out = append(out, tray.DeletedCopy{NodeUUID: it.NodeUUID, FileName: it.FileName, LocalPath: it.LocalPath})
+		out = append(out, tray.DeletedCopy{RowID: it.RowID, NodeUUID: it.NodeUUID, FileName: it.FileName, LocalPath: it.LocalPath})
 	}
 	return out
 }
@@ -97,8 +97,8 @@ func (l *localDeleteReporter) Sweep(ctx context.Context) (tray.LocalDeleteSweep,
 	}, err
 }
 
-func (l *localDeleteReporter) Answer(ctx context.Context, trash bool) (int, error) {
-	return localdelete.Answer(ctx, l.client, l.store, l.agentID, l.editRoot(), trash)
+func (l *localDeleteReporter) Answer(ctx context.Context, rowIDs []string, trash bool) (int, error) {
+	return localdelete.Answer(ctx, l.client, l.store, l.agentID, l.editRoot(), rowIDs, trash)
 }
 
 func (l *localDeleteReporter) Pending(ctx context.Context) ([]tray.DeletedCopy, error) {

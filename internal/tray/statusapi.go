@@ -63,7 +63,7 @@ type ActionRunner interface {
 	UploadMode() bool
 	FailedQueueRows(ctx context.Context, limit int) ([]FailedQueueRow, error)
 	RetryFailedQueueRows(ctx context.Context, nodeUUID string) (QueueRetryCounts, error)
-	AnswerDeletedCopies(ctx context.Context, trash bool) (int, error)
+	AnswerDeletedCopies(ctx context.Context, rowIDs []string, trash bool) (int, error)
 	OpenInboxPage() error
 }
 
@@ -1358,6 +1358,9 @@ type deletedCopiesAnswerRequest struct {
 	// "here" (Keep on server). A pointer so a body without it is rejected
 	// rather than read as Keep.
 	Trash *bool `json:"trash"`
+	// RowIDs are the listed copies (status.deletedCopies[].rowId) the
+	// answer covers. Required, so an answer never reaches an unlisted copy.
+	RowIDs []string `json:"rowIds"`
 }
 
 type deletedCopiesAnswerResult struct {
@@ -1366,7 +1369,7 @@ type deletedCopiesAnswerResult struct {
 }
 
 // handleActionDeletedCopiesAnswer answers the "Also trash on server?"
-// question for every pending deleted local copy through
+// question for the listed deleted local copies through
 // Runner.AnswerDeletedCopies (the reporter's Answer). A refusal (paused,
 // config incomplete, no reporter) or a failed send comes back as 200 with
 // err, like ingest-start, so the window can show it inline; the
@@ -1385,12 +1388,16 @@ func (s *StatusServer) handleActionDeletedCopiesAnswer(w http.ResponseWriter, r 
 		http.Error(w, "trash (true or false) is required", http.StatusBadRequest)
 		return
 	}
-	// One POST per pending copy over the branchdam client's own timeouts:
+	if len(req.RowIDs) == 0 {
+		http.Error(w, "rowIds (the listed copies) is required", http.StatusBadRequest)
+		return
+	}
+	// One POST per listed copy over the branchdam client's own timeouts:
 	// bound the whole answer, and keep a window that gave up waiting from
 	// aborting the send loop part-way (like a drain or prune click).
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), drainPruneClickTimeout)
 	defer cancel()
-	n, err := s.Actions.AnswerDeletedCopies(ctx, *req.Trash)
+	n, err := s.Actions.AnswerDeletedCopies(ctx, req.RowIDs, *req.Trash)
 	res := deletedCopiesAnswerResult{Sent: n}
 	if err != nil {
 		res.Err = err.Error()
