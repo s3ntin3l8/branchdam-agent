@@ -35,7 +35,9 @@ func TestBuildIntegrationDepsXMPReadiness(t *testing.T) {
 
 func TestXMPHasNoCatalogPath(t *testing.T) {
 	var cfg config.Config
-	if applyIntegrationStringChange(&cfg, "integrations.xmp.catalogPath", "/x") {
-		t.Error("integrations.xmp.catalogPath was accepted; config.yaml has no such key")
+	for _, key := range []string{"integrations.xmp.catalogPath", "integrations.xmp.databaseUrl"} {
+		if applyIntegrationStringChange(&cfg, key, "/x") {
+			t.Errorf("%s was accepted; config.yaml has no such key", key)
+		}
 	}
 }

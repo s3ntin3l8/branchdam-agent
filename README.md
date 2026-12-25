@@ -17,6 +17,7 @@ The workstation companion agent for [branchDAM](https://github.com/s3ntin3l8/bra
 - **Catalog & NLE Synchronization**:
   - **Skylum Luminar Neo**: `luminar-sync` reads a local `.luminarneo` catalog and infers derived-file->source links from filename convention.
   - **Apple Photos (macOS)**: `applephotos-sync` reads the Photos library read-only and links each edited photo's full-size render to its original, and each Live Photo's video half to its still (`-live-photos`, default on), all resolved by BLAKE3 through `check-content` (needs Full Disk Access).
+  - **XMP sidecars**: sends the ratings, flags, colour labels and edit state in `.xmp` sidecars under the local edit folder (`integrations.xmp.enabled`, on by default; sidecars are only read).
   - **DaVinci Resolve**: Post-render Python hook (`hooks/resolve/`) writes `.dam.json` sidecars for confidence-1.00 timeline-to-export lineage.
   - **Local Mirror Pruning**: `prune` safely reclaims local edit scratch space once branchDAM confirms the master archive copy is hash-verified.
   - **30-Day Trash Buffer Lifecycle**: Deleted assets (`EVENT_NODE_DELETED`) are safely isolated in branchDAM's `.trash/` buffer on the server, purging Immich galleries immediately while preserving master files for 30 days.
@@ -527,6 +528,9 @@ and a content-hash lookup, so there is no node index setting (an existing
 integration's sync on its own background timer (`integrations.<name>.syncIntervalMinutes`),
 independent of the ingest/drain/prune timers so a sync pass never blocks a card ingest and vice versa
 -- see `config.example.yaml`'s `integrations:` block for the fields.
+XMP sidecar sync is listed there too, but differs: it has no path to set, and it is on and sending
+(Dry run off) by default. `integrations.xmp.enabled` switches it off -- see
+[`docs/xmp-sidecars.md`](docs/xmp-sidecars.md).
 
 Resolve database sync reads a configured or auto-discovered SQLite database, or a configured
 PostgreSQL Project Server, using read-only connections. Each successful pass sends the full

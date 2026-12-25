@@ -405,6 +405,9 @@ func applyIntegrationStringChange(cfg *config.Config, key, v string) (handled bo
 			b.Apply(cfg, c)
 			return true
 		case b.ConfigKey("databaseUrl"):
+			if b.NoPath {
+				return false
+			}
 			// ResolveDB uses DatabaseURL, mapped through CatalogPath in Current/Apply.
 			c := b.Current(*cfg)
 			c.CatalogPath = v

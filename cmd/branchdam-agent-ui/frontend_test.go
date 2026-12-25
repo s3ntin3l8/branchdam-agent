@@ -717,6 +717,14 @@ assert.strictEqual(formatSyncSummary({ Emitted: 1 }), "1 link");
 assert.strictEqual(formatSyncSummary({ Emitted: 3 }), "3 links");
 assert.strictEqual(formatSyncSummary({ Emitted: 1, AnnotationsSkipped: 2 }), "1 link, 2 skipped by the server");
 assert.strictEqual(formatSyncSummary({ dryRun: true, emitted: 1 }), "would link 1 (dry run)");
+
+// XMP sidecars: annotations only, never links.
+assert.strictEqual(formatSyncSummary({ AnnotationsOnly: true }), "nothing new to send");
+assert.strictEqual(formatSyncSummary({ annotationsOnly: true, errors: 2 }), "nothing new to send, 2 unreadable");
+assert.strictEqual(
+  formatSyncSummary({ AnnotationsOnly: true, DryRun: true, AnnotationsSent: 2, AnnotationsRated: 2 }),
+  "would send 2 ratings and flags (2 rated) (dry run)",
+);
 `
 	if out, err := nodeScriptCmd(t, node, script).CombinedOutput(); err != nil {
 		t.Fatalf("node: %v\n%s", err, out)

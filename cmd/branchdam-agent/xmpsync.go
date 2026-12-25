@@ -18,13 +18,22 @@ import (
 // xmpRefused outlives settings reloads, which rebuild the syncer.
 var xmpRefused = &xmpsync.Latch{}
 
-// xmpStateFile sits beside config.yaml in the per-user config directory.
+// xmpStateFile sits beside the config file in use.
 const xmpStateFile = "xmp-sidecars.json"
 
+// xmpConfigPath is the resolved config file path, set by the tray.
+var xmpConfigPath string
+
 var xmpStatePath = func() string {
-	p, err := config.DefaultPath()
-	if err != nil {
-		return ""
+	p := xmpConfigPath
+	if p == "" {
+		var err error
+		if p, err = config.DefaultPath(); err != nil {
+			return ""
+		}
+	}
+	if abs, err := filepath.Abs(p); err == nil {
+		p = abs
 	}
 	return filepath.Join(filepath.Dir(p), xmpStateFile)
 }

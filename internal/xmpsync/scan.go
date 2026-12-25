@@ -22,13 +22,16 @@ type sidecar struct {
 }
 
 // mediaRank orders the files a "stem.xmp" sidecar may belong to: a RAW before
-// a still before a video. Anything else (.srt, .lrf, .aae, ...) never does.
+// a still before a video before a camera's low-res proxy (.lrf). The sets
+// cover internal/ingest's imageExts and videoExts. Anything else (.srt,
+// .aae, ...) never does.
 var mediaRank = func() map[string]int {
 	m := map[string]int{}
 	for rank, exts := range []string{
 		"3fr arw cr2 cr3 dng iiq nef nrw orf pef raf raw rw2 srw",
-		"avif heic heif jpeg jpg png tif tiff webp",
-		"avi braw insv m2ts m4v mov mp4 mts mxf r3d",
+		"avif bmp gif heic heif jpeg jpg png tif tiff webp",
+		"3gp ari avi braw crm flv insv m2ts m4v mkv mov mp4 mpeg mpg mts mxf r3d ts webm wmv",
+		"lrf",
 	} {
 		for _, e := range strings.Fields(exts) {
 			m["."+e] = rank + 1

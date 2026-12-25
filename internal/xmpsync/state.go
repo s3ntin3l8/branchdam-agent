@@ -13,6 +13,8 @@ import (
 type state struct {
 	// Key is the catalog key the rest belongs to.
 	Key string `json:"key"`
+	// Server is the base URL the entries' nodes were looked up on.
+	Server string `json:"server,omitempty"`
 	// Posted is the digest of the last snapshot the server accepted.
 	Posted string `json:"posted,omitempty"`
 	// Entries is keyed on the sidecar's path relative to the root.
@@ -30,6 +32,15 @@ type entry struct {
 	Media      string `json:"media,omitempty"` // the file name Node was found by
 	MediaSize  int64  `json:"mediaSize,omitempty"`
 	MediaMtime int64  `json:"mediaMtime,omitempty"`
+	// Recheck asks for Node to be looked up again although the media file
+	// is unchanged.
+	Recheck bool `json:"recheck,omitempty"`
+}
+
+// remembers reports whether Node was found for media as it is now.
+func (e entry) remembers(media string, info fs.FileInfo) bool {
+	return e.Node != "" && e.Media == filepath.Base(media) &&
+		e.MediaSize == info.Size() && e.MediaMtime == info.ModTime().UnixNano()
 }
 
 // loadState returns the state at path for key. A missing, unreadable or

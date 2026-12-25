@@ -234,6 +234,60 @@ func TestSync(t *testing.T) {
 	}
 }
 
+// countingContent knows every file, and counts the questions.
+type countingContent struct{ lookups int }
+
+func (c *countingContent) Resolve(path string) (string, bool, error) {
+	c.lookups++
+	return "node-" + filepath.Base(path), true, nil
+}
+func (*countingContent) Undetermined(string) bool { return false }
+
+func TestUnchangedPassAsksTheServerNothing(t *testing.T) {
+	root := t.TempDir()
+	write(t, filepath.Join(root, "a.jpg"), "jpg")
+	write(t, filepath.Join(root, "a.xmp"), xmp(`xmp:Rating="3"`))
+	srv := newFakeServer(t)
+	s := newSyncer(t, root, srv, mapIndex{})
+	content := &countingContent{}
+	s.Content = content
+	mustSync(t, s)
+	saved, err := os.Stat(s.StatePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustSync(t, s)
+	srv.last(t, 1)
+	if content.lookups != 1 {
+		t.Errorf("lookups = %d, want 1", content.lookups)
+	}
+	if again, err := os.Stat(s.StatePath); err != nil || !os.SameFile(saved, again) {
+		t.Errorf("state was rewritten (err %v)", err)
+	}
+
+	// A changed file is looked up again.
+	write(t, filepath.Join(root, "a.jpg"), "edited jpg")
+	mustSync(t, s)
+	if content.lookups != 2 {
+		t.Errorf("lookups after edit = %d, want 2", content.lookups)
+	}
+}
+
+func TestMediaExtensions(t *testing.T) {
+	for _, name := range []string{"clip.mkv", "clip.webm", "clip.gif"} {
+		if got := mediaFor("d", "clip.xmp", []string{name}); got != filepath.Join("d", name) {
+			t.Errorf("%s: got %q", name, got)
+		}
+		if got := mediaFor("d", name+".xmp", nil); got != filepath.Join("d", name) {
+			t.Errorf("%s.xmp: got %q", name, got)
+		}
+	}
+	// A DJI proxy does not compete with its video.
+	if got := mediaFor("d", "clip.xmp", []string{"clip.lrf", "clip.mp4"}); got != filepath.Join("d", "clip.mp4") {
+		t.Errorf("got %q", got)
+	}
+}
+
 func TestUnavailableRootPostsNothing(t *testing.T) {
 	srv := newFakeServer(t)
 	root := filepath.Join(t.TempDir(), "edit")

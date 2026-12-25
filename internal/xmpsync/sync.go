@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -85,9 +86,12 @@ type Stats struct {
 	Unknown int
 	// Unreadable counts sidecars exiftool could not read.
 	Unreadable int
-	Skipped    int // refused by the server: unknown node or invalid
-	Removed    int
-	Complete   bool
+	// Unchecked counts sidecars with values whose node could not be looked
+	// up in this pass.
+	Unchecked int
+	Skipped   int // refused by the server: unknown node or invalid
+	Removed   int
+	Complete  bool
 }
 
 // CatalogKey is the stable catalog.key for this device's sidecars under root.
@@ -125,6 +129,12 @@ func (s *Syncer) Sync(ctx context.Context) (Stats, error) {
 		return stats, err
 	}
 	slices.SortFunc(sidecars, func(a, b sidecar) int { return strings.Compare(a.rel, b.rel) })
+
+	// prior is what is on disk, to skip the write when nothing changed.
+	prior := st
+	if st.Server != s.Server {
+		st.Entries = recheckAll(st.Entries)
+	}
 
 	next := make(map[string]entry, len(sidecars))
 	byNode := map[string]found{}
@@ -168,7 +178,11 @@ func (s *Syncer) Sync(ctx context.Context) (Stats, error) {
 			complete = false
 		}
 		if node == "" {
-			stats.Unknown++
+			if determined {
+				stats.Unknown++
+			} else {
+				stats.Unchecked++
+			}
 			continue
 		}
 		if prev, ok := byNode[node]; ok && prev.mtime >= e.Mtime {
@@ -189,7 +203,7 @@ func (s *Syncer) Sync(ctx context.Context) (Stats, error) {
 			}
 		}
 	}
-	st.Entries = next
+	st.Entries, st.Server = next, s.Server
 
 	items := make([]branchdam.CatalogSnapshotItem, 0, len(byNode))
 	for _, f := range byNode {
@@ -213,8 +227,8 @@ func (s *Syncer) Sync(ctx context.Context) (Stats, error) {
 		ref := branchdam.CatalogRef{App: branchdam.CatalogAppXMPSidecar, Key: key}
 		total, _, err := branchdam.PostCatalogChunks(ctx, s.Poster, ref, chunks, complete, postTimeout)
 		if err != nil {
-			stats = Stats{Unknown: stats.Unknown, Unreadable: stats.Unreadable}
-			s.save(st)
+			stats = Stats{Unknown: stats.Unknown, Unreadable: stats.Unreadable, Unchecked: stats.Unchecked}
+			s.save(prior, st)
 			// A 400 is how a server without the app in its allow-list
 			// answers; 404/405 predate the endpoint.
 			if errors.Is(err, branchdam.ErrCatalogSnapshotInvalid) || errors.Is(err, branchdam.ErrCatalogSnapshotUnsupported) {
@@ -229,14 +243,34 @@ func (s *Syncer) Sync(ctx context.Context) (Stats, error) {
 		st.Posted = digest
 		stats.Skipped = total.SkippedUnknownNode + total.SkippedInvalid
 		stats.Removed = total.Removed
+		// The server no longer has a node we named, perhaps a remembered
+		// one: look them all up again next pass.
+		if total.SkippedUnknownNode > 0 {
+			st.Entries = recheckAll(st.Entries)
+		}
 		slog.Info("xmp-sync: posted catalog snapshot", "items", len(items), "complete", complete,
-			"applied", total.Applied, "removed", total.Removed, "unknown", stats.Unknown, "unreadable", stats.Unreadable)
+			"applied", total.Applied, "removed", total.Removed, "unknown", stats.Unknown, "unreadable", stats.Unreadable, "unchecked", stats.Unchecked)
 	}
-	s.save(st)
+	s.save(prior, st)
 	return stats, nil
 }
 
-func (s *Syncer) save(st state) {
+// recheckAll returns a copy of entries with every remembered node marked for
+// another lookup.
+func recheckAll(entries map[string]entry) map[string]entry {
+	out := make(map[string]entry, len(entries))
+	for rel, e := range entries {
+		e.Recheck = e.Node != ""
+		out[rel] = e
+	}
+	return out
+}
+
+// save writes st unless it says what prior already does.
+func (s *Syncer) save(prior, st state) {
+	if prior.Server == st.Server && prior.Posted == st.Posted && maps.Equal(prior.Entries, st.Entries) {
+		return
+	}
 	if err := saveState(s.StatePath, st); err != nil {
 		slog.Warn("xmp-sync: cannot save the sync state", "err", err)
 	}
@@ -254,12 +288,19 @@ func (s *Syncer) resolve(media string, e *entry) (node string, determined bool) 
 	info, statErr := os.Lstat(media)
 	present := statErr == nil && info.Mode().IsRegular()
 	uuid, ok, err := s.Index.Resolve(media)
-	if err == nil && !ok && present && s.Content != nil {
-		uuid, ok, err = s.Content.Resolve(media)
+	if err == nil && !ok && present {
+		// An unchanged file keeps its node without asking the server
+		// again; files with no known node are looked up on every pass.
+		if !e.Recheck && e.remembers(media, info) {
+			uuid, ok = e.Node, true
+		} else if s.Content != nil {
+			uuid, ok, err = s.Content.Resolve(media)
+		}
 	}
 	switch {
 	case err == nil && ok:
 		e.Node, e.Media, e.MediaSize, e.MediaMtime = uuid, filepath.Base(media), 0, 0
+		e.Recheck = false
 		if present {
 			e.MediaSize, e.MediaMtime = info.Size(), info.ModTime().UnixNano()
 		}
@@ -267,7 +308,7 @@ func (s *Syncer) resolve(media string, e *entry) (node string, determined bool) 
 	case errors.Is(statErr, fs.ErrNotExist):
 		return e.Node, err == nil || e.Node != ""
 	case err != nil || !present || (s.Content != nil && s.Content.Undetermined(media)):
-		if present && e.Node != "" && e.MediaSize == info.Size() && e.MediaMtime == info.ModTime().UnixNano() {
+		if present && e.remembers(media, info) {
 			return e.Node, true
 		}
 		return "", false

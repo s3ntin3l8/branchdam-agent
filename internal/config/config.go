@@ -437,8 +437,9 @@ type XMPSyncConfig struct {
 	TimeoutSecs int `yaml:"timeoutSecs"`
 }
 
-// The XMP sidecar sync polls often (an unchanged pass only stats files) and
-// its first pass reads every sidecar, so it gets a long timeout.
+// The XMP sidecar sync polls often: an unchanged pass reads no sidecar and asks
+// the server only about files it has no node for. Its first pass reads and
+// looks up everything, so it gets a long timeout.
 const (
 	DefaultXMPSyncIntervalMinutes = 5
 	DefaultXMPTimeoutSecs         = 300

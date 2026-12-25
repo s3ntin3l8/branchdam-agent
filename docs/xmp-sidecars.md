@@ -24,8 +24,12 @@ under Integrations → XMP sidecars. It is on by default.
 
 `IMG.ARW.xmp` belongs to `IMG.ARW`. `IMG.xmp` belongs to the RAW with that
 name, else the still, else the video; two files of the same kind are not
-guessed between. The file is found through `queue.db`, then the node index
-file, then by content. A sidecar whose file is unknown is skipped and counted.
+guessed between. A camera's `.lrf` proxy counts only when nothing else has the
+name. The file is found through `queue.db`, then the node index
+file, then by content. A sidecar whose file is unknown is skipped and counted,
+and looked up again on the next pass. A node found by content is remembered
+until the file changes, the server URL changes, or the server says it no longer
+knows a node in a posted snapshot.
 
 ## When values are removed
 
@@ -34,7 +38,7 @@ drops its values with the next complete snapshot. A snapshot is not complete if
 a sidecar could not be read (empty or half-written) or a lookup got no answer.
 A missing or empty local edit folder (an unmounted volume) posts nothing.
 
-`xmp-sidecars.json`, beside `config.yaml`, holds what each sidecar said and the
+`xmp-sidecars.json`, beside the config file in use, holds what each sidecar said and the
 node it belongs to. It is why an unchanged pass sends nothing, and why a copy
 removed by `prune` keeps its values while its sidecar stays. If the file is
 lost, values of already pruned copies can be dropped by the next pass.

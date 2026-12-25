@@ -1314,7 +1314,9 @@ function renderIntegrationBlock(iv) {
         key: `integrations.${iv.ID}.dryRun`,
         label: "Dry run (log only)",
         get: () => iv.DryRun,
-        note: isApplePhotos
+        note: isXMP
+          ? "On: only logs what would be sent. Still asks branchDAM which files it already has, but writes nothing. Turn off once the log looks right."
+          : isApplePhotos
           ? "On: only logs which links would be made. Still asks branchDAM which files it already has, but writes nothing. Turn off once the log looks right."
           : "On: only logs what would be sent, and contacts branchDAM for nothing. Turn off once the log looks right.",
       },
