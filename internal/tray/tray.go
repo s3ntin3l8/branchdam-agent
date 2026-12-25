@@ -638,6 +638,12 @@ type Runner struct {
 	// again. The exception is an offer the restart itself cut off
 	// (forgetDetected).
 	detectedVolumes map[string]bool
+	// removals counts, per path, the volumes the detector has seen go
+	// (guarded by mu); see forgetRemoved.
+	removals map[string]uint64
+	// ejecting is the volume auto-eject is working on (guarded by mu); see
+	// ejectHoldingPath.
+	ejecting string
 
 	// mu guards every field below, including ingester/watchDirs/
 	// scratchDir -- unlike before issue #31's settings menu, these are no
@@ -816,6 +822,11 @@ type Runner struct {
 	// detectorListFn overrides selectCardVolumes for tests driving the
 	// real ReconfigureDetector loop. Guarded by detectorMu.
 	detectorListFn func() ([]string, error)
+	// detectorIdentityFn overrides ingest.ReadVolumeID for tests, and
+	// detectorIdentities carries its answers from one detector to the next.
+	// Guarded by detectorMu; the map belongs to the running detector.
+	detectorIdentityFn func(path string) ingest.VolumeID
+	detectorIdentities map[string]ingest.VolumeID
 
 	// settling holds detected non-mount-point folders waiting to stop
 	// changing before ingest (guarded by mu).
@@ -985,11 +996,13 @@ func (r *Runner) offerCardsHeldDuringPause() {
 		// deferred to settling get their own positions when offerDetected
 		// releases them, matching the live detection path.
 		offer = r.partitionForSettle(offer, settleWait)
-		for i, v := range offer {
+		// Stamped now: a later card waits here behind the earlier imports,
+		// and may be swapped meanwhile.
+		for i, o := range r.detectedOffers(offer) {
 			if r.paused.Load() && r.holdPausedInserts(ingest.Diff{Inserted: offer[i:]}) {
 				return
 			}
-			r.TriggerDetectedIngest(WithCardPosition(ctx, i+1, len(offer)), v)
+			r.TriggerDetectedIngest(o.context(ctx), o.path)
 			r.mu.Lock()
 			cb := r.onCardIngested
 			r.mu.Unlock()
