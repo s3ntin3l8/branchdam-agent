@@ -34,7 +34,9 @@ var syncDirFn = syncDir
 // explicitly overwrite stays a literal placeholder rather than being baked
 // in as its expanded (and, for server.apiKey, secret) value -- see Load's
 // expandEnv, which only ever runs on a copy read into memory, never on what
-// Patch writes back to disk.
+// Patch writes back to disk. A list is replaced as a whole, but an item
+// that only repeats an existing one keeps that item's placeholders
+// (keepRawItems).
 //
 // Each change value must be a type yaml.Node.Encode accepts directly: bool,
 // string, int, or []string are all a tray settings menu needs today. A key
@@ -169,6 +171,7 @@ func setPath(mapping *yaml.Node, segments []string, value any) error {
 			valNode.HeadComment = old.HeadComment
 			valNode.LineComment = old.LineComment
 			valNode.FootComment = old.FootComment
+			keepRawItems(old, valNode)
 			mapping.Content[idx+1] = valNode
 		} else {
 			mapping.Content = append(mapping.Content, keyNode(key), valNode)
