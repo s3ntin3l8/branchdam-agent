@@ -34,6 +34,9 @@ type TemplateVars struct {
 	// A master's resolved relative directory, reused by sidecars and paired
 	// AAC, or a frame set's directory (see frameSets).
 	destinationDir string
+	// literalName makes OriginalName the file name inside destinationDir,
+	// bypassing the template (a sidecar named after its master).
+	literalName bool
 }
 
 const earliestFileTimeYear = 1990
@@ -86,6 +89,21 @@ func (e *Engine) sidecarTemplateVars(srcPath string, modTime time.Time, master *
 	vars := master.templateVars()
 	vars.OriginalName, _ = logicalCardName(srcPath)
 	return vars
+}
+
+// nameAfterMaster points a sidecar's vars at the name and directory its
+// master resolved to, so it carries the master's collision suffix whether
+// it was matched by stem (IMG_1_2.xmp) or by full name (IMG_1_2.CR3.xmp).
+// It reports false, leaving vars alone, when there is no resolved master.
+func (vars *TemplateVars) nameAfterMaster(master *cardMaster, byName bool) bool {
+	if master == nil || master.relPath == "" {
+		return false
+	}
+	stem, _ := splitBase(vars.OriginalName)
+	vars.OriginalName = sidecarNameFromMaster(master.relPath, vars.OriginalName[len(stem):], byName, vars.OriginalName)
+	vars.destinationDir = filepath.Dir(master.relPath)
+	vars.literalName = true
+	return true
 }
 
 // splitBase splits a filename into its stem and extension (without dot).
@@ -192,6 +210,9 @@ func RenderPath(tpl string, vars TemplateVars) string {
 	lensModel := strings.TrimSpace(vars.LensModel)
 	if lensModel == "" {
 		lensModel = "unknown_lens"
+	}
+	if vars.literalName {
+		return filepath.ToSlash(filepath.Join(vars.destinationDir, sanitizeSegment(vars.OriginalName)))
 	}
 	capturedAt := vars.CapturedAt.UTC()
 	stem, ext := splitBase(vars.OriginalName)

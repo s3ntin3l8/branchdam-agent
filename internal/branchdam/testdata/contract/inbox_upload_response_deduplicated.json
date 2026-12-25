@@ -1,0 +1,10 @@
+{
+  "status": "DEDUPLICATED",
+  "itemId": 12,
+  "state": "FILED",
+  "reason": "duplicate",
+  "nodeUuid": "11111111-1111-4111-8111-111111111111",
+  "lifecycleState": "ACTIVE",
+  "blake3Hash": "abababababababababababababababababababababababababababababababab",
+  "bytesWritten": 1048576
+}

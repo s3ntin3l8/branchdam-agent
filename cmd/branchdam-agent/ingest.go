@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -29,7 +30,7 @@ func runIngestCmd(args []string) int {
 	fs := flag.NewFlagSet("ingest", flag.ContinueOnError)
 	configPath := fs.String("config", "", "path to config file (default: ./config.yaml if present, else the per-user config directory)")
 	cardPath := fs.String("card", "", "path to the card's root directory (a mounted volume, or a fixture directory)")
-	timeout := fs.Duration("timeout", 10*time.Minute, "overall ingest run timeout")
+	timeout := fs.Duration("timeout", 0, "overall time limit for the whole ingest run, e.g. 2h (0 = no limit)")
 	offline := fs.Bool("offline", false, "offline mode (issue #4): write the local copy only, queue the archive copy and EVENT_NODE_CREATED in queue.db for a later `queue-drain` -- see offline.* in config and docs/offline-queue.md")
 	upload := fs.Bool("upload", false, "direct HTTP streaming upload to POST /api/v1/agent/upload instead of local archiveRoot dual-write")
 	inPlace := fs.Bool("in-place", false, "upload the files from where they are, without a local copy: nothing is written under ingest.localEditRoot and nothing is queued, so files that cannot be sent now are reported not uploaded -- run the import again. Upload mode only: refused with -offline or in NAS mode")
@@ -106,8 +107,11 @@ func runIngestCmd(args []string) int {
 	// can't be relied on for that).
 	defer engine.Exiftool.Close()
 
-	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
+	ctx, cancel := ingestContext(*timeout)
 	defer cancel()
+	// Deferred so every exit below names the flag, whether the limit
+	// surfaced as a run error or as per-file failures in the report.
+	defer func() { reportIngestTimeout(os.Stderr, ctx, *timeout) }()
 
 	// Synchronize naming template from server handshake if available
 	if hs, err := client.Handshake(ctx, branchdam.HandshakeRequest{AgentID: cfg.AgentID}); err == nil && hs.NamingTemplate != "" {
@@ -160,6 +164,25 @@ func runIngestCmd(args []string) int {
 	return 0
 }
 
+// ingestContext is the context for one `ingest` run. A timeout of 0 or less
+// sets no overall limit: how long a card takes depends on its size and the
+// link, and each server request has its own limits.
+func ingestContext(timeout time.Duration) (context.Context, context.CancelFunc) {
+	if timeout <= 0 {
+		return context.WithCancel(context.Background())
+	}
+	return context.WithTimeout(context.Background(), timeout)
+}
+
+// reportIngestTimeout says so on w when the -timeout limit expired, since
+// the errors it causes only mention a context deadline.
+func reportIngestTimeout(w io.Writer, ctx context.Context, timeout time.Duration) {
+	if !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return
+	}
+	_, _ = fmt.Fprintf(w, "branchdam-agent ingest: the -timeout limit of %s expired before the run finished; run it again with a larger -timeout, or without one (no limit)\n", timeout)
+}
+
 // maybeAutoEject ejects cardPath after a clean headless ingest, but only
 // when ingest.autoEject is on and cardPath is exactly a card volume root:
 // an immediate child of an ingest.cardRoots entry that holds neither the
@@ -173,7 +196,7 @@ func maybeAutoEject(w io.Writer, prefix string, cfg config.Config, cardPath stri
 	if !cfg.Ingest.AutoEject {
 		return
 	}
-	if !tray.IsCardVolumeRoot(cardPath, cfg.Ingest.CardRoots, cfg.Ingest.ArchiveRoot, cfg.Ingest.LocalEditRoot) {
+	if !tray.IsCardVolumeRoot(cardPath, cfg.Ingest.CardRoots, cfg.Ingest.ArchiveRoot, cfg.Ingest.LocalEditRoot, cfg.Ingest.EditInboxFolder) {
 		_, _ = fmt.Fprintf(w, "%s: auto-eject skipped: %s is not a card volume under ingest.cardRoots (or it holds the archive or local edit root)\n", prefix, cardPath)
 		return
 	}

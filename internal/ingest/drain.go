@@ -145,6 +145,9 @@ func Drain(ctx context.Context, client drainClient, store *queue.Store, agentID 
 	} else {
 		stats.HandshakeOK = hs.OK
 		stats.ServerVersion = hs.ServerVersion
+		if drainOpts.onNamingTemplate != nil {
+			drainOpts.onNamingTemplate(hs.NamingTemplate)
+		}
 		if t := hs.IngestTarget; t != nil {
 			stats.ServerSpaceKnown = true
 			stats.ServerFreeBytes = t.FreeBytes
@@ -204,21 +207,37 @@ func Drain(ctx context.Context, client drainClient, store *queue.Store, agentID 
 		stats.NodeCreatedSent++
 	}
 
-	// Phase 2: archive copies -- independent of node_created's status.
+	// Phase 2: archive copies -- independent of node_created's status. A large
+	// copy and its two verifies can outlast the pass deadline, so they run on
+	// the same lifetime context as uploads (WithUploadContext), and what they
+	// did is recorded on a context that outlives it.
+	copyCtx := ctx
+	if drainOpts.uploadCtx != nil {
+		copyCtx = drainOpts.uploadCtx
+	}
+	durable := context.WithoutCancel(copyCtx)
 	for _, r := range rows {
+		if copyCtx.Err() != nil {
+			break
+		}
 		if r.ArchiveCopyStatus != queue.StatusPending {
 			continue
 		}
 		if r.ArchiveCopyNextAttemptUnix > nowT.Unix() {
 			continue
 		}
-		var copyOpts []WriteOption
+		copyOpts := []WriteOption{WithContext(copyCtx)}
 		if drainOpts.progress != nil {
-			copyOpts = []WriteOption{WithProgress(func(n int64) {
+			copyOpts = append(copyOpts, WithProgress(func(n int64) {
 				drainOpts.progress(ProgressEvent{Path: r.ArchivePath, Phase: ProgressPhaseCopying, BytesDone: n, TotalBytes: r.SizeBytes})
-			})}
+			}))
 		}
 		if err := CopyToArchive(r.LocalPath, r.ArchivePath, r.FullHash, copyOpts...); err != nil {
+			// A cancelled copy says nothing about the row: no attempt, no
+			// backoff, and no further rows.
+			if cerr := copyCtx.Err(); cerr != nil && errors.Is(err, cerr) {
+				break
+			}
 			// A conflicting file at the archive path, or a local copy that
 			// no longer matches its queued hash, can't clear by retrying --
 			// and CopyToArchive will never resolve either by deleting
@@ -236,15 +255,17 @@ func Drain(ctx context.Context, client drainClient, store *queue.Store, agentID 
 				r.ArchiveCopyAttempts > 0 &&
 				strings.Contains(r.ArchiveCopyLastError, ErrArchiveVerifyMismatch.Error())
 			if errors.Is(err, ErrArchiveConflict) || errors.Is(err, ErrLocalCopyMismatch) || repeatMismatch {
-				if markErr := store.MarkArchiveCopyFailed(ctx, r.NodeUUID, err.Error()); markErr == nil {
+				if markErr := store.MarkArchiveCopyFailed(durable, r.NodeUUID, err.Error()); markErr == nil {
 					stats.ArchiveCopiesFailed++
 				}
 				continue
 			}
-			_ = store.MarkArchiveCopyAttempt(ctx, r.NodeUUID, err.Error(), backoffFor(r.ArchiveCopyAttempts+1, nowT))
+			// now(), not nowT: the copies before this one can take longer
+			// than the backoff itself.
+			_ = store.MarkArchiveCopyAttempt(durable, r.NodeUUID, err.Error(), backoffFor(r.ArchiveCopyAttempts+1, now()))
 			continue
 		}
-		if err := store.MarkArchiveCopyDone(ctx, r.NodeUUID); err != nil {
+		if err := store.MarkArchiveCopyDone(durable, r.NodeUUID); err != nil {
 			continue
 		}
 		stats.ArchiveCopiesDone++
@@ -259,9 +280,14 @@ func Drain(ctx context.Context, client drainClient, store *queue.Store, agentID 
 	// moments ago in phase 2 of THIS pass -- still correctly deferred to a
 	// later pass by the dwell check on node_created's submission time, not
 	// by staleness of this slice).
-	rows, err = store.Pending(ctx)
-	if err != nil {
-		return stats, fmt.Errorf("ingest: drain: re-list pending before rebase phase: %w", err)
+	// A pass whose deadline the copies (or a slow server) used up leaves the
+	// rebases to the next one; the uploads below have their own context.
+	rows = nil
+	if ctx.Err() == nil {
+		rows, err = store.Pending(ctx)
+		if err != nil {
+			return stats, fmt.Errorf("ingest: drain: re-list pending before rebase phase: %w", err)
+		}
 	}
 	for _, r := range rows {
 		if r.Kind != queue.KindMedia || r.RebaseStatus != queue.StatusPending {
@@ -295,9 +321,21 @@ func Drain(ctx context.Context, client drainClient, store *queue.Store, agentID 
 			if errors.As(err, &httpErr) && httpErr.Classification() == branchdam.ClassificationFatal {
 				_ = store.MarkRebaseFailed(ctx, r.NodeUUID, err.Error())
 				stats.RebasesFailed++
+				if code := httpErr.Code(); code == branchdam.CodePathReserved || code == branchdam.CodePathConflict {
+					slog.Warn("ingest: drain: server refused the rebase target path; not retrying", "code", code, "targetPath", r.ArchiveContainerPath)
+				}
 				continue
 			}
-			_ = store.MarkRebaseAttempt(ctx, r.NodeUUID, err.Error(), backoffFor(r.RebaseAttempts+1, nowT))
+			msg := err.Error()
+			if httpErr != nil && httpErr.Code() == branchdam.CodeNodeNotFound {
+				var giveUp bool
+				if msg, giveUp = countNodeNotFound(r, msg); giveUp {
+					_ = store.MarkRebaseFailed(ctx, r.NodeUUID, msg)
+					stats.RebasesFailed++
+					continue
+				}
+			}
+			_ = store.MarkRebaseAttempt(ctx, r.NodeUUID, msg, backoffFor(r.RebaseAttempts+1, nowT))
 			continue
 		}
 		if err := store.MarkRebaseDone(ctx, r.NodeUUID); err != nil {
@@ -309,7 +347,6 @@ func Drain(ctx context.Context, client drainClient, store *queue.Store, agentID 
 	// Phase 4: queued uploads. Only a client that can upload has this phase
 	// (the real *branchdam.Client does); rows are re-read so a row phases
 	// 1-3 just touched is current.
-	bookkeeping := ctx
 	if up, ok := client.(uploadDrainer); ok {
 		if drainOpts.holdFull {
 			slog.Info("drain: the server's default ingest disk is full; holding queued uploads that target it until a handshake shows room", "freeBytes", stats.ServerFreeBytes)
@@ -328,12 +365,12 @@ func Drain(ctx context.Context, client drainClient, store *queue.Store, agentID 
 			return stats, fmt.Errorf("ingest: drain: re-list pending before upload phase: %w", err)
 		}
 		drainUploads(ctx, up, store, rows, nowT, drainOpts, &stats)
-		// The upload phase may have outlived the pass's deadline, which is
-		// then spent: the closing bookkeeping gets a fresh, bounded one.
-		var cancel context.CancelFunc
-		bookkeeping, cancel = context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
-		defer cancel()
 	}
+
+	// The copy and upload phases may have outlived the pass's deadline, which
+	// is then spent: the closing bookkeeping gets a fresh, bounded one.
+	bookkeeping, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
 
 	final, err := store.Pending(bookkeeping)
 	if err != nil {

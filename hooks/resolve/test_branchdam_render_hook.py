@@ -2,9 +2,10 @@
 
 No Resolve dependency -- these exercise `build_manifest`/`manifest_filename`/
 `write_manifest` directly against fixture source-clip lists, per issue #5's
-acceptance criteria. The Resolve-API-calling half of the module (`get_resolve`,
-`watch_render_queue`, ...) is not covered here; see README.md's "Manual testing"
-section for how that half was verified instead.
+acceptance criteria, and `poll_render_queue` against a fake Resolve project. The
+rest of the Resolve-API-calling half (`get_resolve`, `watch_render_queue`, ...)
+is not covered here; see README.md's "Manual testing" section for how that half
+was verified instead.
 """
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ from branchdam_render_hook import (
     MediaReference,
     build_manifest,
     manifest_filename,
+    poll_render_queue,
     write_manifest,
 )
 
@@ -144,3 +146,132 @@ def test_write_manifest_raw_paths_are_not_translated(tmp_path) -> None:
     assert loaded["media_references"][0]["raw_path"] == (
         "/Volumes/Footage/Day1/A001_C001_0817.mov"
     )
+
+
+class FakeMediaPoolItem:
+    def GetClipProperty(self, name):
+        return "/footage/clip.mov" if name == "File Path" else ""
+
+
+class FakeTimelineItem:
+    def GetMediaPoolItem(self):
+        return FakeMediaPoolItem()
+
+
+class FakeTimeline:
+    def GetName(self):
+        return "Edit"
+
+    def GetTrackCount(self, track_type):
+        return 1 if track_type == "video" else 0
+
+    def GetItemListInTrack(self, track_type, index):
+        return [FakeTimelineItem()]
+
+
+class FakeProject:
+    def __init__(self, name="Autumn Campaign"):
+        self.name = name
+        self.jobs: list[dict] = []
+        self.statuses: dict[str, str] = {}
+
+    def add_job(self, job_id, target_dir, status):
+        self.jobs.append(
+            {
+                "JobId": job_id,
+                "TimelineName": "Edit",
+                "TargetDir": str(target_dir),
+                "OutputFilename": f"{job_id}.mp4",
+            }
+        )
+        self.statuses[job_id] = status
+
+    def GetName(self):
+        return self.name
+
+    def GetRenderJobList(self):
+        return self.jobs
+
+    def GetRenderJobStatus(self, job_id):
+        return {"JobStatus": self.statuses[job_id]}
+
+    def GetTimelineCount(self):
+        return 1
+
+    def GetTimelineByIndex(self, index):
+        return FakeTimeline()
+
+
+def test_poll_keeps_going_after_one_failed_manifest(tmp_path, capsys) -> None:
+    project = FakeProject()
+    processed: set[str] = set()
+    preexisting: dict[str, set[str]] = {}
+    poll_render_queue(project, processed, preexisting)
+
+    project.add_job("bad", tmp_path / "missing", "Complete")
+    project.add_job("good", tmp_path, "Complete")
+    poll_render_queue(project, processed, preexisting)
+
+    assert (tmp_path / "good.dam.json").exists()
+    assert "render job bad" in capsys.readouterr().err
+    assert processed == {"bad", "good"}
+
+
+@pytest.mark.parametrize("status_at_start", ["Complete", "Ready"])
+def test_poll_overwrites_only_for_renders_it_saw_finish(
+    tmp_path, status_at_start
+) -> None:
+    manifest = tmp_path / "job.dam.json"
+    manifest.write_text("old", encoding="utf-8")
+    project = FakeProject()
+    project.add_job("job", tmp_path, status_at_start)
+    processed: set[str] = set()
+    preexisting: dict[str, set[str]] = {}
+
+    poll_render_queue(project, processed, preexisting)
+    project.statuses["job"] = "Complete"
+    poll_render_queue(project, processed, preexisting)
+
+    kept = manifest.read_text(encoding="utf-8") == "old"
+    assert kept == (status_at_start == "Complete")
+
+
+def test_poll_writes_missing_manifest_for_job_complete_at_start(tmp_path) -> None:
+    project = FakeProject()
+    project.add_job("job", tmp_path, "Complete")
+
+    poll_render_queue(project, set(), {})
+
+    assert (tmp_path / "job.dam.json").exists()
+
+
+def test_poll_keeps_manifest_of_project_opened_later(tmp_path) -> None:
+    manifest = tmp_path / "job.dam.json"
+    manifest.write_text("old", encoding="utf-8")
+    processed: set[str] = set()
+    preexisting: dict[str, set[str]] = {}
+    poll_render_queue(FakeProject("First"), processed, preexisting)
+
+    second = FakeProject("Second")
+    second.add_job("job", tmp_path, "Complete")
+    poll_render_queue(second, processed, preexisting)
+
+    assert manifest.read_text(encoding="utf-8") == "old"
+
+
+def test_write_manifest_leaves_old_file_when_rename_fails(
+    tmp_path, monkeypatch
+) -> None:
+    manifest = tmp_path / "Render.dam.json"
+    manifest.write_text("old", encoding="utf-8")
+
+    def fail(src, dst):
+        raise OSError("rename failed")
+
+    monkeypatch.setattr("os.replace", fail)
+
+    with pytest.raises(OSError, match="rename failed"):
+        write_manifest(tmp_path, "Render.mov", "Autumn Campaign", FIXTURE_REFS)
+
+    assert manifest.read_text(encoding="utf-8") == "old"
+    assert list(tmp_path.iterdir()) == [manifest]

@@ -133,6 +133,7 @@ function renderSetupBanner(status) {
   const btn = document.createElement("button");
   btn.type = "button";
   btn.textContent = "Open checklist";
+  btn.dataset.focusKey = "setup-banner";
   btn.addEventListener("click", () => showCategory("panel-overview"));
   el.appendChild(btn);
   el.classList.add("visible");
@@ -259,10 +260,12 @@ function renderServer(status) {
           // Reveal the inline field instead of the DOM's prompt() dialog --
           // see this block's own doc comment above renderServer.
           pairingOpen = true;
-          renderServer(status);
+          setFieldStatus(statusEl, "");
+          setFieldStatus(liveStatusSpan("server|pairing"), "");
+          keepFocus(() => renderServer(status));
         },
       },
-    ], true),
+    ], true, "server"),
   );
 
   if (pairingOpen) {
@@ -276,6 +279,13 @@ function renderServer(status) {
   }
 }
 
+// focusPairingTrigger puts keyboard focus back on "Pair with server…" once
+// the pairing row that held it is gone.
+function focusPairingTrigger() {
+  wantedFocus = "server|Pair with server…";
+  restoreFocus();
+}
+
 // renderPairingRow builds the inline "paste the branchdam:// URL" control
 // that replaces the prompt() dialog above. Built as real DOM (addEventListener,
 // not innerHTML) for the same CSP reason actionButtonRow's own doc comment
@@ -286,6 +296,7 @@ function renderPairingRow(status) {
 
   const input = document.createElement("input");
   input.type = "text";
+  input.setAttribute("aria-label", "Pairing URL");
   input.placeholder = "Paste the branchdam:// pairing URL from branchDAM's Companion Pairing page";
   input.value = pairingValue;
   input.addEventListener("input", () => {
@@ -293,12 +304,12 @@ function renderPairingRow(status) {
   });
   row.appendChild(input);
 
-  const status_ = document.createElement("span");
-  status_.className = "field-status";
+  const status_ = liveStatusSpan("server|pairing");
 
   const pairBtn = document.createElement("button");
   pairBtn.type = "button";
   pairBtn.textContent = "Pair";
+  pairBtn.dataset.focusKey = "server|pairing|pair";
   const busy = inFlightActions.has("pairServer");
   if (busy) {
     pairBtn.disabled = true;
@@ -310,6 +321,8 @@ function renderPairingRow(status) {
     const app = getApp();
     if (!app) return;
 
+    // Disabling drops focus; remember it for restoreFocus.
+    if (document.activeElement === pairBtn) wantedFocus = pairBtn.dataset.focusKey;
     pairBtn.disabled = true;
     inFlightActions.add("pairServer");
     let result;
@@ -322,6 +335,7 @@ function renderPairingRow(status) {
     } finally {
       inFlightActions.delete("pairServer");
       pairBtn.disabled = false;
+      restoreFocus();
     }
 
     if (!result || !result.ok) {
@@ -339,9 +353,11 @@ function renderPairingRow(status) {
     // actually run.
     setFieldStatus(status_, `Paired with ${result.server}`, "saved");
     await new Promise((r) => setTimeout(r, 1200));
+    const hadRowFocus = !!document.activeElement?.dataset?.focusKey?.startsWith("server|pairing|");
     pairingOpen = false;
     pairingValue = "";
     await poll();
+    if (hadRowFocus) focusPairingTrigger();
     await loadSettings();
   });
   row.appendChild(pairBtn);
@@ -349,10 +365,13 @@ function renderPairingRow(status) {
   const cancelBtn = document.createElement("button");
   cancelBtn.type = "button";
   cancelBtn.textContent = "Cancel";
+  cancelBtn.dataset.focusKey = "server|pairing|cancel";
   cancelBtn.addEventListener("click", () => {
+    const hadFocus = document.activeElement === cancelBtn;
     pairingOpen = false;
     pairingValue = "";
     renderServer(status);
+    if (hadFocus) focusPairingTrigger();
   });
   row.appendChild(cancelBtn);
 
@@ -467,6 +486,7 @@ function ingestBusyRows(status, nowMs = Date.now(), { compact = false } = {}) {
 
 function cancelIngestButton(status) {
   return {
+    key: "cancel",
     label: "Cancel ingest",
     busyText: "Stopping…",
     disabled: !status.busy || !!status.ingestCancelRequested,
@@ -487,6 +507,7 @@ function cancelIngestButton(status) {
 
 function pauseIngestButton(status) {
   return {
+    key: "pause",
     label: status.paused ? "Resume" : "Pause",
     busyText: status.paused ? "Resuming…" : "Pausing…",
     busy: inFlightActions.has("pause"),
@@ -536,8 +557,10 @@ function renderIngest(status, nowMs = Date.now()) {
       if (deferredHeld > 0) {
         const unreachable = last.deferredUnreachable ?? 0;
         const storageFull = last.deferredStorageFull ?? 0;
+        const redirected = last.deferredRedirected ?? 0;
         let why = "metered connection";
-        if (unreachable === deferredHeld) why = "server unreachable";
+        if (redirected > 0) why = "server redirects, correct server.baseUrl";
+        else if (unreachable === deferredHeld) why = "server unreachable";
         else if (storageFull === deferredHeld) why = "server storage full";
         else if (unreachable > 0 || storageFull > 0) why = "server unreachable";
         const grouped = String(deferredHeld).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
@@ -552,19 +575,23 @@ function renderIngest(status, nowMs = Date.now()) {
       if (last.resumed) rows.push(["Resumed from earlier run", `${last.resumed ?? 0}`]);
       if (last.duplicates) rows.push(["Duplicate filenames", last.duplicates]);
       // One row per hold reason (ingest.HoldReason): a metered connection
-      // an unreachable server or a full server disk. The unreachable and
-      // storage-full parts are counted apart; the rest is metered.
+      // an unreachable or redirecting server, or a full server disk. All but
+      // metered are counted apart; the rest is metered.
       const deferredUnreachable = last.deferredUnreachable ?? 0;
       const deferredStorageFull = last.deferredStorageFull ?? 0;
-      const deferredMetered = (last.deferred ?? 0) - deferredUnreachable - deferredStorageFull;
+      const deferredRedirected = last.deferredRedirected ?? 0;
+      const deferredMetered = (last.deferred ?? 0) - deferredUnreachable - deferredRedirected - deferredStorageFull;
       const queuedUnreachable = last.queuedUnreachable ?? 0;
       const queuedStorageFull = last.queuedStorageFull ?? 0;
-      const queuedMetered = (last.queued ?? 0) - queuedUnreachable - queuedStorageFull;
+      const queuedRedirected = last.queuedRedirected ?? 0;
+      const queuedMetered = (last.queued ?? 0) - queuedUnreachable - queuedRedirected - queuedStorageFull;
       if (!last.inPlace && deferredMetered > 0) rows.push(["Waiting for unmetered connection", raw(pill(`${deferredMetered} on card -- not ejected`, "warn"))]);
       if (!last.inPlace && deferredUnreachable > 0) rows.push(["Server unreachable", raw(pill(`${deferredUnreachable} on card -- not ejected; re-insert it to retry`, "warn"))]);
+      if (!last.inPlace && deferredRedirected > 0) rows.push(["Server redirects", raw(pill(`${deferredRedirected} on card -- not ejected; correct server.baseUrl, then re-insert it`, "warn"))]);
       if (!last.inPlace && deferredStorageFull > 0) rows.push(["Server storage full", raw(pill(`${deferredStorageFull} on card -- not ejected; re-insert it once the server has room`, "warn"))]);
       if (queuedMetered > 0) rows.push(["Queued for upload", `${queuedMetered} waiting for an unmetered connection`]);
       if (queuedUnreachable > 0) rows.push(["Queued for upload", `${queuedUnreachable} queued — server unreachable, uploads automatically`]);
+      if (queuedRedirected > 0) rows.push(["Queued for upload", `${queuedRedirected} queued — server redirects, correct server.baseUrl to upload`]);
       if (queuedStorageFull > 0) rows.push(["Queued for upload", `${queuedStorageFull} queued — server storage full, uploads automatically once there is room`]);
       if (last.offline) rows.push(["Mode", "Offline queue"]);
       if (last.inPlace) {
@@ -634,7 +661,7 @@ function renderIngest(status, nowMs = Date.now()) {
       },
       cancelIngestButton(status),
       pauseIngestButton(status),
-    ], true),
+    ], true, "ingest"),
   );
 }
 
@@ -658,7 +685,7 @@ async function refreshFailedRows() {
     failedRowsLoading = false;
   }
   const holder = byId("queue-failed");
-  if (holder) renderFailedRows(holder);
+  if (holder) keepFocus(() => renderFailedRows(holder));
 }
 
 const FAILED_STEP_LABELS = {
@@ -705,7 +732,7 @@ function renderFailedRows(holder) {
             await retried(statusEl, await runTracked(key, () => app.RetryFailedRow(row.nodeUuid)));
           },
         },
-      ]),
+      ], false, `failed:${row.nodeUuid}`),
     );
   }
   holder.appendChild(
@@ -720,7 +747,7 @@ function renderFailedRows(holder) {
           await retried(statusEl, await runTracked("retryAll", () => app.RetryAllFailed()));
         },
       },
-    ], true),
+    ], true, "failed"),
   );
 }
 
@@ -741,7 +768,7 @@ function renderDeletedCopies(holder, copies) {
   intro.textContent = "You deleted these local edit copies. Also trash them on the server?";
   holder.appendChild(intro);
   for (const c of copies) {
-    holder.appendChild(actionButtonRow(c.fileName || c.nodeUuid, escapeHtml(c.localPath || ""), []));
+    holder.appendChild(actionButtonRow(c.fileName || c.nodeUuid, escapeHtml(c.localPath || ""), [], false, `deleted:${c.nodeUuid}`));
   }
   const answer = (label, busyText, key, trash) => ({
     label,
@@ -763,6 +790,47 @@ function renderDeletedCopies(holder, copies) {
     actionButtonRow("Deleted copy actions", "", [
       answer("Trash on server", "Sending…", "deletedCopies:trash", true),
       answer("Keep on server", "Sending…", "deletedCopies:keep", false),
+    ], true, "deleted"),
+  );
+}
+
+// renderEditInbox shows the edit inbox folder (status.editInbox): what is
+// waiting, the files the server holds with its reason, and a button to the
+// server's inbox page. Hidden while the folder is not set.
+function renderEditInbox(status) {
+  const inbox = status.editInbox ?? {};
+  byId("sec-edit-inbox").hidden = !inbox.enabled;
+  const body = byId("edit-inbox-body");
+  body.innerHTML = "";
+  if (!inbox.enabled) return;
+  const summary = document.createElement("p");
+  const parts = [`${inbox.waiting ?? 0} waiting to upload`];
+  if (inbox.rejected) parts.push(`${inbox.rejected} refused by the server`);
+  summary.textContent = parts.join(" · ");
+  body.appendChild(summary);
+  if (inbox.message) {
+    const message = document.createElement("p");
+    message.textContent = inbox.message;
+    body.appendChild(message);
+  }
+  for (const item of inbox.held ?? []) {
+    const why = [item.state, item.reason].filter(Boolean).join(": ");
+    body.appendChild(actionButtonRow(item.fileName, escapeHtml(why), []));
+  }
+  body.appendChild(
+    actionButtonRow("Server inbox", "", [
+      {
+        label: "Open inbox page",
+        run: async (statusEl) => {
+          const app = getApp();
+          if (!app) return;
+          try {
+            await app.OpenInbox();
+          } catch (err) {
+            setFieldStatus(statusEl, String(err), "error");
+          }
+        },
+      },
     ], true),
   );
 }
@@ -864,7 +932,7 @@ function renderQueue(status, settings) {
       },
     });
   }
-  container.appendChild(actionButtonRow("Queue actions", "", buttons, true));
+  container.appendChild(actionButtonRow("Queue actions", "", buttons, true, "queue"));
 
   const deleted = document.createElement("div");
   deleted.id = "queue-deleted-copies";
@@ -935,7 +1003,10 @@ function refreshEnabledByID(sv) {
 // full 160px+ indent for nothing. The row itself still carries the same
 // text as an aria-label either way, so it stays announced to assistive
 // tech regardless.
-function actionButtonRow(id, detailHtml, buttons, hideLabel) {
+// scope names the panel (or one row in it): together with a button's key
+// (or label) it identifies the control and the row's status span across the
+// poll's rebuilds.
+function actionButtonRow(id, detailHtml, buttons, hideLabel, scope = id) {
   const row = document.createElement("div");
   // .action-row is a grid-column template distinct from the settings
   // form's .field-row shape (label/marker/input/browse/status) -- this
@@ -954,8 +1025,7 @@ function actionButtonRow(id, detailHtml, buttons, hideLabel) {
   detail.innerHTML = detailHtml;
   row.appendChild(detail);
 
-  const status = document.createElement("span");
-  status.className = "field-status";
+  const status = liveStatusSpan(scope);
   const alreadyBusy = buttons.find((b) => b.busy);
   if (alreadyBusy) setFieldStatus(status, alreadyBusy.busyText ?? "Working…");
 
@@ -972,9 +1042,12 @@ function actionButtonRow(id, detailHtml, buttons, hideLabel) {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.textContent = b.label;
+    btn.dataset.focusKey = `${scope}|${b.key ?? b.label}`;
     if (b.primary) btn.className = "primary";
     if (b.disabled || b.busy) btn.disabled = true;
     btn.addEventListener("click", async () => {
+      // Disabling drops focus; remember it for restoreFocus.
+      if (document.activeElement === btn) wantedFocus = btn.dataset.focusKey;
       btn.disabled = true;
       setFieldStatus(status, b.busyText ?? "Working…");
       try {
@@ -983,6 +1056,7 @@ function actionButtonRow(id, detailHtml, buttons, hideLabel) {
         setFieldStatus(status, String(err), "error");
       } finally {
         btn.disabled = !!b.disabled;
+        restoreFocus();
       }
     });
     actions.appendChild(btn);
@@ -1105,7 +1179,7 @@ function renderIntegrations(status) {
             await poll(); // refresh this row (and everything else) from the new status immediately, rather than waiting up to POLL_INTERVAL_MS
           },
         },
-      ]),
+      ], false, `integration:${i.ID}`),
     );
   }
 }

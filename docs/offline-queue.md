@@ -66,18 +66,27 @@ Two more online-ingest rules close the "copied but never registered" gap without
   up by full hash directly, with the fast hash and size alongside; the same per-pass rules as the
   fresh-copy dedup apply -- a 400 retries as a plain full-hash lookup, a transport error, 404/501,
   401/403 or 429 stops asking for the rest of the pass). A live node at the file's own archive path is its own
-  registration, not a duplicate. Otherwise it verifies the archive copy against that hash --
+  registration, not a duplicate. A node anywhere else counts only when it is server-held (see below).
+  Otherwise it verifies the archive copy against that hash --
   honouring `ingest.requireUnbuffered` -- and registers the copies (the server ignores an
   `EVENT_NODE_CREATED` whose `full_hash` a live node already has). A fresh copy that fails a
   required unbuffered verify is removed, so the next run copies and checks again instead of finding
   it "already ingested".
+
+A `check-content` match is evidence only when the server holds the bytes itself: the node's
+`filePath` lies under a `TIER3_MASTER_ARCHIVE` root of the handshake's `storageLocations`, asked for
+at the first match of a pass. A `TIER0_LOCAL_STAGING` node can be another workstation's unarchived
+scratch copy, so it never justifies deleting a fresh copy; neither does a node under no listed root,
+or any node when the handshake fails or the server sends no list. The agent then keeps its copies and
+registers the file, and the server records the new uuid as an alias of the existing node (its later
+rebase is answered `ALIASED`, which completes the row).
 
 ## Ordering invariants
 
 **1. `queue.db`'s row commits before any network mutation.** `Engine.ingestFileOffline` writes the
 local copy under its temp name (hashing it in flight), optionally queries `GET
 /api/v1/agent/check-content` with those hashes (fast-hash pre-screen, then a full-hash confirm only
-on a possible match; a confirmed live duplicate removes the temp copy and queues nothing), verifies
+on a possible match; a confirmed live, server-held duplicate removes the temp copy and queues nothing), verifies
 the copy, then `Store.InsertPending` -- the durability boundary -- *then* makes one best-effort
 opportunistic `PostNodeCreated` attempt. A crash between the POST succeeding and the row being written
 would leave a server-side node nothing local remembers, with no read endpoint to recover it; getting
@@ -167,9 +176,13 @@ left in place when an earlier attempt's post-rename read-back errored. Unlike a 
 just placed, it is never removed, since the agent can't prove it wrote it. `rebase` also has a terminal `FAILED`
 state, reached only when the server's rebase handler itself refused the request for a reason that
 won't change on its own (`internal/branchdam.HTTPError`'s `Classification()`: a problem+json
-400/404/409/410/413/422 such as an `ARCHIVED` node, a `fullHash` conflict or a read-only non-Tier-3
+400/404/409/410/413/422 such as an `ARCHIVED` node on a server that sends no `code`, a `fullHash` conflict or a read-only non-Tier-3
 target, or a recognised fatal `code`); 401/403/408/429, every 5xx and transport errors stay
-`PENDING` with backoff. `node_created` has no terminal state: even a registration the server
+`PENDING` with backoff. `NODE_NOT_FOUND` is in between: the server also answers it while the
+`EVENT_NODE_CREATED` is still unapplied, so the rebase is retried and turns `FAILED` only on the
+150th such answer in a row (the count is kept in `rebase_last_error`), which covers a trashed or
+archived node. With the backoff that is almost 12 hours of draining, longer than the roughly ten
+hours the server keeps retrying a deferred `EVENT_NODE_CREATED`. `node_created` has no terminal state: even a registration the server
 rejects permanently (a 4xx it will never accept) stays `PENDING` and is retried with backoff, so
 such a row is found by its growing `node_created_attempts` and the server's reason in
 `node_created_last_error`.
@@ -233,9 +246,17 @@ the agent and server must agree on are in
 
 ## Deleted local edit copies (`local_copy_state`)
 
-The tray reports a local edit copy the user deleted (`EVENT_NODE_DELETED`, scope per the handshake's `deleteDefault`), once. A row is a candidate once the server knows its node (`EVENT_NODE_CREATED` submitted, or the upload finished), whatever its archive-copy state. `local_copy_state` records the outcome: `''` (nothing yet), `AGENT_REMOVED` (prune or a server-requested removal deleted it, never reported), `DELETED` (found gone, not yet reported or awaiting the "ask" answer) and `REPORTED`, plus `SKIPPED` (found gone while the server sent no `deleteDefault`; never reported, collectable). The v7 migration backfills every earlier row to `AGENT_REMOVED`: only deletions of rows created after the upgrade are reported (a pre-upgrade row's copy is never reported, even if it still exists at upgrade). A candidate outside the current `localEditRoot` found gone is marked `AGENT_REMOVED`. Row GC never collects a candidate row still at `''` or `DELETED`, so a deletion cannot be swallowed before it is sent. Detection runs from the tray's own once-a-minute sweep, not from headless `queue-drain`/`queue-prune`: without the tray, deletions are neither reported nor are those rows collected.
+The tray reports a local edit copy the user deleted (`EVENT_NODE_DELETED`, scope per the handshake's `deleteDefault`), once. A row is a candidate once the server knows its node (`EVENT_NODE_CREATED` submitted, or the upload finished), whatever its archive-copy state. `local_copy_state` records the outcome: `''` (nothing yet), `AGENT_REMOVED` (prune or a server-requested removal deleted it, never reported), `DELETED` (found gone, not yet reported or awaiting the "ask" answer) and `REPORTED`, plus `SKIPPED` (found gone while the server sent no `deleteDefault`; never reported, collectable). The v7 migration backfills every earlier row to `AGENT_REMOVED`: only deletions of rows created after the upgrade are reported (a pre-upgrade row's copy is never reported, even if it still exists at upgrade). A candidate outside the current `localEditRoot` found gone is marked `AGENT_REMOVED`. Row GC never collects a candidate row still at `''` or `DELETED`, so a deletion cannot be swallowed before it is sent, nor any row still `MOVING`. While the agent itself moves a copy (a re-sort, or the drain's move to the server's path after an upload) the row is `MOVING`, which the sweep ignores; the drain sets it in the same update that marks the upload `DONE`. `local_copy_alt_path` (v8) records the path moved from. The tray reads the rows a crash left `MOVING` at startup (and keeps that list across settings reloads) and releases each at whichever of the two paths holds the copy (at neither, and with `localEditRoot` available, it is then reported as deleted). A queued offline copy found missing while its verified temp copy is still there is not a deletion: the sweep finishes the rename, and leaves a temp copy that does not verify. Detection runs from the tray's own once-a-minute sweep, not from headless `queue-drain`/`queue-prune`: without the tray, deletions are neither reported nor are those rows collected.
 
 Server-requested removals: when a handshake reports `pendingRemovalsCount > 0`, the tray's once-a-minute sweep fetches `GET /api/v1/agent/removals` and handles each one before it detects deletions. The node's row is found by `node_uuid` or `server_node_uuid`; only its local edit copy under `ingest.localEditRoot` is ever touched (paths are resolved through symlinks first, and a symlink or a path resolving outside the root is acked `declined`). A copy whose size and mtime still match `size_bytes`/`mtime_unix` goes to the OS trash (deleted if the trash is unavailable) and is acked `removed`; an edited copy is kept (`kept_modified`); no row or no file is `not_found`. An unchanged copy is only trashed or deleted once its bytes are known to exist elsewhere: `archive_copy_status = DONE` for an offline or online row, `upload_status = DONE` for an upload row. Until then (`PENDING`, `FAILED`, or a row that never had the step) the copy is kept and the removal is not acked, so it stays queued on the server while the drain keeps working on the row; the agent warns once per row per run, naming the pending step. The row is marked `AGENT_REMOVED` first, so the removal is never reported back as a user deletion. An unavailable `localEditRoot` acks nothing, so the removals stay queued. The status page shows the last pass.
+
+## Edit inbox files (`inbox_files`)
+
+Schema v9 adds the `inbox_files` table, separate from `queue_nodes`: one row per file of
+`ingest.editInboxFolder`, keyed by path, with size, mtime, BLAKE3 and a state (`PENDING`, `SENT`,
+`REJECTED`). The `PENDING` row is written before any network call. `SENT` rows are kept so an unchanged
+file is never sent again; a `PENDING` or `REJECTED` row goes when its file leaves the folder. `prune`,
+`queue-drain` and the queue counts do not read this table.
 
 ## Row garbage collection
 
@@ -468,6 +489,11 @@ uploads automatically"). Two ways in:
   `ErrUploadHashMismatch` (and the server's 400 `CHECKSUM_MISMATCH`), every fatal classification,
   401/403, 429, and other 4xx and 5xx statuses.
 
+A redirect (`branchdam.RedirectError`) is held the same way, from either entry, under its own
+reason, `ingest.HoldRedirected`: the file, the summaries and the tray tooltip say the server
+redirects and `server.baseUrl` needs correcting. It is never waited out; queued rows stay pending
+and are sent once the URL is corrected.
+
 Sidecars follow their master exactly as for a metered deferral: a sidecar of a held master is held
 too, and its row links to the master's (`MasterNodeUUID`). Queued files are success -- the summary
 is OK and the card may be ejected. The window's last-ingest summary and the tray notification show
@@ -530,8 +556,9 @@ one step, `upload_status` (`PENDING` → `DONE` \| `FAILED` \| `TRASHED_ON_SERVE
   the row -- the recorded BLAKE3 would no longer describe the bytes. The upload sends that BLAKE3 in
   `X-Blake3-Hash`; on an `UPLOADED` answer the response's hash must match, while a `DEDUPLICATED`
   completion skips that check (the server's hash may differ or be empty when the existing node was
-  rewritten in place). A transient error (network, 5xx, a stalled
-  upload) backs off like the other steps; a hash mismatch or a fatal HTTP classification (same
+  rewritten in place); on any other status a missing hash counts as a mismatch. A transient error
+  (network, 5xx, a stalled upload, or a 2xx answer with no `nodeUuid`, which is not an upload
+  response) backs off like the other steps; a hash mismatch or a fatal HTTP classification (same
   classifier as rebase) is `FAILED`, which `queue-drain -retry-failed` and the tray's Retry reset.
   `200 DEDUPLICATED` is success once the local copy re-hashes to that BLAKE3 (#401): the server
   answers a hash it already holds before reading the body, so no byte of the copy was checked, and
@@ -542,10 +569,12 @@ one step, `upload_status` (`PENDING` → `DONE` \| `FAILED` \| `TRASHED_ON_SERVE
   if something is already there, or the move fails, the copy stays where it is, a WARN is logged,
   the upload still counts, and the row records the path the file is *actually* at.
 - **Timeout.** The tray's drain pass has a two-minute deadline, which suits the quick phases but
-  would cancel any longer upload and retry it forever. The upload phase is bounded by the tray's own
-  lifetime instead (`ingest.WithUploadContext`) and, per upload, by the client's idle-stall and
-  response-header timeouts; the closing bookkeeping runs on a fresh context so a spent pass deadline
-  never loses a finished upload.
+  would cancel any longer archive copy or upload and retry it forever. Both are bounded by the tray's
+  own lifetime instead (`ingest.WithUploadContext`; `queue-drain` passes its Ctrl-C context), and an
+  upload also by the client's idle-stall and response-header timeouts. A copy cancelled that way
+  counts no attempt and no further copy starts. Copy results and the closing bookkeeping are recorded
+  on contexts that outlive the deadline, so finished work is never lost; a pass that has spent its
+  deadline leaves the rebases to the next one.
 - **Metered.** The tray skips the whole drain pass on a metered link, and both the tray and
   headless `queue-drain` also pass a gate (`ingest.WithUploadGate`; the tray's is
   `Runner.UploadGate`) that holds queued uploads back while the link is metered or the probe fails,

@@ -24,7 +24,7 @@ import (
 // the fixtures call for; TestContractSourceMatchesContractVersion fails if
 // the two disagree, and conformance_test.go asserts it matches the committed
 // golden fixture.
-const ContractVersion = "branchdam@f152f38b3cb3594c6ae251e215dfca1177ee0d9d"
+const ContractVersion = "branchdam@dbff3de2781207987eb2543995d8d5f65cb26967"
 
 // Event type constants, matching the event_queue.event_type CHECK
 // constraint (internal/agent/types.go in branchdam).
@@ -247,12 +247,21 @@ type HandshakeRequest struct {
 // server-global, not scoped to AgentID; AcknowledgedEventUUID only ever
 // names a PROCESSED row, so it silently skips any FAILED ones (plan gap 2).
 type HandshakeResponse struct {
-	OK                    bool   `json:"ok"`
-	ServerVersion         string `json:"serverVersion"`
-	ServerTimeUnix        int64  `json:"serverTimeUnix"`
-	AcknowledgedEventUUID string `json:"acknowledgedEventUuid,omitempty"`
-	PendingEventsCount    int64  `json:"pendingEventsCount"`
-	NamingTemplate        string `json:"namingTemplate,omitempty"`
+	OK bool `json:"ok"`
+	// ServerID identifies the server's library (a random UUID per database).
+	ServerID      string `json:"serverId,omitempty"`
+	ServerVersion string `json:"serverVersion"`
+	// APIVersion, Capabilities and MinClientVersion are the server's
+	// version negotiation fields; this client does not act on them.
+	APIVersion            int      `json:"apiVersion,omitempty"`
+	Capabilities          []string `json:"capabilities,omitempty"`
+	MinClientVersion      string   `json:"minClientVersion,omitempty"`
+	ServerTimeUnix        int64    `json:"serverTimeUnix"`
+	AcknowledgedEventUUID string   `json:"acknowledgedEventUuid,omitempty"`
+	PendingEventsCount    int64    `json:"pendingEventsCount"`
+	// FailedEventsCount is this device's permanently failed events.
+	FailedEventsCount int64  `json:"failedEventsCount,omitempty"`
+	NamingTemplate    string `json:"namingTemplate,omitempty"`
 	// CurrentKeyID is the id of the paired-device key this request
 	// authenticated with; 0 (omitted) for any other caller.
 	CurrentKeyID int64 `json:"currentKeyId,omitempty"`
@@ -280,6 +289,9 @@ type HandshakeResponse struct {
 	// this device (an "everywhere" trash): fetch them with ListRemovals.
 	// Absent (0) from a server older than branchdam#1261.
 	PendingRemovalsCount int `json:"pendingRemovalsCount,omitempty"`
+	// InboxConfigured is true when the server has an inbox location, so
+	// UploadInbox takes files. Absent (false) from a server without one.
+	InboxConfigured bool `json:"inboxConfigured,omitempty"`
 }
 
 // IngestTarget is the handshake's ingestTarget: the server disk new uploads

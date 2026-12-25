@@ -45,13 +45,21 @@ therefore a poll loop, not an event hook in the literal sense: it watches
 that job's timeline's source clips and writes the manifest. Jobs that end
 `"Failed"`/`"Cancelled"` are skipped (nothing rendered, nothing to link).
 
+A job that was already complete when the script first saw its project gets a
+manifest only if none exists yet: the timeline may have been edited since that
+render, so an existing manifest is left as it is. A manifest that cannot be
+written (for example, an unwritable target folder) prints an error naming the job,
+is not retried in that session, and does not stop the watcher. Each manifest is
+written to a temporary file and then renamed into place.
+
 The module is split in two, deliberately:
 
 - `MediaReference`, `build_manifest`, `manifest_filename`, `write_manifest` are
   pure Python with no Resolve dependency, and are the part covered by
   `test_branchdam_render_hook.py`.
 - `get_resolve`, `get_clip_references`, `find_timeline_by_name`,
-  `process_completed_job`, `watch_render_queue`, `main` are a thin wrapper around
+  `process_completed_job`, `poll_render_queue`, `watch_render_queue`, `main` are a
+  thin wrapper around
   Resolve's scripting API (`GetProjectManager`, `GetRenderJobList`,
   `GetItemListInTrack`, `GetMediaPoolItem`, `GetClipProperty`, ...). They contain no
   manifest-writing logic of their own — they fetch data from the API and hand it to
@@ -94,11 +102,13 @@ only importable from inside a Resolve installation (or with
 `RESOLVE_SCRIPT_API`/`RESOLVE_SCRIPT_LIB`/`PYTHONPATH` pointed at one). What CI
 *does* run is `hooks/resolve/test_branchdam_render_hook.py`, which covers the pure
 manifest-writing logic (schema shape, no `export` role, no `files` key, `.dam.json`
-suffix, path-passthrough, dedup) against fixture clip lists — see
+suffix, path-passthrough, dedup) against fixture clip lists, and one poll pass
+(`poll_render_queue`) against a fake Resolve project — see
 `.github/workflows/ci-python.yml`.
 
 The Resolve-API-calling half (`get_resolve`, `get_clip_references`,
-`find_timeline_by_name`, `process_completed_job`, `watch_render_queue`) was
+`find_timeline_by_name`, `process_completed_job`, `poll_render_queue`,
+`watch_render_queue`) was
 verified by reading Resolve's published scripting API documentation and
 community references (there was no real Resolve install available while writing
 this), specifically:

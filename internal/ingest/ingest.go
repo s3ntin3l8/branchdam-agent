@@ -370,7 +370,7 @@ func (e *Engine) IngestCard(ctx context.Context, cardRoot string) (CardResult, e
 		rt.startFile(path, 3)
 		switch {
 		case upload == nil:
-			fr, self = e.ingestFile(ctx, path, master, stemSuffix, frames, &dedup, rt)
+			fr, self = e.ingestFile(ctx, path, master, byName, stemSuffix, frames, &dedup, rt)
 		case isSidecarExt(cardFileExt(path)):
 			fr = e.uploadSidecar(ctx, path, upload, master, byName, rt)
 		default:
@@ -415,9 +415,10 @@ func (e *Engine) IngestCard(ctx context.Context, cardRoot string) (CardResult, e
 // copies already in place does not take that as proof of registration
 // (confirmRegistered).
 //
-// master is the file a sidecar or paired AAC belongs to, if any. self is
-// what this file hands its dependents, nil for a sidecar or an unreadable source.
-func (e *Engine) ingestFile(ctx context.Context, srcPath string, master *cardMaster, stemSuffix map[string]string, frames frameSets, dedup *dedupState, rt *runTracker) (fr FileResult, self *cardMaster) {
+// master is the file a sidecar or paired AAC belongs to, if any, and byName
+// says a sidecar matched its full file name. self is what this file hands its
+// dependents, nil for a sidecar or an unreadable source.
+func (e *Engine) ingestFile(ctx context.Context, srcPath string, master *cardMaster, byName bool, stemSuffix map[string]string, frames frameSets, dedup *dedupState, rt *runTracker) (fr FileResult, self *cardMaster) {
 	fr = FileResult{SourcePath: srcPath}
 
 	ext := cardFileExt(srcPath)
@@ -453,6 +454,11 @@ func (e *Engine) ingestFile(ctx context.Context, srcPath string, master *cardMas
 	}
 	fr.Exif = exif
 
+	// A sidecar with a resolved master takes its name from that master and
+	// stays out of the stem's suffix memory.
+	if fr.IsSidecar && vars.nameAfterMaster(master, byName) {
+		stemSuffix = nil
+	}
 	stem, _ := splitBase(vars.OriginalName)
 	stemKey := filepath.Join(filepath.Dir(srcPath), stem)
 	knownSuffix := ""
@@ -469,6 +475,7 @@ func (e *Engine) ingestFile(ctx context.Context, srcPath string, master *cardMas
 	relPath := resolution.RelPath
 	if self != nil {
 		self.vars.destinationDir = filepath.Dir(relPath)
+		self.relPath = relPath
 	}
 	archivePath := filepath.Join(e.Ingest.ArchiveRoot, relPath)
 	localPath := filepath.Join(e.Ingest.LocalEditRoot, relPath)
@@ -753,8 +760,10 @@ func (e *Engine) registerNode(ctx context.Context, fr *FileResult, srcInfo os.Fi
 //     (serverHasLiveContent; no pre-screen, the full hash is in hand). A
 //     live node (ACTIVE or HIDDEN) with this content: skip -- reported as
 //     this file's registration when the node is at this file's own
-//     archive container path, otherwise as the server's existing node.
-//  3. Otherwise -- not found, or the server can't say -- register it now:
+//     archive container path, otherwise as the server's existing node,
+//     which counts only under a server-held location (serverHeld).
+//  3. Otherwise -- not found, not server-held, or the server can't say --
+//     register it now:
 //     verify the archive copy against that hash, apply RequireUnbuffered to
 //     both reads, then registerNode as for a fresh copy. Registering
 //     content the server already has is harmless: it drops an
@@ -809,21 +818,24 @@ func (e *Engine) confirmRegistered(ctx context.Context, fr FileResult, srcInfo o
 	containerPath, containerErr := ToContainerPath(e.Mappings, archivePath)
 
 	if res, found := e.serverHasLiveContent(ctx, fr.SourcePath, fastHash, size, fullHash, dedup); found {
-		fr.Skipped = true
-		if res.Trashed && !res.Found {
+		switch {
+		case res.Trashed && !res.Found:
+			fr.Skipped = true
 			fr.ExistingNodeUUID = res.NodeUUID
 			fr.SkipReason = trashedOnServerReason
 			fr.TrashedOnServer = true
 			return fr
-		}
-		if containerErr == nil && res.FilePath == containerPath {
+		case containerErr == nil && res.FilePath == containerPath:
+			fr.Skipped = true
 			fr.NodeUUID = res.NodeUUID
 			fr.SkipReason = fmt.Sprintf("%s; registered as node %s", alreadyIngestedReason, res.NodeUUID)
-		} else {
+			return fr
+		case e.serverHeld(ctx, res.FilePath, config.DefaultPreflightTimeoutSecs, dedup):
+			fr.Skipped = true
 			fr.ExistingNodeUUID = res.NodeUUID
 			fr.SkipReason = fmt.Sprintf("%s; server already has it as node %s", alreadyIngestedReason, res.NodeUUID)
+			return fr
 		}
-		return fr
 	}
 
 	archiveVerify, err := Verify(archivePath, fullHash, e.progressOptsPass(ctx, archivePath, ProgressPhaseVerifying, size, rt, 2)...)
@@ -946,6 +958,10 @@ type dedupState struct {
 	// straight to the full-hash lookup, which such a server does support;
 	// dedup keeps working.
 	fullOnly bool
+	// locations is the handshake's storageLocations for this pass, once
+	// locationsAsked (serverHeld).
+	locations      []branchdam.StorageLocation
+	locationsAsked bool
 }
 
 // noteError records what a failed check-content call says about the
@@ -1030,7 +1046,8 @@ func (e *Engine) contentCheckCall(ctx context.Context, defaultTimeoutSecs int) (
 //     answer for new media) ends the check; the full hash never leaves the
 //     agent.
 //  2. On possibleMatch, confirm with fullHash. A found node in a live
-//     state (ACTIVE or HIDDEN) is a duplicate: skip=true with the existing
+//     state (ACTIVE or HIDDEN) under a server-held location (serverHeld)
+//     is a duplicate: skip=true with the existing
 //     node's UUID and a human-readable reason. A full-hash answer of
 //     trashed=true (found=false: the only match is a trashed, unpurged
 //     node) is skip=true with trashed=true and the reason
@@ -1097,6 +1114,10 @@ func (e *Engine) checkContentDedup(ctx context.Context, srcPath string, wr Write
 	if ownContainerPath != "" && res.FilePath == ownContainerPath {
 		// The server already indexed the copy this run just wrote (e.g. a
 		// watcher on the archive): that is this file, not a duplicate.
+		return false, "", "", false
+	}
+	if !e.serverHeld(ctx, res.FilePath, defaultTimeoutSecs, dedup) {
+		slog.Info("ingest: the server's matching node is not in its archive -- keeping and registering this file", "source", srcPath, "node", res.NodeUUID, "path", res.FilePath)
 		return false, "", "", false
 	}
 	// Known window: check-content names one node per hash. If a server

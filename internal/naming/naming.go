@@ -1,9 +1,8 @@
 // Package naming is a byte-for-byte port of branchDAM's own
-// internal/naming/naming.go (pinned to branchDAM commit f152f38b,
-// "feat(graph): recognise editor suffixes like _panorama, _upscale, -Pano and -HDR in filename stem matching",
-// branchdam#1337). Nothing under branchdam's internal/ is importable
-// cross-module, so this is a copy of the stem/suffix algorithm, not the file
-// verbatim (comments trimmed/adapted for this repo). The server's splitBase
+// internal/naming/naming.go (pinned to branchDAM commit dbff3de2). Nothing
+// under branchdam's internal/ is importable cross-module, so this is a copy
+// of the stem/suffix algorithm, not the file verbatim (comments
+// trimmed/adapted for this repo). The server's splitBase
 // helper stays inline in Analyze, and SpaceIndexedBase/HasSpaceIndex serve
 // the server's edge resolver and are deliberately not ported here. Only Stem
 // is exported for M0's conformance contract; Analyze and Kind are carried
@@ -50,9 +49,31 @@ var indexSuffixRe = regexp.MustCompile(`(?i)(-\d{1,2}|\(\d+\)| \d{1,2})$`)
 // bare "pano.jpg" or "hdr.jpg" keeps its name.
 var roleSuffixRe = regexp.MustCompile(`(?i)(_edit(_\d+)?|-edit|_proxy|_v\d+| copy|_panorama|[_-]pano|_upscaled?|[_-]hdr|-enhanced(-(nr|sr|rd))?)$`)
 
-// Analyze normalizes fileName (strip the extension at the last '.',
-// lowercase, trim whitespace) and repeatedly strips one trailing
-// index-or-role marker at a time. When a filename strips markers of both
+// pixelRawBurstRe matches the marker a Google Pixel appends to a RAW+JPEG
+// pair: ".RAW-NN", optionally followed by ".COVER", ".ORIGINAL", ".MP" or
+// ".MP.COVER" ("PXL_x.RAW-01.COVER.jpg", "PXL_x.RAW-02.ORIGINAL.dng"). The
+// bare ".RAW-01" is what an uploaded copy is left with.
+var pixelRawBurstRe = regexp.MustCompile(`(?i)\.raw-\d{2}(\.(cover|original|mp(\.cover)?))?$`)
+
+// pixelPrefix is the name every Pixel capture starts with.
+const pixelPrefix = "pxl_"
+
+// pixelRawBurstStart returns the index where a Pixel RAW-burst marker starts
+// in base, or -1 when base is not a Pixel capture name carrying one.
+func pixelRawBurstStart(base string) int {
+	if len(base) < len(pixelPrefix) || !strings.EqualFold(base[:len(pixelPrefix)], pixelPrefix) {
+		return -1
+	}
+	match := pixelRawBurstRe.FindStringIndex(base)
+	if match == nil {
+		return -1
+	}
+	return match[0]
+}
+
+// Analyze normalizes fileName (strip the extension at the last '.', trim
+// whitespace, drop a Pixel RAW-burst marker, lowercase) and repeatedly
+// strips one trailing index-or-role marker at a time. When a filename strips markers of both
 // kinds ("photo-2_edit.jpg"), the returned SuffixKind is SuffixIndex: index
 // ambiguity dominates over role ambiguity, since index is the one that
 // changes resolver behavior in branchDAM's internal/graph.
@@ -61,7 +82,13 @@ func Analyze(fileName string) (string, SuffixKind) {
 	if i := strings.LastIndex(stem, "."); i > 0 {
 		stem = stem[:i]
 	}
-	stem = strings.ToLower(strings.TrimSpace(stem))
+	stem = strings.TrimSpace(stem)
+	// A Pixel's ".RAW-NN" marker names the file's role in a pair, not a
+	// duplicate index, so it is dropped without changing the suffix kind.
+	if i := pixelRawBurstStart(stem); i >= 0 {
+		stem = stem[:i]
+	}
+	stem = strings.ToLower(stem)
 
 	kind := SuffixNone
 	for {

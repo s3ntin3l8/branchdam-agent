@@ -72,6 +72,8 @@ func TestTier0PickerSelectsReadOnlyLocation(t *testing.T) {
 	src := strings.ReplaceAll(string(raw), "\r\n", "\n")
 	var b strings.Builder
 	b.WriteString(`
+const labelControl = () => {};
+const statusSpan = () => document.createElement("span");
 const document = { createElement(tag) {
   const el = { tag, children: [], dataset: {}, listeners: {},
     appendChild(c) { this.children.push(c); return c; },
@@ -263,6 +265,14 @@ assert.ok(held.includes("3 waiting for an unmetered connection"), held); // queu
 
 renderIngest({
   busy: false,
+  lastIngest: { startedAt: "2026-12-08T10:00:00Z", deferred: 2, deferredRedirected: 2, queued: 1, queuedRedirected: 1 },
+});
+assert.ok(ingestEl.innerHTML.includes("2 held (server redirects, correct server.baseUrl)"), ingestEl.innerHTML);
+assert.ok(ingestEl.innerHTML.includes("1 queued — server redirects, correct server.baseUrl to upload"), ingestEl.innerHTML);
+assert.ok(!ingestEl.innerHTML.includes("unmetered"), ingestEl.innerHTML);
+
+renderIngest({
+  busy: false,
   lastIngest: { startedAt: "2026-12-08T10:00:00Z", submitted: 0, skipped: 75, failed: 0, deferred: 2640, deferredUnreachable: 2640 },
 });
 assert.ok(ingestEl.innerHTML.includes("0 / 75 / 0 · 2,640 held (server unreachable) — import again"), ingestEl.innerHTML);
@@ -296,6 +306,8 @@ func TestOverviewIngestCardFullStatusAndSpeed(t *testing.T) {
 	src := strings.ReplaceAll(string(raw), "\r\n", "\n")
 	var b strings.Builder
 	b.WriteString(`
+const liveStatusSpan = () => makeEl("span");
+const restoreFocus = () => {};
 function makeEl(tag) {
   const el = {
     tagName: tag.toUpperCase(),
@@ -303,6 +315,7 @@ function makeEl(tag) {
     textContent: "",
     innerHTML: "",
     attrs: {},
+    dataset: {},
     children: [],
     listeners: {},
     appendChild(child) { this.children.push(child); return child; },
@@ -723,6 +736,8 @@ func TestWindowsRemovableDriveDetectionUI(t *testing.T) {
 	b.WriteString(`
 function makeEl(tag) {
   return {
+    setAttribute() {},
+    dataset: {},
     tagName: tag.toUpperCase(),
     id: "",
     className: "",
@@ -744,6 +759,8 @@ const getApp = () => null;
 const saveSetting = () => {};
 const setFieldStatus = () => {};
 let lastStatus = null;
+const labelControl = () => {};
+const statusSpan = () => makeEl("span");
 `)
 	for _, fn := range []string{"cardDetectionMain", "cardMountEmptyNote", "formatDetectedDrive", "renderDetectedDrives", "fieldNote", "renderFolderListField"} {
 		b.WriteString(extractJSFunction(t, src, fn))

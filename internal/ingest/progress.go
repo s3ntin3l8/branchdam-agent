@@ -344,8 +344,8 @@ type DrainOption func(*drainOptions)
 
 type drainOptions struct {
 	progress func(ProgressEvent)
-	// uploadCtx, when set, bounds the upload phase's streaming instead of
-	// the pass's own context (see WithUploadContext).
+	// uploadCtx, when set, bounds the archive copies and the upload phase's
+	// streaming instead of the pass's own context (see WithUploadContext).
 	uploadCtx context.Context //nolint:containedctx // an option carrying the caller's lifetime context, like http.Request
 	// uploadGate, when set, is asked before every queued upload whether the
 	// link is metered (see WithUploadGate).
@@ -362,12 +362,22 @@ type drainOptions struct {
 	// attempted.
 	holdFull           bool
 	holdFullLocationID int64
+	// onNamingTemplate is told the handshake's naming template (see
+	// WithOnNamingTemplate).
+	onNamingTemplate func(template string)
 }
 
-// WithUploadContext bounds Drain's upload phase with ctx instead of the
-// pass's context. A pass context carries the caller's per-pass deadline (the
+// WithOnNamingTemplate makes Drain report the naming template of its
+// handshake to fn, right after the handshake succeeds and so ahead of the
+// pass's long phases. An empty string means the server sent none.
+func WithOnNamingTemplate(fn func(template string)) DrainOption {
+	return func(o *drainOptions) { o.onNamingTemplate = fn }
+}
+
+// WithUploadContext bounds Drain's archive copies and upload phase with ctx
+// instead of the pass's context. A pass context carries the caller's per-pass deadline (the
 // tray's is two minutes), which suits the quick phases but would cancel and
-// forever retry any upload longer than that; ctx is meant to be the
+// forever retry any copy or upload longer than that; ctx is meant to be the
 // caller's own lifetime (the tray's shutdown). A single upload is still
 // bounded by the client's idle-stall and response-header timeouts.
 func WithUploadContext(ctx context.Context) DrainOption {

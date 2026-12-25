@@ -713,13 +713,13 @@ func TestRunIngestInPlaceUploadsWithoutLocalCopy(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"ok": true, "serverVersion": "0.12.0", "serverTimeUnix": 1756470000, "namingTemplate": "{yyyy}/{original_name}"}`))
 	})
-	mux.HandleFunc("/api/v1/agent/upload", func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("/api/v1/agent/upload", func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		uploads++
 		mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusCreated)
-		_, _ = w.Write([]byte(`{"nodeUuid": "n1", "status": "UPLOADED", "bytesWritten": 12, "relativePath": "2026/PXL_0001.jpg"}`))
+		_, _ = fmt.Fprintf(w, `{"nodeUuid": "n1", "status": "UPLOADED", "bytesWritten": 12, "blake3Hash": %q, "relativePath": "2026/PXL_0001.jpg"}`, r.Header.Get("X-Blake3-Hash"))
 	})
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
@@ -756,5 +756,31 @@ func TestPrintInPlaceReport(t *testing.T) {
 	}
 	if strings.Contains(out, "safe to eject") {
 		t.Errorf("an in-place report never says safe to eject:\n%s", out)
+	}
+}
+
+func TestIngestContextLimit(t *testing.T) {
+	ctx, cancel := ingestContext(0)
+	defer cancel()
+	if _, ok := ctx.Deadline(); ok {
+		t.Error("ingestContext(0) has a deadline, want no limit")
+	}
+
+	limited, cancelLimited := ingestContext(time.Nanosecond)
+	defer cancelLimited()
+	<-limited.Done()
+
+	var buf bytes.Buffer
+	reportIngestTimeout(&buf, limited, time.Nanosecond)
+	if !strings.Contains(buf.String(), "-timeout limit of 1ns expired") {
+		t.Errorf("expired limit message = %q, want it to name -timeout", buf.String())
+	}
+
+	buf.Reset()
+	reportIngestTimeout(&buf, ctx, 0)
+	cancel()
+	reportIngestTimeout(&buf, ctx, 0)
+	if buf.Len() != 0 {
+		t.Errorf("message without an expired limit: %q", buf.String())
 	}
 }

@@ -297,7 +297,7 @@ func TestImportReporterOfflineModeSendsNothing(t *testing.T) {
 	r := NewRunner(ing, []string{"/media"}, "/tmp/local")
 	ing.r = r
 	r.SetImportReporter(client)
-	r.SetArchiveProber(func(context.Context, string) bool { return false })
+	r.SetArchiveProber(func(context.Context, string) (bool, ingest.HoldReason) { return false, "" })
 	r.SetQueueDeps(&fakeQueueReader{}, nil, nil)
 
 	sum := r.TriggerIngest(context.Background(), "/media/card-offline")
@@ -414,7 +414,7 @@ func TestImportReporterRealEngineEndToEnd(t *testing.T) {
 
 	r := NewRunner(e, []string{dir}, localRoot)
 	r.SetImportReporter(client)
-	r.SetArchiveProber(func(context.Context, string) bool { return true })
+	r.SetArchiveProber(func(context.Context, string) (bool, ingest.HoldReason) { return true, "" })
 	r.setImportReportTiming(10*time.Millisecond, 2*time.Second)
 
 	sum := r.TriggerIngest(context.Background(), card)
@@ -443,7 +443,7 @@ func TestImportReporterUnreachableUploadModeSendsNothing(t *testing.T) {
 	r := NewRunner(ing, []string{"/media"}, "/tmp/local")
 	ing.r = r
 	r.SetImportReporter(client)
-	r.SetArchiveProber(func(context.Context, string) bool { return false })
+	r.SetArchiveProber(func(context.Context, string) (bool, ingest.HoldReason) { return false, "" })
 	r.SetUploadMode(true)
 
 	r.TriggerIngest(context.Background(), "/media/card-unreachable")

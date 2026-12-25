@@ -20,12 +20,14 @@ import (
 	"errors"
 	"fmt"
 	"image/color"
+	"log/slog"
 	"os"
 	"runtime"
 	"time"
 
 	"fyne.io/systray"
 
+	"github.com/s3ntin3l8/branchdam-agent/internal/editinbox"
 	"github.com/s3ntin3l8/branchdam-agent/internal/uiproc"
 )
 
@@ -185,6 +187,17 @@ func Run(
 			}
 		}()
 
+		// Shown only while ingest.editInboxFolder is set.
+		inboxItem := systray.AddMenuItem("Edit inbox", "Open the server's inbox page")
+		inboxItem.Hide()
+		go func() {
+			for range inboxItem.ClickedCh {
+				if err := r.OpenInboxPage(); err != nil {
+					slog.Warn("tray: open inbox page", "err", err)
+				}
+			}
+		}()
+
 		sm := newSettingsMenu(settings, menuActionCh)
 		restartNowItem := sm.parent.AddSubMenuItem("Restart now", "Apply a change that needs a restart (status address)")
 		restartNowItem.Hide()
@@ -247,15 +260,12 @@ func Run(
 			// Watch dirs can change out from under this menu now that
 			// Reconfigure exists (issue #31's settings menu) -- re-render
 			// on every tick rather than only at startup.
-			if st.ConfigIncomplete {
-				watchItem.SetTitle("Watch directories: not configured")
-				ingestNow.Disable()
-			} else if len(st.WatchDirs) == 0 {
-				watchItem.SetTitle("Watch directories: none configured")
-				ingestNow.Disable()
-			} else {
-				watchItem.SetTitle(fmt.Sprintf("Watching %d director%s", len(st.WatchDirs), plural(len(st.WatchDirs))))
+			watchTitle, canIngest := watchMenuState(st.ConfigIncomplete, len(st.WatchDirs), removableDriveDetection)
+			watchItem.SetTitle(watchTitle)
+			if canIngest {
 				ingestNow.Enable()
+			} else {
+				ingestNow.Disable()
 			}
 
 			qs := st.QueueStatus
@@ -277,6 +287,13 @@ func Run(
 				pruneNow.Enable()
 			} else {
 				pruneNow.Disable()
+			}
+
+			if st.EditInbox.Enabled {
+				inboxItem.SetTitle(editInboxMenuTitle(st.EditInbox))
+				inboxItem.Show()
+			} else {
+				inboxItem.Hide()
 			}
 
 			if r.ResortAvailable() {
@@ -850,13 +867,6 @@ func summarize(st Status) string {
 		time.Since(li.StartedAt).Round(time.Second), li.Submitted, queued, trashed, li.Skipped, li.Failed, ingestHeldClause(*li))
 }
 
-func plural(n int) string {
-	if n == 1 {
-		return "y"
-	}
-	return "ies"
-}
-
 // uiBinaryName is cmd/branchdam-agent-ui's built binary's platform-specific
 // basename, both halves imported from internal/appbundle rather than
 // re-spelled as literals here -- appbundle is a lightweight, pure-Go leaf
@@ -909,4 +919,18 @@ func launchUIBinary() error {
 // clear error instead of silently doing nothing.
 func resolveUIBinaryPath(execPath string) (string, error) {
 	return uiproc.ResolveUIBinaryPath(execPath)
+}
+
+// editInboxMenuTitle is the tray menu's edit inbox line.
+func editInboxMenuTitle(s editinbox.Status) string {
+	switch {
+	case len(s.Held) == 1:
+		h := s.Held[0]
+		return fmt.Sprintf("Edit inbox: %s held (%s) — open inbox page", h.FileName, h.Reason)
+	case len(s.Held) > 1:
+		return fmt.Sprintf("Edit inbox: %d files held — open inbox page", len(s.Held))
+	case s.Message != "":
+		return s.Message
+	}
+	return fmt.Sprintf("Edit inbox: %d waiting — open inbox page", s.Waiting)
 }

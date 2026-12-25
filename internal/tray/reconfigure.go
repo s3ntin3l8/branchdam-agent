@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"time"
 
 	"github.com/s3ntin3l8/branchdam-agent/internal/ingest"
 )
@@ -21,27 +22,75 @@ func (r *Runner) ReconfigureDetector(ctx context.Context, roots []string) {
 	if ctx != nil {
 		r.detectorBaseCtx = ctx
 	}
+	r.stopDetectorLocked()
+	r.mu.Lock()
+	r.watchDirs = append([]string(nil), roots...)
+	r.mu.Unlock()
+	r.startDetectorLocked()
+}
+
+// restartDetector finishes the restart a Reconfigure began by cancelling
+// the detector under the gate (cancelDetectorIfOutdated). It runs after
+// the gate is released, so it never cancels a live detector: a later
+// apply's restart may already have replaced the cancelled one, and a
+// detection-triggered ingest may be copying on the replacement.
+func (r *Runner) restartDetector() {
+	r.detectorMu.Lock()
+	defer r.detectorMu.Unlock()
+
+	r.mu.Lock()
+	live := r.detectorLive.ctx
+	r.mu.Unlock()
+	if live != nil && live.Err() == nil {
+		return
+	}
+	r.stopDetectorLocked()
+	r.startDetectorLocked()
+}
+
+// cancelDetectorIfOutdated cancels the running detector when the roots
+// changed or its settings are stale, and reports whether a restart is due.
+// Called with gate and mu held: no detection-triggered ingest can be
+// copying, and one that takes the gate next sees its context cancelled.
+// It must not take detectorMu, whose holders wait for the detector
+// goroutine, which may itself be waiting for the gate.
+func (r *Runner) cancelDetectorIfOutdated(rootsChanged bool) (restart bool) {
+	live := r.detectorLive
+	want := r.detectorInterval
+	if want <= 0 {
+		want = ingest.DefaultPollInterval
+	}
+	stale := live.cancel != nil &&
+		(live.interval != want ||
+			live.requireDCIM != r.detectorRequireDCIM ||
+			live.settle != r.detectorSettle)
+	if !rootsChanged && !stale {
+		return false
+	}
+	if live.cancel != nil {
+		live.cancel()
+	}
+	return true
+}
+
+// startDetectorLocked starts a detector over r.watchDirs. Called with
+// detectorMu held and no detector running.
+func (r *Runner) startDetectorLocked() {
 	baseCtx := r.detectorBaseCtx
 	if baseCtx == nil {
 		baseCtx = context.Background()
 	}
 
-	if r.detectorCancel != nil {
-		r.detectorCancel()
-		if r.detectorDone != nil {
-			<-r.detectorDone
-		}
-		r.detectorCancel = nil
-		r.detectorDone = nil
-	}
-
+	// The roots are read and the cancel published in one mu section, so a
+	// Reconfigure applied concurrently either is picked up here or cancels
+	// this detector.
 	r.mu.Lock()
-	r.watchDirs = append([]string(nil), roots...)
+	defer r.mu.Unlock()
+	roots := r.watchDirs
 	interval := r.detectorInterval
 	if interval <= 0 {
 		interval = ingest.DefaultPollInterval
 	}
-	r.mu.Unlock()
 
 	// No roots stops the detector -- except where removable drives are
 	// detected on their own (Windows), which needs no cardRoots at all.
@@ -57,22 +106,21 @@ func (r *Runner) ReconfigureDetector(ctx context.Context, roots []string) {
 
 	dctx, cancel := context.WithCancel(baseCtx)
 	r.detectorCancel = cancel
-	r.detectorRunningInterval = interval
-	r.detectorRunningRequireDCIM = requireDCIM
-	r.detectorRunningSettle = settleWait
+	r.detectorLive = detectorRun{
+		ctx: dctx, cancel: cancel,
+		interval: interval, requireDCIM: requireDCIM, settle: settleWait,
+	}
 	done := make(chan struct{})
 	r.detectorDone = done
 	detectorRoots := append([]string(nil), roots...)
-	r.mu.Lock()
 	known := make([]string, 0, len(r.detectedVolumes))
 	for v := range r.detectedVolumes {
 		known = append(known, v)
 	}
-	r.mu.Unlock()
 	if listFn == nil {
 		listFn = func() ([]string, error) {
 			r.mu.Lock()
-			destRoots := []string{r.archiveRoot, r.scratchDir}
+			destRoots := []string{r.archiveRoot, r.scratchDir, r.inbox.dir}
 			r.mu.Unlock()
 			kept, _ := selectCardVolumes(detectorRoots, requireDCIM, destRoots...)
 			return kept, nil
@@ -135,29 +183,16 @@ func (r *Runner) ReconfigureDetector(ctx context.Context, roots []string) {
 	}()
 }
 
-// detectorStale reports whether a detector is running with a poll
-// interval, DCIM requirement, or settle wait other than the one
-// SetDetectorInterval / SetDetectorRequireDCIM / SetDetectorSettle last
-// set.
-func (r *Runner) detectorStale() bool {
-	r.detectorMu.Lock()
-	defer r.detectorMu.Unlock()
-	want := r.detectorInterval
-	if want <= 0 {
-		want = ingest.DefaultPollInterval
-	}
-	return r.detectorCancel != nil &&
-		(r.detectorRunningInterval != want ||
-			r.detectorRunningRequireDCIM != r.detectorRequireDCIM ||
-			r.detectorRunningSettle != r.detectorSettle)
-}
-
 // StopDetector cancels any running Detector.Watch goroutine and waits for it
 // to exit.
 func (r *Runner) StopDetector() {
 	r.detectorMu.Lock()
 	defer r.detectorMu.Unlock()
+	r.stopDetectorLocked()
+}
 
+// stopDetectorLocked is StopDetector with detectorMu held.
+func (r *Runner) stopDetectorLocked() {
 	if r.detectorCancel != nil {
 		r.detectorCancel()
 		if r.detectorDone != nil {
@@ -166,6 +201,19 @@ func (r *Runner) StopDetector() {
 		r.detectorCancel = nil
 		r.detectorDone = nil
 	}
+	r.mu.Lock()
+	r.detectorLive = detectorRun{}
+	r.mu.Unlock()
+}
+
+// detectorRun is the running detector as a Reconfigure holding the gate
+// sees it (Runner.detectorLive, guarded by mu).
+type detectorRun struct {
+	ctx         context.Context
+	cancel      context.CancelFunc
+	interval    time.Duration
+	requireDCIM bool
+	settle      time.Duration
 }
 
 // Reconfigure swaps in a freshly built Ingester plus the watch/scratch
@@ -196,12 +244,13 @@ func (r *Runner) StopDetector() {
 // polls at an interval or DCIM requirement other than SetDetectorInterval's
 // / SetDetectorRequireDCIM's latest (a reload that changed
 // ingest.pollIntervalSecs or ingest.requireDCIM), the detector is
-// restarted (ReconfigureDetector, issue #78) AFTER releasing gate, so
-// waiting on the previous detector goroutine to exit cannot deadlock
-// against an in-flight TriggerIngest call. Because the restart rides the
-// applied Reconfigure, it never happens while an ingest holds the gate:
-// restarting cancels the detector's context, which a detection-triggered
-// ingest runs on.
+// restarted (issue #78). Restarting cancels the detector's context, which
+// a detection-triggered ingest runs on, so the old detector is cancelled
+// while the gate is still held: no ingest is copying then, and a detection
+// that takes the gate afterwards starts none and is offered again by the
+// new detector. Waiting for the old goroutine and starting the new one
+// happen AFTER releasing gate, so that wait cannot deadlock against a
+// detection waiting for the gate.
 //
 // One field is deliberately NOT reconfigurable this way and is the
 // caller's responsibility to treat as restart-required instead:
@@ -273,8 +322,8 @@ func (r *Runner) ReconfigurePending() bool {
 }
 
 // applyPendingReconfigAndUnlock applies the newest pending Reconfigure
-// call, if any. Called with gate held; releases it before restarting the
-// detector.
+// call, if any. Called with gate held; cancels an outdated detector, then
+// releases the gate before restarting it.
 func (r *Runner) applyPendingReconfigAndUnlock() {
 	r.reconfigMu.Lock()
 	p := r.reconfigPending
@@ -303,6 +352,7 @@ func (r *Runner) applyPendingReconfigAndUnlock() {
 	if rootsChanged {
 		r.watchDirs = p.watchDirs
 	}
+	restart := r.cancelDetectorIfOutdated(rootsChanged)
 	r.mu.Unlock()
 
 	if c, ok := old.(ingesterCloser); ok && old != p.ingester {
@@ -314,8 +364,8 @@ func (r *Runner) applyPendingReconfigAndUnlock() {
 	r.reconfigApplying = false
 	r.reconfigMu.Unlock()
 
-	if rootsChanged || r.detectorStale() {
-		r.ReconfigureDetector(r.BaseContext(), p.watchDirs)
+	if restart {
+		r.restartDetector()
 	}
 }
 

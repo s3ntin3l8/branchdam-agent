@@ -175,9 +175,9 @@ func (e *Engine) IngestCardOffline(ctx context.Context, cardRoot string) (Offlin
 	stemSuffix := make(map[string]string)
 	frames := make(frameSets)
 	var result OfflineCardResult
-	err := walkCard(ctx, cardRoot, e.Ingest.AllowedExtensions, func(path string, master *cardMaster, _, duplicate bool) *cardMaster {
+	err := walkCard(ctx, cardRoot, e.Ingest.AllowedExtensions, func(path string, master *cardMaster, byName, duplicate bool) *cardMaster {
 		rt.startFile(path, 2)
-		fr, self := e.ingestFileOffline(ctx, path, master, stemSuffix, frames, &dedup, archiveReachable, rt)
+		fr, self := e.ingestFileOffline(ctx, path, master, byName, stemSuffix, frames, &dedup, archiveReachable, rt)
 		// Classify via Outcome() so live RunProgress matches the CLI report
 		// and tray summary (freshly queued sidecars are OfflineOutcomeSkipped,
 		// and resumed files are OfflineOutcomeResumed).
@@ -267,8 +267,8 @@ func (e *Engine) IngestCardOffline(ctx context.Context, cardRoot string) (Offlin
 // EVENT_NODE_CREATED, no rebase -- only the local write and the archive-copy
 // queue row, mirroring IngestCard's sidecar handling.
 //
-// master and self are as in ingestFile.
-func (e *Engine) ingestFileOffline(ctx context.Context, srcPath string, master *cardMaster, stemSuffix map[string]string, frames frameSets, dedup *dedupState, archiveReachable bool, rt *runTracker) (fr OfflineFileResult, self *cardMaster) {
+// master, byName and self are as in ingestFile.
+func (e *Engine) ingestFileOffline(ctx context.Context, srcPath string, master *cardMaster, byName bool, stemSuffix map[string]string, frames frameSets, dedup *dedupState, archiveReachable bool, rt *runTracker) (fr OfflineFileResult, self *cardMaster) {
 	fr = OfflineFileResult{SourcePath: srcPath}
 
 	ext := cardFileExt(srcPath)
@@ -306,6 +306,9 @@ func (e *Engine) ingestFileOffline(ctx context.Context, srcPath string, master *
 					}
 					return vars
 				}}
+				if rel, err := filepath.Rel(e.Ingest.LocalEditRoot, existing.LocalPath); err == nil && filepath.IsLocal(rel) {
+					self.relPath = rel
+				}
 			}
 			fr.Skipped = fr.IsSidecar
 			if fr.IsSidecar {
@@ -336,6 +339,11 @@ func (e *Engine) ingestFileOffline(ctx context.Context, srcPath string, master *
 		self = &cardMaster{vars: vars}
 	}
 
+	// A sidecar with a resolved master takes its name from that master and
+	// stays out of the stem's suffix memory.
+	if fr.IsSidecar && vars.nameAfterMaster(master, byName) {
+		stemSuffix = nil
+	}
 	stem, _ := splitBase(vars.OriginalName)
 	stemKey := filepath.Join(filepath.Dir(srcPath), stem)
 	knownSuffix := ""
@@ -355,6 +363,7 @@ func (e *Engine) ingestFileOffline(ctx context.Context, srcPath string, master *
 	relPath := resolution.RelPath
 	if self != nil {
 		self.vars.destinationDir = filepath.Dir(relPath)
+		self.relPath = relPath
 	}
 	archivePath := filepath.Join(e.Ingest.ArchiveRoot, relPath)
 	localPath := filepath.Join(e.Ingest.LocalEditRoot, relPath)
@@ -385,7 +394,7 @@ func (e *Engine) ingestFileOffline(ctx context.Context, srcPath string, master *
 	// Once rowInserted is true the temp is deliberately kept on a failed
 	// rename: the row claims it, and a re-run completes the move.
 	placeLocal := func() bool {
-		if err := renameNoClobber(tmpLocal, localPath); err != nil {
+		if err := placeLocalTemp(tmpLocal, localPath); err != nil {
 			// For queued copies the defer keeps the temp so a re-run can
 			// retry the rename (completeResumedLocalCopy).
 			fr.Err = fmt.Errorf("move local copy into place: %w", err)
@@ -474,6 +483,7 @@ func (e *Engine) ingestFileOffline(ctx context.Context, srcPath string, master *
 			}
 			if self != nil {
 				self.vars.destinationDir = filepath.Dir(candidate.RelPath)
+				self.relPath = candidate.RelPath
 			}
 			reused = true
 			break
@@ -839,7 +849,7 @@ func (e *Engine) completeResumedLocalCopy(ctx context.Context, srcPath string, s
 	tmp := localTempName(rec.LocalPath)
 	if info, err := os.Stat(tmp); err == nil && info.Mode().IsRegular() && info.Size() == rec.SizeBytes {
 		if vr, verr := Verify(tmp, rec.FullHash, WithContext(ctx)); verr == nil && vr.Verified && e.verifyMethodAllowed(vr.Method) {
-			return renameNoClobber(tmp, rec.LocalPath)
+			return placeLocalTemp(tmp, rec.LocalPath)
 		}
 	}
 	_ = os.Remove(tmp) // the agent's own temp name: missing, short or corrupt
@@ -847,7 +857,7 @@ func (e *Engine) completeResumedLocalCopy(ctx context.Context, srcPath string, s
 	if _, err := e.recopyFromCard(ctx, srcPath, srcInfo, rec, rec.LocalPath); err != nil {
 		return err
 	}
-	return renameNoClobber(tmp, rec.LocalPath)
+	return placeLocalTemp(tmp, rec.LocalPath)
 }
 
 // recopyFromCard copies the card file again to localPath's temp name and

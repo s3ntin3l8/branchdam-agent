@@ -28,13 +28,14 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	_ "modernc.org/sqlite" // registers the "sqlite" database/sql driver
+	"modernc.org/sqlite" // also registers the "sqlite" database/sql driver
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 // currentSchemaVersion is the latest schema version Open/migrate must bring
 // a queue.db to. Bump this and add a migration entry to the migrations
 // slice whenever the schema changes in a backward-incompatible way.
-const currentSchemaVersion = 7
+const currentSchemaVersion = 9
 
 // Status values for the three independent per-step columns.
 const (
@@ -339,10 +340,32 @@ func OpenReadOnly(path string) (*Store, error) {
 func (s *Store) init() error {
 	// Ping opens the first connection, which is where the driver runs the
 	// _pragma list -- surfacing a bad path or a pragma failure here.
-	if err := s.db.Ping(); err != nil {
+	if err := s.pingRetryingBusy(openBusyWait); err != nil {
 		return err
 	}
 	return s.migrate()
+}
+
+// openBusyWait is how long Open keeps retrying a busy first connection,
+// matching busy_timeout.
+const openBusyWait = 5 * time.Second
+
+// pingRetryingBusy pings until it succeeds, fails for a reason other than
+// SQLITE_BUSY, or wait has passed. busy_timeout does not cover switching a
+// file into WAL mode: when two processes open a new queue.db at once, SQLite
+// answers one of them SQLITE_BUSY without calling the busy handler.
+// database/sql discards the failed connection, so each Ping opens a new one
+// and runs the pragmas again.
+func (s *Store) pingRetryingBusy(wait time.Duration) error {
+	deadline := time.Now().Add(wait)
+	for {
+		err := s.db.Ping()
+		var se *sqlite.Error
+		if err == nil || !errors.As(err, &se) || se.Code()&0xff != sqlite3.SQLITE_BUSY || time.Now().After(deadline) {
+			return err
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 }
 
 // Close closes the underlying database.
@@ -758,11 +781,26 @@ func (s *Store) MarkUploadFailed(ctx context.Context, nodeUUID, errMsg string) e
 // reconcile can both finish the same row, and only the first may record it
 // (the second must leave the local copy alone).
 func (s *Store) MarkUploadDone(ctx context.Context, nodeUUID, serverNodeUUID, serverRelativePath, localPath string) (bool, error) {
+	return s.markUploadDone(ctx, nodeUUID, serverNodeUUID, serverRelativePath, localPath, "")
+}
+
+// MarkUploadDoneMoving is MarkUploadDone for a copy the caller moves from
+// from to localPath afterwards: the same UPDATE marks the row
+// LocalCopyMoving, so it is never reportable while it names a path the file
+// has not reached. Call FinishLocalMove once the move is settled.
+func (s *Store) MarkUploadDoneMoving(ctx context.Context, nodeUUID, serverNodeUUID, serverRelativePath, localPath, from string) (bool, error) {
+	return s.markUploadDone(ctx, nodeUUID, serverNodeUUID, serverRelativePath, localPath, from)
+}
+
+func (s *Store) markUploadDone(ctx context.Context, nodeUUID, serverNodeUUID, serverRelativePath, localPath, from string) (bool, error) {
 	res, err := s.db.ExecContext(ctx,
 		`UPDATE queue_nodes SET upload_status = ?, server_node_uuid = ?, server_relative_path = ?, local_path = ?, upload_last_error = '',
-	upload_resume_url = ''
+	upload_resume_url = '',
+	local_copy_state = CASE WHEN ? <> '' AND local_copy_state = '' THEN ? ELSE local_copy_state END,
+	local_copy_alt_path = CASE WHEN ? <> '' AND local_copy_state = '' THEN ? ELSE local_copy_alt_path END
 WHERE node_uuid = ? AND upload_status IN (?, ?, ?)`,
-		StatusDone, serverNodeUUID, serverRelativePath, localPath, nodeUUID, StatusPending, StatusFailed, StatusTrashedOnServer)
+		StatusDone, serverNodeUUID, serverRelativePath, localPath, from, LocalCopyMoving, from, from,
+		nodeUUID, StatusPending, StatusFailed, StatusTrashedOnServer)
 	if err != nil {
 		return false, fmt.Errorf("queue: mark upload done for %s: %w", nodeUUID, err)
 	}
@@ -1045,7 +1083,9 @@ func (s *Store) CollectGarbageIfDue(ctx context.Context, now time.Time) (int, er
 //   - it is not a deletion still to be reported: a reportable row (see
 //     reportableSQL) whose local_copy_state is empty or DELETED is kept
 //     until the local-delete sweep reports it (REPORTED) or prune marks it
-//     AGENT_REMOVED, so GC can never swallow a deletion before it is sent.
+//     AGENT_REMOVED, so GC can never swallow a deletion before it is sent;
+//   - it is not MOVING: its local_path may name a file the move has not
+//     reached yet, and reconciliation still has to decide where the copy is.
 //
 // Candidates are listed first and the connection released before any stat
 // (the pool has one connection), and each DELETE re-checks the
@@ -1058,7 +1098,7 @@ func (s *Store) CollectGarbage(ctx context.Context, now time.Time, retention tim
 	// master's row remembers.
 	finishedOld := `(` + terminalSQL + `) AND NOT ` + failedSQL + ` AND created_at_unix < ?` +
 		` AND node_uuid NOT IN (SELECT master_node_uuid FROM queue_nodes WHERE master_node_uuid <> '' AND upload_status IN ('PENDING', 'FAILED'))` +
-		` AND local_copy_state <> '` + LocalCopyDeleted + `'` +
+		` AND local_copy_state NOT IN ('` + LocalCopyDeleted + `', '` + LocalCopyMoving + `')` +
 		// A reportable row whose copy absence was not yet noted is a
 		// deletion nobody has detected or reported: keep it until the
 		// sweep marks it (or prune marks AGENT_REMOVED).

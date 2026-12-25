@@ -180,3 +180,58 @@ func TestPairDerivativesCustomSuffix(t *testing.T) {
 		t.Fatalf("expected exactly 1 pair with suffix _hdr, got %+v", pairs)
 	}
 }
+
+func TestPairDerivativesFolders(t *testing.T) {
+	in := func(dir, id, fileName, camera string, captureTime int64) CatalogImage {
+		img := mounted(id, fileName, camera, captureTime)
+		img.DirPath = dir
+		return img
+	}
+	edit := in("Trip2026", "edit", "IMG_1767_upscale.jpg", "iPhone 17 Pro", 200)
+	otherVolume := in("Trip2026", "src", "IMG_1767.JPG", "", 0)
+	otherVolume.VolumeMount = "/Volumes/Old"
+
+	cases := []struct {
+		name       string
+		sources    []CatalogImage
+		wantSource string // empty: no pair
+		wantReason AmbiguityReason
+	}{
+		{"other folder, no EXIF agreement",
+			[]CatalogImage{in("Trip2019", "src", "IMG_1767.JPG", "iPhone 8", 100)}, "", ReasonUncorroborated},
+		{"other folder, EXIF missing",
+			[]CatalogImage{in("Trip2019", "src", "IMG_1767.JPG", "", 0)}, "", ReasonUncorroborated},
+		{"same path on another volume",
+			[]CatalogImage{otherVolume}, "", ReasonUncorroborated},
+		{"other folder, camera agrees",
+			[]CatalogImage{in("Trip2019", "src", "IMG_1767.JPG", "iPhone 17 Pro", 100)}, "src", 0},
+		{"other folder, capture time agrees",
+			[]CatalogImage{in("Trip2019", "src", "IMG_1767.JPG", "", 200)}, "src", 0},
+		{"same folder, no EXIF agreement",
+			[]CatalogImage{in("Trip2026", "src", "IMG_1767.JPG", "", 0)}, "src", 0},
+		{"same folder preferred over another",
+			[]CatalogImage{
+				in("Trip2019", "old", "IMG_1767.JPG", "iPhone 17 Pro", 200),
+				in("Trip2026", "src", "IMG_1767.HEIC", "", 0),
+			}, "src", 0},
+		{"two in the same folder",
+			[]CatalogImage{
+				in("Trip2026", "a", "IMG_1767.JPG", "", 0),
+				in("Trip2026", "b", "IMG_1767.HEIC", "", 0),
+			}, "", ReasonAmbiguous},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			pairs, amb := PairDerivatives(append(tc.sources, edit), DefaultDerivativeSuffixes)
+			if tc.wantSource == "" {
+				if len(pairs) != 0 || len(amb) != 1 || amb[0].Reason != tc.wantReason {
+					t.Fatalf("pairs = %+v, amb = %+v, want one ambiguity with reason %d", pairs, amb, tc.wantReason)
+				}
+				return
+			}
+			if len(amb) != 0 || len(pairs) != 1 || pairs[0].SourceRowID != tc.wantSource {
+				t.Fatalf("pairs = %+v, amb = %+v, want source %q", pairs, amb, tc.wantSource)
+			}
+		})
+	}
+}

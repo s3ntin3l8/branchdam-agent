@@ -41,7 +41,7 @@ func TestIsTransportError(t *testing.T) {
 		{"404", &HTTPError{StatusCode: 404}, false},
 		{"429", &HTTPError{StatusCode: 429}, false},
 		{"500", &HTTPError{StatusCode: 500}, false},
-		{"503 with a fatal code", &HTTPError{StatusCode: 503, Body: `{"code":"NODE_NOT_OWNER","status":503}`}, false},
+		{"503 with a fatal code", &HTTPError{StatusCode: 503, Body: `{"code":"NOT_NODE_OWNER","status":503}`}, false},
 		{"local file errno", fmt.Errorf("open local copy: %w", &fs.PathError{Op: "open", Path: "x", Err: syscall.EACCES}), false},
 		{"net op error", &net.OpError{Op: "read", Net: "tcp", Err: syscall.ETIMEDOUT}, true},
 		{"plain agent error", errors.New("server stored BLAKE3 x, local copy is y"), false},

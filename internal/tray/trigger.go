@@ -94,7 +94,21 @@ func (r *Runner) triggerIngest(ctx context.Context, cardPath string, isDetection
 
 		if gate != nil {
 			proceed, err := gate.Confirm(ctx, cardPath, volumeName(cardPath))
+			// A detector restart killed the prompt, whether the gate
+			// reports that as an error or a decline: no answer.
+			if ctx.Err() != nil && (err != nil || !proceed) {
+				r.forgetDetected(cardPath)
+				return IngestSummary{CardPath: cardPath, Err: ctx.Err()}
+			}
+			// The prompt failed or timed out: the card is not offered
+			// again until it is re-inserted, so say it was not imported.
 			if err != nil {
+				r.mu.Lock()
+				notifier := r.notifier
+				r.mu.Unlock()
+				if notifier != nil {
+					notifier("branchDAM Agent", promptUnansweredNotice(volumeName(cardPath)))
+				}
 				return IngestSummary{CardPath: cardPath, Err: err}
 			}
 			if !proceed {
@@ -120,6 +134,14 @@ func (r *Runner) triggerIngest(ctx context.Context, cardPath string, isDetection
 	}
 	defer r.unlockGate()
 
+	// The detector was restarted before this detection's ingest began (a
+	// queued card of the same batch, or a wait for the gate): nothing was
+	// read, so the next detector must offer the card again.
+	if isDetection && ctx.Err() != nil {
+		r.forgetDetected(cardPath)
+		return IngestSummary{CardPath: cardPath, Err: ctx.Err()}
+	}
+
 	r.mu.Lock()
 	prober := r.archiveProber
 	archiveRoot := r.archiveRoot
@@ -138,7 +160,10 @@ func (r *Runner) triggerIngest(ctx context.Context, cardPath string, isDetection
 	}
 
 	summary := IngestSummary{CardPath: cardPath, InPlace: inPlace}
-	reachable := prober == nil || prober(ctx, archiveRoot)
+	reachable, probeHold := true, ingest.HoldReason("")
+	if prober != nil {
+		reachable, probeHold = prober(ctx, archiveRoot)
+	}
 	if !reachable && !uploadMode && !hasQueue {
 		summary.StartedAt = time.Now()
 		summary.Elapsed = 0
@@ -213,8 +238,11 @@ func (r *Runner) triggerIngest(ctx context.Context, cardPath string, isDetection
 		if !reachable {
 			// Upload mode with the server unreachable: hold every upload
 			// back from the start rather than let each one time out.
-			slog.Info("tray: server unreachable, ingesting with uploads queued", "path", agentlog.Sanitize(cardPath))
-			cardCtx = ingest.WithUploadHold(ingestCtx, ingest.HoldUnreachable)
+			if probeHold == "" {
+				probeHold = ingest.HoldUnreachable
+			}
+			slog.Info("tray: server unusable, ingesting with uploads queued", "reason", string(probeHold), "path", agentlog.Sanitize(cardPath))
+			cardCtx = ingest.WithUploadHold(ingestCtx, probeHold)
 		}
 		result, err := ingester.IngestCard(cardCtx, cardPath)
 		summary.Elapsed = time.Since(summary.StartedAt)
@@ -239,6 +267,8 @@ func (r *Runner) triggerIngest(ctx context.Context, cardPath string, isDetection
 				switch f.HoldReason {
 				case ingest.HoldUnreachable:
 					summary.QueuedUnreachable++
+				case ingest.HoldRedirected:
+					summary.QueuedRedirected++
 				case ingest.HoldStorageFull:
 					summary.QueuedStorageFull++
 					summary.StorageFull = true
@@ -248,6 +278,8 @@ func (r *Runner) triggerIngest(ctx context.Context, cardPath string, isDetection
 				switch f.HoldReason {
 				case ingest.HoldUnreachable:
 					summary.DeferredUnreachable++
+				case ingest.HoldRedirected:
+					summary.DeferredRedirected++
 				case ingest.HoldStorageFull:
 					summary.DeferredStorageFull++
 					summary.StorageFull = true
@@ -299,12 +331,21 @@ func (r *Runner) triggerIngest(ctx context.Context, cardPath string, isDetection
 	ejectFn := r.ejectFn
 	isMountPointFn := r.isMountPointFn
 	cardRoots := append([]string(nil), r.watchDirs...)
-	destRoots := []string{r.archiveRoot, r.scratchDir}
+	destRoots := []string{r.archiveRoot, r.scratchDir, r.inbox.dir}
 	r.mu.Unlock()
 
 	volName := volumeName(cardPath)
 	if isMountPointFn == nil {
 		isMountPointFn = eject.IsMountPoint
+	}
+
+	// A user cancel or a shutdown (ctx) is not a failure to report. A
+	// full server was already reported above, when the run was refused.
+	var noRoom *ingest.InsufficientServerSpaceError
+	failed := summary.Err != nil || summary.Failed > 0
+	if failed && !summary.Canceled && ctx.Err() == nil && !errors.As(summary.Err, &noRoom) && notifier != nil {
+		keepCard := !summary.InPlace && (isDetection || isOnCardVolume(cardPath, cardRoots, destRoots...))
+		notifier("branchDAM Agent", failedNotice(summary, volName, keepCard))
 	}
 
 	if summary.Deferred > 0 && notifier != nil {
@@ -357,6 +398,29 @@ func (r *Runner) triggerIngest(ctx context.Context, cardPath string, isDetection
 	return summary
 }
 
+// promptUnansweredNotice is the notification for a detected card whose
+// import prompt ended without an answer.
+func promptUnansweredNotice(volName string) string {
+	return fmt.Sprintf("%s was not imported: the import prompt closed without an answer -- use Ingest now", volName)
+}
+
+// failedNotice is the notification for a run that failed, wholly or for some
+// of its files. keepCard is false for an import that has no card behind it.
+func failedNotice(s IngestSummary, volName string, keepCard bool) string {
+	advice := "run the import again"
+	if keepCard {
+		advice = "keep the card"
+	}
+	switch s.Failed {
+	case 0:
+		return fmt.Sprintf("Import of %s failed -- %s", volName, advice)
+	case 1:
+		return fmt.Sprintf("1 file from %s was not imported -- %s", volName, advice)
+	default:
+		return fmt.Sprintf("%d files from %s were not imported -- %s", s.Failed, volName, advice)
+	}
+}
+
 // queuedClause is the notification wording for uploads recorded in queue.db
 // that Drain sends later, one part per hold reason: once the connection is
 // unmetered, or once the server is reachable again.
@@ -365,10 +429,13 @@ func queuedClause(s IngestSummary) string {
 	if n := s.QueuedUnreachable; n > 0 {
 		parts = append(parts, fmt.Sprintf("%d queued — server unreachable, uploads automatically", n))
 	}
+	if n := s.QueuedRedirected; n > 0 {
+		parts = append(parts, fmt.Sprintf("%d queued — server redirects, correct server.baseUrl to upload", n))
+	}
 	if n := s.QueuedStorageFull; n > 0 {
 		parts = append(parts, fmt.Sprintf("%d queued — server storage full, uploads automatically once there is room", n))
 	}
-	if n := s.Queued - s.QueuedUnreachable - s.QueuedStorageFull; n > 0 {
+	if n := s.Queued - s.QueuedUnreachable - s.QueuedRedirected - s.QueuedStorageFull; n > 0 {
 		parts = append(parts, fmt.Sprintf("%d queued for upload on an unmetered connection", n))
 	}
 	return strings.Join(parts, ", ")
@@ -384,10 +451,13 @@ func deferredNotice(s IngestSummary, volName string) string {
 	if n := s.DeferredUnreachable; n > 0 {
 		parts = append(parts, fmt.Sprintf("%d file(s) from %s could not be uploaded (server unreachable)", n, volName))
 	}
+	if n := s.DeferredRedirected; n > 0 {
+		parts = append(parts, fmt.Sprintf("%d file(s) from %s could not be uploaded (server redirects -- correct server.baseUrl)", n, volName))
+	}
 	if n := s.DeferredStorageFull; n > 0 {
 		parts = append(parts, fmt.Sprintf("%d file(s) from %s could not be uploaded (server storage full)", n, volName))
 	}
-	if n := s.Deferred - s.DeferredUnreachable - s.DeferredStorageFull; n > 0 {
+	if n := s.Deferred - s.DeferredUnreachable - s.DeferredRedirected - s.DeferredStorageFull; n > 0 {
 		parts = append(parts, fmt.Sprintf("%d file(s) from %s are waiting for an unmetered connection", n, volName))
 	}
 	return strings.Join(parts, "; ") + " -- card not ejected; re-insert it to finish"
@@ -402,8 +472,12 @@ func inPlaceDeferredNotice(s IngestSummary, volName string) string {
 	switch {
 	case s.DeferredUnreachable == s.Deferred:
 		why = "the server being unreachable"
+	case s.DeferredRedirected == s.Deferred:
+		why = "a server redirect (correct server.baseUrl)"
 	case s.DeferredStorageFull == s.Deferred:
 		why = "the server being full"
+	case s.DeferredRedirected > 0:
+		why = "the connection or a server redirect (correct server.baseUrl)"
 	case s.DeferredUnreachable+s.DeferredStorageFull > 0:
 		why = "the connection or the server"
 	}
@@ -634,7 +708,7 @@ func (r *Runner) TriggerServerProbe(ctx context.Context) (result ProbeResult, ra
 	}()
 
 	version, err := probe.Probe(ctx)
-	result = ProbeResult{At: time.Now(), Version: version, Err: err, OK: err == nil}
+	result = ProbeResult{At: time.Now(), Version: version, Err: err, OK: err == nil, Redirected: errors.Is(err, ErrProbeRedirected)}
 
 	r.mu.Lock()
 	r.lastProbe = &result

@@ -1,0 +1,67 @@
+package resolve
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"github.com/s3ntin3l8/branchdam-agent/internal/branchdam"
+)
+
+func TestSyncSkipsEmptyMediaPath(t *testing.T) {
+	db, err := Open(context.Background(), "file::memory:")
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer func() { _ = db.Close() }()
+	if _, err := db.db.ExecContext(context.Background(), resolveSchema); err != nil {
+		t.Fatalf("create schema: %v", err)
+	}
+	insertClip(t, db, "t1", "Master", "seq1", "tr1", "i1", "Title", "", "", "0", "10")
+	insertClip(t, db, "t2", "Second", "seq2", "tr2", "i2", "clip.mov", `D:\Videos\clip.mov`, "", "0", "10")
+
+	client := &fakeSnapshotSubmitter{response: branchdam.ResolveSnapshotResponse{}}
+	s := &Syncer{
+		DB: db, AgentID: "agent-a", DatabaseURL: "file::memory:",
+		UseSnapshot: true, SnapshotClient: client, Index: &fakeIndex{},
+	}
+	stats, err := s.Sync(context.Background())
+	if err != nil {
+		t.Fatalf("Sync: %v", err)
+	}
+	if stats.NoMediaPath != 1 || stats.ClipsFound != 1 {
+		t.Errorf("NoMediaPath = %d, ClipsFound = %d, want 1 and 1", stats.NoMediaPath, stats.ClipsFound)
+	}
+	if len(client.calls) != 1 {
+		t.Fatalf("snapshot posts = %d, want 1", len(client.calls))
+	}
+	members := client.calls[0].Memberships
+	if len(members) != 1 || members[0].MediaFilePath != `D:\Videos\clip.mov` {
+		t.Errorf("memberships = %+v, want only the media-bearing clip", members)
+	}
+}
+
+func TestSyncFailsWhenEveryMediaPathIsEmpty(t *testing.T) {
+	db, err := Open(context.Background(), "file::memory:")
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer func() { _ = db.Close() }()
+	if _, err := db.db.ExecContext(context.Background(), resolveSchema); err != nil {
+		t.Fatalf("create schema: %v", err)
+	}
+	insertClip(t, db, "t1", "Master", "seq1", "tr1", "i1", "Title", "", "", "0", "10")
+
+	client := &fakeSnapshotSubmitter{}
+	s := &Syncer{
+		DB: db, AgentID: "agent-a", DatabaseURL: "file::memory:",
+		UseSnapshot: true, SnapshotClient: client, Index: &fakeIndex{},
+	}
+	_, err = s.Sync(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "schema mismatch") {
+		t.Fatalf("Sync error = %v, want schema mismatch", err)
+	}
+	if len(client.calls) != 0 {
+		t.Errorf("snapshot posts = %d, want 0", len(client.calls))
+	}
+}

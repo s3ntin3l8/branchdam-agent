@@ -64,10 +64,9 @@ func (e *Engine) claimFailed(ctx context.Context, localPath string) error {
 
 // replaceLocalCopy copies the card file again under a free name beside
 // rec.LocalPath, leaving whatever is there now untouched, and re-queues the
-// row's archive copy from it. Unlike a first ingest, the file is put in place
-// before the row is pointed at it: the row is already registered, so the
-// deleted-copy sweep would report a path with nothing at it as a deletion. A
-// crash in between leaves an unclaimed copy and the row still FAILED.
+// row's archive copy from it. As on first ingest, the row claims the new name
+// before the file appears there, so an interrupted rename is finished by the
+// next resume or by the deleted-copy sweep (FinishPlacement).
 func (e *Engine) replaceLocalCopy(ctx context.Context, srcPath string, srcInfo os.FileInfo, rec queue.Record) (string, VerifyResult, error) {
 	localPath, err := e.freeLocalName(ctx, rec.LocalPath)
 	if err != nil {
@@ -80,16 +79,15 @@ func (e *Engine) replaceLocalCopy(ctx context.Context, srcPath string, srcInfo o
 	if err != nil {
 		return "", VerifyResult{}, err
 	}
-	if err := renameNoClobber(tmp, localPath); err != nil {
-		_ = os.Remove(tmp)
-		return "", VerifyResult{}, err
-	}
 	requeued, err := e.Queue.RequeueArchiveCopy(ctx, rec.NodeUUID, localPath)
 	if err == nil && !requeued {
 		err = errors.New("the queue row changed while the file was being copied; ingest the card again")
 	}
 	if err != nil {
-		_ = os.Remove(localPath) // the copy made just above, which no row claims
+		_ = os.Remove(tmp)
+		return "", VerifyResult{}, err
+	}
+	if err := placeLocalTemp(tmp, localPath); err != nil {
 		return "", VerifyResult{}, err
 	}
 	return localPath, vr, nil

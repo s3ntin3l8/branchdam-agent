@@ -9,7 +9,7 @@
   <header id="app-header">
     <h1><strong>branchDAM</strong> <span id="version"></span></h1>
     <p id="header-subtitle">Changes on this page save automatically as you edit them.</p>
-    <div id="error-banner"></div>
+    <div id="error-banner" role="alert"></div>
     <!-- Rebuilt on every 5s status poll from Status.missingFields/
          configIncomplete (renderSetupBanner in app.js), not "-config" --
          so it stays outside loadSettings()'s once-only render, same as
@@ -25,7 +25,7 @@
     <!-- Hoisted here (out of any one panel) because loadSettings() fills
          all six config panels from a single fetch -- a load failure needs
          to be visible no matter which category the operator has open. -->
-    <div id="settings-error"></div>
+    <div id="settings-error" role="alert"></div>
   </header>
 
   <div id="layout">
@@ -95,6 +95,12 @@
           <div id="ingest-body"></div>
         </section>
 
+        <section id="sec-edit-inbox" hidden>
+          <h2>Edit inbox</h2>
+          <p class="section-intro">Exports on their way to the server, and files it holds for you to decide.</p>
+          <div id="edit-inbox-body"></div>
+        </section>
+
         <section id="sec-queue">
           <h2>Offline queue</h2>
           <p class="section-intro">Files waiting to reach the server, and any that need a retry.</p>
@@ -161,6 +167,7 @@
     </main>
   </div>
 
+  <script src="app-a11y.js"></script>
   <script src="app-status.js"></script>
   <script src="app-overview.js"></script>
   <script src="app.js"></script>

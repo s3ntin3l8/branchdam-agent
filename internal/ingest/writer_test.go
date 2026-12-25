@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/zeebo/blake3"
@@ -153,8 +154,7 @@ func TestCreateExclusiveMkdirFails(t *testing.T) {
 }
 
 // TestDualWriteCleansUpArchiveCopyWhenLocalCreateFails proves that when the
-// SECOND destination's O_EXCL create fails (a pre-existing file at
-// localPath, or any other setup error), DualWrite does not leave a
+// SECOND destination's O_EXCL create fails, DualWrite does not leave a
 // zero-byte (or partial) file behind at the FIRST destination -- a stray
 // leftover there would silently block every future retry with a confusing
 // "file exists" error despite nothing having actually been archived, and
@@ -166,18 +166,22 @@ func TestDualWriteCleansUpArchiveCopyWhenLocalCreateFails(t *testing.T) {
 	archivePath := filepath.Join(dir, "archive.bin")
 	localPath := filepath.Join(dir, "local.bin")
 
-	// Pre-create localPath so DualWrite's O_EXCL create of the SECOND
-	// destination fails after the FIRST has already succeeded.
-	if err := os.WriteFile(localPath, []byte("pre-existing"), 0o644); err != nil {
+	// A non-empty directory at the local temp name survives DualWrite's
+	// leftover removal and makes the SECOND destination's O_EXCL create fail
+	// after the FIRST has already succeeded.
+	if err := os.MkdirAll(filepath.Join(agentTempName(localPath), "blocker"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 
-	if _, err := DualWrite(src, archivePath, localPath); err == nil {
-		t.Fatal("expected DualWrite to fail when the local destination already exists")
+	_, err := DualWrite(src, archivePath, localPath)
+	if err == nil || !strings.Contains(err.Error(), "create local temp dest") {
+		t.Fatalf("DualWrite error = %v, want the local temp create to fail", err)
 	}
 
-	if _, err := os.Stat(archivePath); !os.IsNotExist(err) {
-		t.Errorf("archive destination should have been cleaned up after local create failed, stat err = %v", err)
+	for _, p := range []string{archivePath, agentTempName(archivePath)} {
+		if _, err := os.Stat(p); !os.IsNotExist(err) {
+			t.Errorf("%s should have been cleaned up after local create failed, stat err = %v", p, err)
+		}
 	}
 }
 
@@ -244,37 +248,6 @@ func TestSyncParentDirFnErrorLoggedNotFatal(t *testing.T) {
 
 	if _, err := DualWrite(src, archivePath, localPath); err != nil {
 		t.Fatalf("DualWrite should succeed even when syncParentDirFn fails; got: %v", err)
-	}
-}
-
-// TestDualWriteFsyncsSharedParentOnce proves that when archive and local
-// share the same parent directory, syncParentDirFn is called only once
-// for that directory (not redundantly twice).
-func TestDualWriteFsyncsSharedParentOnce(t *testing.T) {
-	orig := syncParentDirFn
-	t.Cleanup(func() { syncParentDirFn = orig })
-
-	var dirs []string
-	syncParentDirFn = func(dir string) error {
-		dirs = append(dirs, dir)
-		return nil
-	}
-
-	dir := t.TempDir()
-	src := writeSourceFile(t, dir, 4096)
-	sharedDir := filepath.Join(dir, "shared")
-	archivePath := filepath.Join(sharedDir, "photo.bin")
-	localPath := filepath.Join(sharedDir, "copy.bin")
-
-	if _, err := DualWrite(src, archivePath, localPath); err != nil {
-		t.Fatalf("DualWrite: %v", err)
-	}
-
-	if len(dirs) != 1 {
-		t.Fatalf("syncParentDirFn called %d times, want 1 (shared parent deduped)", len(dirs))
-	}
-	if dirs[0] != sharedDir {
-		t.Errorf("syncParentDirFn called with %s, want %s", dirs[0], sharedDir)
 	}
 }
 

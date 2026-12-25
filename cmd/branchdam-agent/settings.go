@@ -21,6 +21,7 @@ import (
 	"github.com/s3ntin3l8/branchdam-agent/internal/autostart"
 	"github.com/s3ntin3l8/branchdam-agent/internal/branchdam"
 	"github.com/s3ntin3l8/branchdam-agent/internal/config"
+	"github.com/s3ntin3l8/branchdam-agent/internal/editinbox"
 	"github.com/s3ntin3l8/branchdam-agent/internal/ingest"
 	"github.com/s3ntin3l8/branchdam-agent/internal/prune"
 	"github.com/s3ntin3l8/branchdam-agent/internal/queue"
@@ -92,12 +93,16 @@ type configSettings struct {
 	// Drainer/Pruner built from it captured at startup very much can go
 	// stale).
 	queueStore *queue.Store
+	// client is the server client the current engine was built with.
+	client *branchdam.Client
 	// deleteDefaults and deletePrompt are set once via SetLocalDeleteWiring.
 	// reload() hands the same holder to the rebuilt queueDrainer (so later
 	// handshakes keep updating it) and re-wires the deleted-copy reporter
 	// onto the fresh client and agent id.
 	deleteDefaults *deleteDefaultHolder
 	deletePrompt   tray.LocalDeletePrompt
+	// editInbox is set once, before the tray serves; nil in tests.
+	editInbox *editinbox.Watcher
 	// serverLocations is the storage-location list of the last successful
 	// handshake (issue #407): Snapshot's ServerLocations, and the allowlist
 	// SetArchiveMapping/SetTier0Location resolve a location id against --
@@ -113,8 +118,8 @@ type configSettings struct {
 	serverLocationsFrom string
 }
 
-// enableStartOnLoginFunc is a test seam for the best-effort registration
-// performed when the start-on-login setting changes.
+// enableStartOnLoginFunc is a test seam for the registration performed when
+// the start-on-login setting changes.
 var enableStartOnLoginFunc = enableStartOnLogin
 
 // disableStartOnLoginFunc is the corresponding test seam for removing a
@@ -286,6 +291,7 @@ func (s *configSettings) Snapshot() tray.SettingsView {
 		AgentID:                    cfg.AgentID,
 		ArchiveRoot:                cfg.Ingest.ArchiveRoot,
 		LocalEditRoot:              cfg.Ingest.LocalEditRoot,
+		EditInboxFolder:            cfg.Ingest.EditInboxFolder,
 		NamingTemplate:             cfg.Ingest.PathTemplate,
 		PathMappingEntries:         toPathMappingEntries(cfg.PathMappings),
 		AllowedExtensions:          cfg.Ingest.AllowedExtensions,
@@ -358,12 +364,12 @@ func (s *configSettings) SetBool(key string, v bool) error {
 	if err := config.Patch(s.path, map[string]any{key: v}); err != nil {
 		return fmt.Errorf("save %s: %w", key, err)
 	}
+	var registrationErr error
 	if key == "tray.startOnLogin" {
-		// Best-effort, mirroring runTrayCmd's own startup registration: a
-		// failure here shouldn't roll back the config change, which has
-		// already been saved -- the operator's stated intent is what
-		// config.yaml should reflect regardless of whether the OS
-		// cooperated with actually registering the login item.
+		// A failure doesn't roll back the config change, which has already
+		// been saved -- config.yaml reflects the operator's stated intent,
+		// and the next tray start registers again if it is on. It is still
+		// returned, so the window doesn't report a plain "Saved".
 		msg := "start-on-login registration change failed while disabling"
 		var err error
 		if v {
@@ -374,9 +380,10 @@ func (s *configSettings) SetBool(key string, v bool) error {
 		}
 		if err != nil {
 			slog.Warn(msg, "err", err)
+			registrationErr = fmt.Errorf("saved %s, but %s: %w", key, msg, err)
 		}
 	}
-	return s.reload()
+	return errors.Join(registrationErr, s.reload())
 }
 
 func (s *configSettings) SetInt(key string, v int) error {
@@ -572,6 +579,8 @@ func (s *configSettings) validateStringChange(key, v string) error {
 		cfg.Ingest.ArchiveRoot = v
 	case "ingest.localEditRoot":
 		cfg.Ingest.LocalEditRoot = v
+	case "ingest.editInboxFolder":
+		cfg.Ingest.EditInboxFolder = v
 	case "ingest.cardRoots":
 		cfg.Ingest.CardRoots = splitCommaPaths(v)
 		if err := rejectCardAsCardRoot(cfg.Ingest.CardRoots); err != nil {
@@ -1067,8 +1076,12 @@ func resolveServerConfig(ctx context.Context, cfg *config.Config, configPath str
 
 		hsCtx, hsCancel := context.WithTimeout(ctx, hsTimeout)
 		if hs, err := client.Handshake(hsCtx, branchdam.HandshakeRequest{AgentID: cfg.AgentID}); err != nil {
-			slog.Warn("could not sync naming template from server handshake"+warnPrefix+"; using config value", "err", err)
+			slog.Warn("could not sync naming template from server handshake"+warnPrefix+"; using the server's last template, or the config value", "err", err)
+			if stored := storedNamingTemplate(cfg.Server.BaseURL); stored != "" {
+				cfg.Ingest.PathTemplate = stored
+			}
 		} else {
+			rememberNamingTemplate(cfg.Server.BaseURL, hs.NamingTemplate)
 			if hs.NamingTemplate != "" {
 				cfg.Ingest.PathTemplate = hs.NamingTemplate
 			}
@@ -1274,6 +1287,7 @@ func (s *configSettings) reload() error {
 	s.mu.Lock()
 	oldResolveScriptsDir := s.cfg.Integrations.Resolve.ScriptsDir
 	s.cfg = newCfg
+	s.client = client
 	s.applyServerLocationsLocked(locations, newCfg.Server.BaseURL)
 	s.restartKeys = restartRequiredKeys(s.applied, newCfg)
 	s.restartRequired = len(s.restartKeys) > 0
@@ -1294,6 +1308,7 @@ func (s *configSettings) reload() error {
 	registerServerProbe(s.runner, client, serverConfigured(newCfg))
 	registerTelemetry(s.runner, client, newCfg)
 	registerImportReporter(s.runner, client, newCfg)
+	registerEditInbox(s.runner, s.editInbox, client, newCfg, queueStore)
 	s.runner.SetDetectorInterval(time.Duration(newCfg.Ingest.PollIntervalSecs) * time.Second)
 	s.runner.SetDetectorSettle(time.Duration(newCfg.Ingest.EffectiveSettleSecs()) * time.Second)
 	s.runner.SetDetectorRequireDCIM(newCfg.Ingest.RequireDCIM)
@@ -1316,15 +1331,7 @@ func (s *configSettings) reload() error {
 	// this replaces is closed once it is swapped out.
 	// The archive-mode flags travel with the engine so an ingest never
 	// pairs one config's flags with the other's engine (#416).
-	uploadStream := newCfg.Ingest.EffectiveUploadStream()
-	modes := tray.ArchiveModes{
-		Root: newCfg.Ingest.ArchiveRoot,
-		Prober: func(pctx context.Context, root string) bool {
-			return probeArchive(pctx, root, client, uploadStream)
-		},
-		UploadMode:      uploadStream,
-		OfflineFallback: offlineFallback(newCfg),
-	}
+	modes := archiveModes(newCfg, client)
 	if !s.runner.ReconfigureWithModes(engine, newCfg.Ingest.CardRoots, newCfg.Ingest.LocalEditRoot, modes) {
 		slog.Info("settings saved; ingest settings apply when the current ingest finishes")
 	}
@@ -1376,7 +1383,7 @@ func (s *configSettings) reload() error {
 	}
 
 	if queueStore != nil {
-		var drainer tray.Drainer = &queueDrainer{deleteDefault: deleteDefaults, client: client, store: queueStore, agentID: newCfg.AgentID, uploadCtx: s.lifetime, uploadGate: s.runner.UploadGate, resumableMinBytes: newCfg.Ingest.ResumableUploadMinBytes, preflightTimeoutSecs: newCfg.Ingest.PreflightTimeoutSecs}
+		var drainer tray.Drainer = &queueDrainer{onNamingTemplate: s.templateSink(newCfg.Server.BaseURL), deleteDefault: deleteDefaults, client: client, store: queueStore, agentID: newCfg.AgentID, uploadCtx: s.lifetime, uploadGate: s.runner.UploadGate, resumableMinBytes: newCfg.Ingest.ResumableUploadMinBytes, preflightTimeoutSecs: newCfg.Ingest.PreflightTimeoutSecs}
 		var pruner tray.Pruner
 		if newCfg.Prune.Enabled {
 			pruner = &queuePruner{client: client, store: queueStore, cfg: newCfg}

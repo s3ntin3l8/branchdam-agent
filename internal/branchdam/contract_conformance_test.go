@@ -77,6 +77,10 @@ func contractCases() map[string]contractCase {
 		"telemetry_response":           {newDTO: func() any { return &AgentTelemetryOutput{} }},
 		"upload_response":              {newDTO: func() any { return &UploadResponse{} }},
 		"upload_response_deduplicated": {newDTO: func() any { return &UploadResponse{} }},
+
+		"inbox_response":                     {newDTO: func() any { return &InboxList{} }},
+		"inbox_upload_response":              {newDTO: func() any { return &InboxUploadResponse{} }},
+		"inbox_upload_response_deduplicated": {newDTO: func() any { return &InboxUploadResponse{} }},
 	}
 }
 
@@ -85,18 +89,19 @@ func contractCases() map[string]contractCase {
 // real request the client sends (TestContractCheckContentQuery,
 // TestContractUploadHeaders), not decoded.
 var contractNotUsed = map[string]string{
-	"source_status_query":    "the agent never calls GET /api/v1/agent/source-status",
-	"source_status_response": "the agent never calls GET /api/v1/agent/source-status",
-	"check_content_query":    "checked by TestContractCheckContentQuery",
-	"removals_query":         "checked by TestContractRemovalsQuery",
-	"removals_ack_response":  "the agent ignores the ack's body (recorded/ignored counts)",
-	"upload_request_headers": "checked by TestContractUploadHeaders",
-	"assets_query":           "the agent never calls GET /api/v1/agent/assets",
-	"assets_response":        "the agent never calls GET /api/v1/agent/assets",
-	"asset_detail_response":  "the agent never reads an asset's details",
-	"collections_response":   "the agent never lists collections",
-	"frame_set_paths":        "path-rule cases, checked by internal/ingest's TestFrameSetContract",
-	"filename_stems":         "{fileName, stem} cases, checked by internal/naming's TestStemContractFixture",
+	"source_status_query":          "the agent never calls GET /api/v1/agent/source-status",
+	"source_status_response":       "the agent never calls GET /api/v1/agent/source-status",
+	"check_content_query":          "checked by TestContractCheckContentQuery",
+	"removals_query":               "checked by TestContractRemovalsQuery",
+	"removals_ack_response":        "the agent ignores the ack's body (recorded/ignored counts)",
+	"upload_request_headers":       "checked by TestContractUploadHeaders",
+	"inbox_upload_request_headers": "checked by TestContractInboxUploadHeaders",
+	"assets_query":                 "the agent never calls GET /api/v1/agent/assets",
+	"assets_response":              "the agent never calls GET /api/v1/agent/assets",
+	"asset_detail_response":        "the agent never reads an asset's details",
+	"collections_response":         "the agent never lists collections",
+	"frame_set_paths":              "path-rule cases, checked by internal/ingest's TestFrameSetContract",
+	"filename_stems":               "{fileName, stem} cases, checked by internal/naming's TestStemContractFixture",
 }
 
 func readContractFixture(t *testing.T, name string) []byte {

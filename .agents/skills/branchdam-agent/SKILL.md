@@ -30,8 +30,8 @@ description: Correctness invariants for branchdam-agent (SD-card ingest, dual-wr
 
 - **Write intent to the queue before any network call.**
   - Offline ingest always writes a row first.
-  - Online ingest with `offline.queueDbPath` set writes an `origin = ONLINE` row before the `EVENT_NODE_CREATED` POST. A POST that is not accepted leaves the row for `Drain`, and the file reports `Queued`, not failed.
-  - A metered-deferred upload writes an `origin = UPLOAD` row before any network call and reports `Queued`, not `Deferred`. Without a queue, or if the insert fails, it stays `Deferred`.
+  - Online ingest with the queue on (the default; read the path only through `config.Config.QueueDBPath()`) writes an `origin = ONLINE` row before the `EVENT_NODE_CREATED` POST. A POST that is not accepted leaves the row for `Drain`, and the file reports `Queued`, not failed.
+  - An upload held back (metered link, server unreachable: failed probe at insert or a transport-class upload error, `branchdam.IsTransportError`, or server redirecting: `HoldRedirected`) writes an `origin = UPLOAD` row before it is reported `Queued`, not `Deferred`. Without a queue, or if the insert fails, it stays `Deferred`. A transport error never deletes the verified local copy, and a local read error of that copy is not transport-class.
   - Reordering an insert to after the POST loses files when the network fails mid-ingest.
 - **Migrations:** forward-only and idempotent. Each step runs in one transaction together with its `PRAGMA user_version` bump. Pragmas go in the DSN `_pragma` list, so every pooled connection gets them; a one-off `db.Exec("PRAGMA …")` covers only one connection. The path is escaped as a `file:` URI.
   - Any schema change (`store.go`, `migrations.go`) ships to every agent with the next normal release (there is no pre-release stage), and an older binary (self-update rollback) opens a newer `queue.db` as is. Keep changes additive: new tables or `ADD COLUMN ... DEFAULT`, never a rename, drop or new constraint (CONTRIBUTING.md "queue.db schema changes").
@@ -60,6 +60,7 @@ description: Correctness invariants for branchdam-agent (SD-card ingest, dual-wr
   - `Reconfigure` never waits on `gate`. It records the newest call and applies it when the gate frees. Never swap the engine under a card that is mid-copy, and `Close` the engine it replaces (that shuts down its exiftool pool).
   - A settings reload never restarts the detector directly, because that would cancel a detection-triggered ingest running on the detector's context. Record the interval/requireDCIM change and let `Reconfigure` restart the detector after the gate frees.
   - Rollback uses `TryLockIdle` then `applyMu`, the same as `StartApply`.
+  - MCP action tools (`internal/mcpserver`) are drivers over `Runner` through the tray loopback API only. They must not import `internal/tray` or call `Runner` in-process, and they must not expose prune, self-update, rollback, pair, settings writes, or hook install. The session token is read on every call and never logged.
 - **Pause:**
   - `paused` is session-only. Never persist it.
   - Pausing holds detector insertions (`pausedInserts`). It never drops them and never cancels an in-flight ingest.
@@ -68,7 +69,7 @@ description: Correctness invariants for branchdam-agent (SD-card ingest, dual-wr
   - The menu loop must never call the probe. It reads the cached value in `metered.go`.
   - `UploadGate` returns `metered = true` along with the probe error, and also holds while paused.
 - **Handshake timestamp:** a failed drain carries forward the prior non-zero `LastHandshakeAt`. The startup seed from the runtime state file sets `HandshakeOK=false`. A state-file write failure is only `slog.Warn` and must never block a drain.
-- **Auto-eject** happens only for a detection-triggered ingest of exactly a card volume root, and only when the summary is `OK()`. Manual paths never eject. `OK()` is false while any upload is `Deferred`.
+- **Auto-eject** happens only for a detection-triggered ingest of exactly a card volume root that is itself a mount point (`eject.IsMountPoint`; an error means no eject), and only when the summary is `OK()`. Manual paths never eject. `OK()` is false while any upload is `Deferred`.
 - Failed rows are re-queued with `ResetFailedNode`/`ResetFailed`. This takes no lock, because a drain never selects a FAILED row.
 - The loopback status server rejects any non-loopback `Host` (protection against DNS rebinding). Do not relax that check.
 - **Status API (`statusapi.go`):** `/api/*` routes are registered only when the configured address is loopback and the bound address is a loopback IP. Every route is wrapped in `withAPIAuth`: `originAllowed` rejects `Sec-Fetch-Site: cross-site` and any foreign `Origin`, then a constant-time Bearer token compare runs. An empty `Token` rejects everything; it never means "auth off".
@@ -90,6 +91,7 @@ description: Correctness invariants for branchdam-agent (SD-card ingest, dual-wr
   - A 401 on the new key's first use reverts to the old key, retries once, and never re-adopts that key id.
   - Each request reads `currentKey` once and signs with that same value.
 - **Secrets in logs:** log an `*HTTPError` only via `err.Error()`, never `%+v`/`%#v` (that dumps the raw body). Pairing URLs and keys go through `redactKey`/`redactKeyInRaw`.
+- **Redirects:** no request that carries the device key follows one. `New` copies both HTTP clients with redirects refused (caller-supplied ones too); each send path turns a 3xx into a `*RedirectError` before `observeAuth`. It is not an `*HTTPError` and is transport-class, so queued rows stay pending; it is never waited out or resumed within a pass.
 - **Events:** the `/events` payload is a double-encoded JSON string, but `evidenceJson` inside `EVENT_EDGE_ATTACHED` is a raw JSON object. `ValidateEdgeAttached` requires confidence in [0.50, 1.00] and an allowed relationship type, and rejects any agent-supplied `reviewState`.
 
 ## Locked ports
@@ -101,11 +103,12 @@ description: Correctness invariants for branchdam-agent (SD-card ingest, dual-wr
 ## Ingest extras
 
 - **Never overwrite or delete a file the agent did not create.** `CopyToArchive` hitting a conflicting archive file ends the row in terminal `archive_copy FAILED`; offline ingest takes the next suffix instead of removing an unclaimed destination file; upload never overwrites a different local file at `relativePath`.
-- **Content dedup** (`checkContentDedup`, invariant 16) runs after the copy and before `Verify`, on in-flight hashes, with a per-file timeout (5 s online, 2 s offline); every failure falls open. Upload mode runs no `checkContentDedup` and relies on the server's `DEDUPLICATED`, except for a file routed through tus: before creating the upload (and only with no saved resume URL), `tusPreScreen` sends the in-flight `fullHash` to check-content. A live `found` with a safe `relativePath` is handled as `DEDUPLICATED`; anything else falls open to tus. It shares the pass's `dedupState` latch and the `preflightTimeoutSecs` bound, where `-1` disables it. The offline fallback when the NAS is unreachable is gated on `queueReader != nil`.
+- **Content dedup** (`checkContentDedup`, invariant 16) runs after the copy and before `Verify`, on in-flight hashes, with a per-file timeout (5 s online, 2 s offline); every failure falls open. Upload mode runs no `checkContentDedup` and relies on the server's `DEDUPLICATED`, except for a file routed through tus: before creating the upload (and only with no saved resume URL), `tusPreScreen` sends the in-flight `fullHash` to check-content. A live `found` with a safe `relativePath` is handled as `DEDUPLICATED`; anything else falls open to tus. It shares the pass's `dedupState` latch and the `preflightTimeoutSecs` bound, where `-1` disables it. The offline fallback when the NAS is unreachable is gated on `queueReader != nil` plus NAS mode with a Tier-0 root (`offlineFallback`); upload mode never calls `IngestCardOffline`.
 
 ## Self-update (`internal/selfupdate`, `cmd/branchdam-agent`)
 
-- Every download passes both the Sigstore check (issuer pinned to `token.actions.githubusercontent.com`, SAN regex pinned to this repo's `release-binaries.yml@`) and the SHA-256 check against `SHA256SUMS.txt`. Never drop either or widen the SAN regex.
+- Every download passes both the Sigstore check (issuer pinned to `token.actions.githubusercontent.com`, SAN regex pinned to this repo's `release-binaries.yml` at `refs/heads/main` or `refs/tags/vX.Y.Z`) and the SHA-256 check against `SHA256SUMS.txt`. Never drop either or widen the SAN regex.
+- The release tag is unsigned, so `Apply` also verifies the signature on `SHA256SUMS.txt` and requires it to list this platform's archive under the version being installed, with the downloaded bytes' digest (`release_statement.go`). A missing statement is refused. Do not pin the SAN to tag refs alone: normal releases are signed at `refs/heads/main`. The archive names carry the version, so a rename breaks every agent's update.
 - Apply only when `GreaterThan` holds. Never call go-selfupdate's `UpdateCommand` (it compares with `Equal` and can downgrade).
 - The multi-target swap is all-or-nothing: withdraw the rollback sidecar first, swap siblings before the primary, write the sidecar only after every target swapped; any failure restores the targets already swapped.
 - `cmd/branchdam-agent-ui` has no self-update path. Release asset names, signing steps and identity are locked by `release_workflow_contract_test.go`; change the workflow and the test together.

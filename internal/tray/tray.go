@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/s3ntin3l8/branchdam-agent/internal/agentlog"
+	"github.com/s3ntin3l8/branchdam-agent/internal/editinbox"
 	"github.com/s3ntin3l8/branchdam-agent/internal/eject"
 	"github.com/s3ntin3l8/branchdam-agent/internal/ingest"
 	"github.com/s3ntin3l8/branchdam-agent/internal/netgate"
@@ -94,6 +95,11 @@ type IngestSummary struct {
 	// rest of each count is metered.
 	QueuedUnreachable   int `json:"queuedUnreachable"`
 	DeferredUnreachable int `json:"deferredUnreachable"`
+	// QueuedRedirected and DeferredRedirected are the parts held back
+	// because the server answered with a redirect (ingest.HoldRedirected):
+	// nothing goes until server.baseUrl is corrected.
+	QueuedRedirected   int `json:"queuedRedirected,omitempty"`
+	DeferredRedirected int `json:"deferredRedirected,omitempty"`
 	// QueuedStorageFull and DeferredStorageFull are the parts of Queued
 	// and Deferred held back because the server answered 507
 	// STORAGE_FULL (ingest.HoldStorageFull); StorageFull is set when any
@@ -144,6 +150,9 @@ func groupThousands(n int) string {
 // ingestHeldReason is the parenthetical in a held-file count.
 func ingestHeldReason(s IngestSummary) string {
 	switch {
+	case s.DeferredRedirected > 0:
+		// Named even in a mix: it is the one the operator has to act on.
+		return "server redirects, correct server.baseUrl"
 	case s.Deferred > 0 && s.DeferredUnreachable == s.Deferred:
 		return "server unreachable"
 	case s.Deferred > 0 && s.DeferredStorageFull == s.Deferred:
@@ -411,8 +420,10 @@ type Status struct {
 	// of assets the server trashed everywhere.
 	LastRemoval *RemovalSummary `json:"lastRemoval,omitempty"`
 	QueueStatus QueueStatus     `json:"queueStatus"`
-	LastIngest  *IngestSummary  `json:"lastIngest,omitempty"`
-	SelfUpdate  UpdateStatus    `json:"selfUpdate"`
+	// EditInbox is the edit inbox folder's state (Enabled false when off).
+	EditInbox  editinbox.Status `json:"editInbox"`
+	LastIngest *IngestSummary   `json:"lastIngest,omitempty"`
+	SelfUpdate UpdateStatus     `json:"selfUpdate"`
 	// Paused reflects Runner.Paused() (issue #83) -- manual ingest pause.
 	Paused bool `json:"paused"`
 	// Busy and BusyCard reflect Runner.Busy() -- shown on the status page
@@ -523,6 +534,9 @@ type Status struct {
 // the most recent ingest run. It has no UI imports -- run_supported.go
 // wraps one in the actual systray.Run(...) call.
 type Runner struct {
+	// inbox is the edit inbox wiring (editinbox.go), guarded by mu.
+	inbox editInboxState
+
 	// gate is held for the ENTIRE duration of an IngestCard call. It
 	// serializes the tray's two ingest paths (a menu click and the
 	// card-detection watch loop) -- nothing did before this field
@@ -621,7 +635,8 @@ type Runner struct {
 	// insertion. "Handled" means reported, whatever the ingest outcome
 	// (config incomplete, a failed IngestCard, a gate error): a reload is
 	// not an insertion. Re-inserting the card or "Ingest now" offers it
-	// again.
+	// again. The exception is an offer the restart itself cut off
+	// (forgetDetected).
 	detectedVolumes map[string]bool
 
 	// mu guards every field below, including ingester/watchDirs/
@@ -764,7 +779,7 @@ type Runner struct {
 	archiveRoot string
 	// archiveProber is the probe function called by TriggerIngest to verify
 	// reachability before attempting an online dual-write ingest pass.
-	archiveProber func(ctx context.Context, archiveRoot string) bool
+	archiveProber ArchiveProber
 	// uploadMode is ingest.uploadStream: a failed probe then runs
 	// IngestCard with an unreachable hold (every upload queued), never
 	// IngestCardOffline.
@@ -792,15 +807,12 @@ type Runner struct {
 	// by detectorMu; picked up on the next applied Reconfigure, same as
 	// detectorInterval.
 	detectorSettle time.Duration
-	// detectorRunningInterval, detectorRunningRequireDCIM and
-	// detectorRunningSettle are the settings the running detector was
-	// built with (guarded by detectorMu; meaningful only while
-	// detectorCancel != nil). A reload that changes any of them restarts
-	// the detector when its Reconfigure is applied, never while an ingest
-	// holds the gate -- see detectorStale.
-	detectorRunningInterval    time.Duration
-	detectorRunningRequireDCIM bool
-	detectorRunningSettle      time.Duration
+	// detectorLive is the running detector and the settings it was built
+	// with (guarded by mu, not detectorMu, so a Reconfigure holding the
+	// gate can cancel it). A reload that changes any of them restarts the
+	// detector when its Reconfigure is applied, never while an ingest holds
+	// the gate -- see cancelDetectorIfOutdated.
+	detectorLive detectorRun
 	// detectorListFn overrides selectCardVolumes for tests driving the
 	// real ReconfigureDetector loop. Guarded by detectorMu.
 	detectorListFn func() ([]string, error)
@@ -812,7 +824,7 @@ type Runner struct {
 	nowFn func() time.Time
 
 	// detectorRequireDCIM is the latest SetDetectorRequireDCIM value
-	// (guarded by detectorMu). "Ingest now" and the resume offer read it
+	// (written under detectorMu and mu). "Ingest now" and the resume offer read it
 	// at once; a running detector picks it up on its deferred restart.
 	detectorRequireDCIM  bool
 	onCardIngested       func()
@@ -913,6 +925,15 @@ func (r *Runner) recordDetected(diff ingest.Diff) {
 	}
 }
 
+// forgetDetected drops path from detectedVolumes, for an offer that ended
+// with the detector's context cancelled before the card was skipped or its
+// ingest began. The restarted detector then reports it as inserted again.
+func (r *Runner) forgetDetected(path string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.detectedVolumes, path)
+}
+
 // offerCardsHeldDuringPause runs, in its own goroutine, a detection-style
 // ingest (TriggerDetectedIngest: skip set, IngestGate confirmation or
 // allow-list) for every volume held by holdPausedInserts that the current
@@ -933,7 +954,7 @@ func (r *Runner) offerCardsHeldDuringPause() {
 	go func() {
 		r.mu.Lock()
 		cardRoots := append([]string(nil), r.watchDirs...)
-		destRoots := []string{r.archiveRoot, r.scratchDir}
+		destRoots := []string{r.archiveRoot, r.scratchDir, r.inbox.dir}
 		r.mu.Unlock()
 		r.detectorMu.Lock()
 		requireDCIM := r.detectorRequireDCIM
@@ -1033,7 +1054,7 @@ func (r *Runner) chooseInPlace() InPlaceChooser {
 func (r *Runner) IngestNowVolumes() []string {
 	r.mu.Lock()
 	cardRoots := append([]string(nil), r.watchDirs...)
-	destRoots := []string{r.archiveRoot, r.scratchDir}
+	destRoots := []string{r.archiveRoot, r.scratchDir, r.inbox.dir}
 	r.mu.Unlock()
 	r.detectorMu.Lock()
 	requireDCIM := r.detectorRequireDCIM
@@ -1364,12 +1385,17 @@ type pendingReconfig struct {
 	modes      *ArchiveModes
 }
 
+// ArchiveProber reports whether the archive destination is reachable. When
+// it is not, hold is why: upload mode queues the card under it, and "" reads
+// as ingest.HoldUnreachable.
+type ArchiveProber func(ctx context.Context, archiveRoot string) (reachable bool, hold ingest.HoldReason)
+
 // ArchiveModes is the runner's archive-mode flags (SetArchiveRoot,
 // SetArchiveProber, SetUploadMode, SetOfflineFallback) as one value, so a
 // reconfiguration can carry them with its engine and apply both together.
 type ArchiveModes struct {
 	Root            string
-	Prober          func(ctx context.Context, archiveRoot string) bool
+	Prober          ArchiveProber
 	UploadMode      bool
 	OfflineFallback bool
 }

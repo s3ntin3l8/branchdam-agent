@@ -16,9 +16,13 @@ func TestMain(m *testing.M) {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	for _, k := range []string{"XDG_CONFIG_HOME", "HOME", "AppData"} {
+	for _, k := range []string{"XDG_CONFIG_HOME", "XDG_STATE_HOME", "HOME", "AppData", "LOCALAPPDATA"} {
 		_ = os.Setenv(k, dir)
 	}
+	// No test registers a real login item: launchd and the Run key are not
+	// covered by the directory redirect above.
+	enableStartOnLoginFunc = func(string) error { return nil }
+	disableStartOnLoginFunc = func() error { return nil }
 	code := m.Run()
 	_ = os.RemoveAll(dir)
 	os.Exit(code)

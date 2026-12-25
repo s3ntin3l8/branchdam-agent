@@ -63,6 +63,7 @@ type ActionRunner interface {
 	FailedQueueRows(ctx context.Context, limit int) ([]FailedQueueRow, error)
 	RetryFailedQueueRows(ctx context.Context, nodeUUID string) (QueueRetryCounts, error)
 	AnswerDeletedCopies(ctx context.Context, trash bool) (int, error)
+	OpenInboxPage() error
 }
 
 // UpdateChecker is the one-method subset of the self-update subsystem the
@@ -286,6 +287,7 @@ func (s *StatusServer) registerAPIRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/actions/queue-retry", s.withAPIAuth(s.handleActionQueueRetry))
 	mux.HandleFunc("POST /api/actions/deleted-copies-answer", s.withAPIAuth(s.handleActionDeletedCopiesAnswer))
 	mux.HandleFunc("POST /api/actions/rollback-update", s.withAPIAuth(s.handleActionRollbackUpdate))
+	mux.HandleFunc("POST /api/actions/open-inbox", s.withAPIAuth(s.handleActionOpenInbox))
 }
 
 func (s *StatusServer) writeJSON(w http.ResponseWriter, status int, v any) {
@@ -557,6 +559,9 @@ type ingestActionResult struct {
 	// QueuedUnreachable / DeferredUnreachable: see IngestSummary.
 	QueuedUnreachable   int `json:"queuedUnreachable"`
 	DeferredUnreachable int `json:"deferredUnreachable"`
+	// QueuedRedirected / DeferredRedirected: see IngestSummary.
+	QueuedRedirected   int `json:"queuedRedirected,omitempty"`
+	DeferredRedirected int `json:"deferredRedirected,omitempty"`
 	// QueuedStorageFull / DeferredStorageFull / StorageFull: see
 	// IngestSummary.
 	QueuedStorageFull   int    `json:"queuedStorageFull,omitempty"`
@@ -580,6 +585,8 @@ func newIngestActionResult(sum IngestSummary) ingestActionResult {
 		Queued:              sum.Queued,
 		QueuedUnreachable:   sum.QueuedUnreachable,
 		DeferredUnreachable: sum.DeferredUnreachable,
+		QueuedRedirected:    sum.QueuedRedirected,
+		DeferredRedirected:  sum.DeferredRedirected,
 		QueuedStorageFull:   sum.QueuedStorageFull,
 		DeferredStorageFull: sum.DeferredStorageFull,
 		StorageFull:         sum.StorageFull,
@@ -1399,4 +1406,17 @@ func (s *StatusServer) handleActionRollbackUpdate(w http.ResponseWriter, _ *http
 	}
 	status, started := s.UpdateRollback.StartRollback()
 	s.writeJSON(w, http.StatusOK, rollbackUpdateActionResult{Started: started, Status: status})
+}
+
+// handleActionOpenInbox opens the server's inbox page in the browser.
+func (s *StatusServer) handleActionOpenInbox(w http.ResponseWriter, _ *http.Request) {
+	if s.Actions == nil {
+		http.Error(w, "runner not configured", http.StatusServiceUnavailable)
+		return
+	}
+	if err := s.Actions.OpenInboxPage(); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	s.writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }

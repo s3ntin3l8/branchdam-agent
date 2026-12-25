@@ -207,20 +207,23 @@ func renameNoClobber(tmpPath, finalPath string) error {
 //     removed before starting -- it never got renamed into place and is
 //     therefore incomplete, and the name marks it as the agent's own.
 //
-// opts applies only to the copy itself, never to either of the two
-// internal Verify calls above -- those are this function's own idempotency
-// safety net (see the doc comment above), a distinct phase from "copying"
-// that a caller-supplied byte-count callback can't be relabeled as after
-// the fact. A caller wanting verify-phase progress for the archive
-// destination should call Verify directly.
+// WithContext cancels the copy and both internal Verify calls above; the
+// returned error then wraps the context's. A placed copy whose read-back was
+// cancelled is left in place and re-checked by the next call. WithProgress
+// applies only to the copy itself: those Verify calls are this function's own
+// idempotency safety net, a distinct phase from "copying" that a
+// caller-supplied byte-count callback can't be relabeled as after the fact. A
+// caller wanting verify-phase progress for the archive destination should
+// call Verify directly.
 func CopyToArchive(localPath, archivePath, wantFullHash string, opts ...WriteOption) error {
+	o := applyWriteOptions(opts)
 	if existing, err := os.Lstat(archivePath); err == nil {
 		// Only a regular file can be "already done". Anything else at the
 		// final name -- a directory, a device, or a symlink, even one that
 		// points at an identical file -- is a conflict: following symlinks
 		// at the archive path is a deliberate future opt-in, not a default.
 		if existing.Mode().IsRegular() {
-			vr, verr := archiveVerifyFn(archivePath, wantFullHash)
+			vr, verr := archiveVerifyFn(archivePath, wantFullHash, WithContext(o.ctx))
 			if verr != nil {
 				// Couldn't read it (flaky mount?): neither "done" nor a
 				// proven conflict -- let the caller retry later.
@@ -265,7 +268,6 @@ func CopyToArchive(localPath, archivePath, wantFullHash string, opts ...WriteOpt
 
 	hasher := blake3.New()
 	writers := []io.Writer{dst, hasher}
-	o := applyWriteOptions(opts)
 	if o.onBytes != nil {
 		writers = append(writers, &progressWriter{onBytes: o.onBytes})
 	}
@@ -298,7 +300,7 @@ func CopyToArchive(localPath, archivePath, wantFullHash string, opts ...WriteOpt
 		return err // transient: the next attempt re-examines whatever is there now
 	}
 
-	vr, err := archiveVerifyFn(archivePath, wantFullHash)
+	vr, err := archiveVerifyFn(archivePath, wantFullHash, WithContext(o.ctx))
 	if err != nil {
 		// Couldn't re-read it (flaky mount, transport error): that says
 		// nothing about the bytes, which were hash-checked on the way in.

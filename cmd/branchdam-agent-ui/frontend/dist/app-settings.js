@@ -39,7 +39,11 @@ const ADVANCED_GROUPS = [
         addLabel: "Add entry",
         placeholder: "Volume path or label",
         emptyNote: "None — every new card asks before importing (if the card prompt is on).",
-        note: "Volume paths or labels imported without asking. The card prompt's “Always auto-import” answer adds to this list.",
+        note: "Volume paths or labels imported without asking. The card prompt's “Always auto-import” answer adds to this list; for a Windows drive it adds the card's serial number (volume:1A2B-3C4D).",
+        rowNote: (v) => {
+          const drive = /^([a-z]):[\\/]+$/i.exec(v);
+          return drive ? `Any drive in ${drive[1].toUpperCase()}: is imported without asking.` : "";
+        },
       },
       {
         key: "ingest.preflightTimeoutSecs",
@@ -359,10 +363,10 @@ function renderTextField(f, sv) {
   input.type = f.password ? "password" : "text";
   input.value = f.get(sv) ?? "";
   if (f.placeholder) input.placeholder = f.placeholder(sv);
+  labelControl(label, input);
   row.appendChild(input);
 
-  const status = document.createElement("span");
-  status.className = "field-status";
+  const status = statusSpan();
 
   // commit is the one save path, called both from a manual edit's "change"
   // event and from a successful Browse pick -- assigning input.value
@@ -454,6 +458,7 @@ function renderReadOnlyField(f, sv) {
   input.readOnly = true;
   input.className = "readonly";
   input.value = f.get(sv) ?? "";
+  labelControl(label, input);
   row.appendChild(input);
   wrap.appendChild(row);
 
@@ -474,8 +479,7 @@ function renderFolderListField(f, sv) {
   wrap.appendChild(rows);
 
   let values = [...(f.get(sv) ?? [])];
-  const status = document.createElement("span");
-  status.className = "field-status";
+  const status = statusSpan();
 
   function commit() {
     saveSetting(
@@ -505,6 +509,7 @@ function renderFolderListField(f, sv) {
       const input = document.createElement("input");
       input.type = "text";
       input.value = val;
+      input.setAttribute("aria-label", `${f.label} ${i + 1}`);
       input.addEventListener("change", () => {
         values[i] = input.value;
         commit();
@@ -514,6 +519,7 @@ function renderFolderListField(f, sv) {
       const remove = document.createElement("button");
       remove.type = "button";
       remove.textContent = "Remove";
+      remove.setAttribute("aria-label", `Remove ${f.label} ${i + 1}`);
       remove.addEventListener("click", () => {
         values.splice(i, 1);
         render();
@@ -582,8 +588,7 @@ function renderChipListField(f, sv) {
   chipBox.className = "chip-box";
   row.appendChild(chipBox);
 
-  const status = document.createElement("span");
-  status.className = "field-status";
+  const status = statusSpan();
   row.appendChild(status);
 
   // normalizeExtension mirrors the server-side rule (splitCommaExtensions
@@ -645,6 +650,7 @@ function renderChipListField(f, sv) {
       }
     });
     input.addEventListener("blur", commitToken);
+    labelControl(label, input);
     chipBox.appendChild(input);
   }
 
@@ -671,8 +677,7 @@ function renderPathMappingField(f, sv) {
   // match the wire shape exactly, not "WorkstationPath"/"ContainerPath"
   // the way every other field on this page does.
   let entries = (f.get(sv) ?? []).map((e) => ({ ws: e.workstationPath, cp: e.containerPath }));
-  const status = document.createElement("span");
-  status.className = "field-status";
+  const status = statusSpan();
 
   async function commit() {
     const app = getApp();
@@ -735,6 +740,7 @@ function renderPathMappingField(f, sv) {
       const ws = document.createElement("input");
       ws.type = "text";
       ws.placeholder = "Workstation path";
+      ws.setAttribute("aria-label", `Workstation path ${i + 1}`);
       ws.value = entry.ws;
       ws.addEventListener("change", () => {
         entry.ws = ws.value;
@@ -743,6 +749,7 @@ function renderPathMappingField(f, sv) {
       const cp = document.createElement("input");
       cp.type = "text";
       cp.placeholder = "Container path";
+      cp.setAttribute("aria-label", `Container path ${i + 1}`);
       cp.value = entry.cp;
       cp.addEventListener("change", () => {
         entry.cp = cp.value;
@@ -751,6 +758,7 @@ function renderPathMappingField(f, sv) {
       const remove = document.createElement("button");
       remove.type = "button";
       remove.textContent = "Remove";
+      remove.setAttribute("aria-label", `Remove path mapping ${i + 1}`);
       remove.addEventListener("click", () => {
         entries.splice(i, 1);
         render();
@@ -820,8 +828,7 @@ function renderArchiveMethodField(sv, onModeSaved) {
   group.setAttribute("role", "radiogroup");
   group.setAttribute("aria-label", "Archive method");
 
-  const status = document.createElement("span");
-  status.className = "field-status";
+  const status = statusSpan();
 
   const options = [
     [true, "Upload to server (recommended)"],
@@ -914,9 +921,9 @@ function renderCheckboxField(f, sv) {
 
   const label = document.createElement("label");
   label.textContent = f.label;
+  labelControl(label, input);
 
-  const status = document.createElement("span");
-  status.className = "field-status";
+  const status = statusSpan();
 
   input.addEventListener("change", async () => {
     // A checkbox has no "keep editing" state the way a text field does --
@@ -972,10 +979,10 @@ function renderSelectField(label, options, current, onChange, note) {
     select.appendChild(opt);
   }
   select.value = currentStr;
+  labelControl(labelEl, select);
   row.appendChild(select);
 
-  const status = document.createElement("span");
-  status.className = "field-status";
+  const status = statusSpan();
   let lastGood = select.value;
   select.addEventListener("change", async () => {
     // A select has no "keep editing" state -- a failed save must revert
@@ -1013,10 +1020,10 @@ function renderNumberField(f, sv) {
   input.step = "1";
   if (typeof f.min === "number") input.min = String(f.min);
   input.value = String(f.get(sv) ?? 0);
+  labelControl(label, input);
   row.appendChild(input);
 
-  const status = document.createElement("span");
-  status.className = "field-status";
+  const status = statusSpan();
   input.addEventListener("change", () => {
     // An unparseable entry ("-", "1e") also reads as "" on a number
     // input; only a genuinely cleared field means 0 (the default).
@@ -1056,8 +1063,7 @@ function renderTextListField(f, sv) {
 
   let values = [...(f.get(sv) ?? [])];
   const seen = new Set(values);
-  const status = document.createElement("span");
-  status.className = "field-status";
+  const status = statusSpan();
   let chain = Promise.resolve();
 
   async function mergeUnseen() {
@@ -1112,6 +1118,7 @@ function renderTextListField(f, sv) {
       const input = document.createElement("input");
       input.type = "text";
       input.value = val;
+      input.setAttribute("aria-label", `${f.label} ${i + 1}`);
       if (f.placeholder) input.placeholder = f.placeholder;
       input.addEventListener("change", () => {
         values[i] = input.value.trim();
@@ -1123,6 +1130,7 @@ function renderTextListField(f, sv) {
       const remove = document.createElement("button");
       remove.type = "button";
       remove.textContent = "Remove";
+      remove.setAttribute("aria-label", `Remove ${f.label} ${i + 1}`);
       remove.addEventListener("click", () => {
         const wasBlank = values[i].trim() === "";
         values.splice(i, 1);
@@ -1133,7 +1141,7 @@ function renderTextListField(f, sv) {
       row.appendChild(remove);
 
       if (i === values.length - 1) row.appendChild(status);
-      rows.appendChild(row);
+      rows.appendChild(withNote(row, f.rowNote?.(val)));
     });
 
     const addRow = document.createElement("div");
@@ -1214,6 +1222,9 @@ function renderIntegrationBlock(iv) {
   // untagged Go field, so a Title-less snapshot (older agent, test
   // literal) still renders the raw ID instead of going blank (issue #221).
   h3.textContent = iv.Title || iv.ID;
+  h3.id = `integration-title-${iv.ID}`;
+  block.setAttribute("role", "group");
+  block.setAttribute("aria-labelledby", h3.id);
   block.appendChild(h3);
   if (iv.Unsupported) {
     const p = document.createElement("p");
@@ -1291,9 +1302,9 @@ function renderIntegrationBlock(iv) {
   // field that's actually fine left blank.
   if (isResolve) pathInput.placeholder = iv.CatalogPathSet ? "(configured — leave blank to keep)" : "(auto-detect)";
   if (isApplePhotos) pathInput.placeholder = "(default: ~/Pictures/Photos Library.photoslibrary)";
+  labelControl(pathLabel, pathInput);
   pathRow.appendChild(pathInput);
-  const pathStatus = document.createElement("span");
-  pathStatus.className = "field-status";
+  const pathStatus = statusSpan();
   // commit is shared between a manual edit's "change" event and a
   // successful Browse pick, same reasoning as renderTextField's own
   // commit() -- assigning pathInput.value programmatically doesn't fire
@@ -1360,9 +1371,9 @@ function renderIntegrationBlock(iv) {
     const rwInput = document.createElement("input");
     rwInput.type = "text";
     rwInput.value = iv.PathRewrites ?? "";
+    labelControl(rwLabel, rwInput);
     rewriteRow.appendChild(rwInput);
-    const rwStatus = document.createElement("span");
-    rwStatus.className = "field-status";
+    const rwStatus = statusSpan();
     rwInput.addEventListener("change", async () => {
       const app = getApp();
       if (!app) return;
@@ -1555,7 +1566,9 @@ async function loadSettings(retry = true) {
     // (only on a config revision change, and never under an in-flight
     // action or a recent edit), not on a timer, so an in-progress edit is
     // never overwritten.
-    byId("settings-error").textContent = String(err);
+    // Only on a change, so the alert is not re-read on every retry.
+    const el = byId("settings-error");
+    if (el.textContent !== String(err)) el.textContent = String(err);
     setTimeout(loadSettings, POLL_INTERVAL_MS);
   }
 }

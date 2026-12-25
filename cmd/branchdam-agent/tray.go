@@ -26,6 +26,7 @@ import (
 	"github.com/s3ntin3l8/branchdam-agent/internal/branchdam"
 	"github.com/s3ntin3l8/branchdam-agent/internal/bundledexiftool"
 	"github.com/s3ntin3l8/branchdam-agent/internal/config"
+	"github.com/s3ntin3l8/branchdam-agent/internal/editinbox"
 	"github.com/s3ntin3l8/branchdam-agent/internal/ingest"
 	"github.com/s3ntin3l8/branchdam-agent/internal/protocolhandler"
 	"github.com/s3ntin3l8/branchdam-agent/internal/queue"
@@ -190,7 +191,7 @@ func trayResortPrompt(run dialogRunner) tray.ResortPrompt {
 type trayIngestGate struct {
 	dialog   dialogRunner
 	settings *configSettings
-	lookup   func(ctx context.Context, path string) (label string, size string)
+	lookup   func(ctx context.Context, path string) (label, size, id string)
 	// count pre-counts what an import would pick up, for the prompt text,
 	// bounded by countTimeout.
 	count        func(ctx context.Context, root string, allowed []string) (ingest.ImportableCounts, error)
@@ -216,26 +217,26 @@ func newTrayIngestGate(dialog dialogRunner, settings *configSettings) *trayInges
 
 func (g *trayIngestGate) Confirm(ctx context.Context, volumePath, volumeName string) (bool, error) {
 	cfg := g.settings.currentConfig()
-	cleanPath := filepath.Clean(volumePath)
 	baseName := filepath.Base(volumePath)
 
-	// Check if volumePath or volumeName matches any entry in ingest.autoImportPaths
-	for _, p := range cfg.Ingest.AutoImportPaths {
-		if p == volumePath || filepath.Clean(p) == cleanPath || p == volumeName || p == baseName {
-			return true, nil
-		}
+	// An entry naming the mount path needs no look at the volume.
+	if matchesAutoImportPath(cfg.Ingest.AutoImportPaths, volumePath, volumeName) {
+		return true, nil
 	}
 
-	label, size := baseName, ""
+	label, size, id := baseName, "", ""
 	if g.lookup != nil {
-		l, s := g.lookup(ctx, volumePath)
+		l, s, i := g.lookup(ctx, volumePath)
 		if l != "" {
 			label = l
 		}
-		size = s
+		size, id = s, i
 	}
 	if volumeName != "" && label == baseName {
 		label = volumeName
+	}
+	if matchesAutoImportVolume(cfg.Ingest.AutoImportPaths, label, id) {
+		return true, nil
 	}
 
 	counts, dcim, err := g.inspectVolume(ctx, volumePath, cfg.Ingest.AllowedExtensions)
@@ -274,13 +275,22 @@ func (g *trayIngestGate) Confirm(ctx context.Context, volumePath, volumeName str
 	case dialogExitOK:
 		return true, nil
 	case dialogExitExtraButton:
-		// Always auto-import: write the volume label/path to ingest.autoImportPaths in config
+		// Always auto-import: remember the volume in ingest.autoImportPaths.
+		entry := volumePath
+		if isDriveRoot(volumePath) {
+			if id == "" {
+				// Storing the letter would cover whatever mounts there next.
+				slog.Warn("the volume has no readable serial number; not remembering it for auto-import", "volume", volumePath)
+				return true, nil
+			}
+			entry = volumeIDEntry(id, label)
+		}
 		newPaths := append([]string(nil), cfg.Ingest.AutoImportPaths...)
-		if !slices.Contains(newPaths, volumePath) {
-			newPaths = append(newPaths, volumePath)
+		if !slices.Contains(newPaths, entry) {
+			newPaths = append(newPaths, entry)
 		}
 		if err := g.settings.SetStringSlice("ingest.autoImportPaths", newPaths); err != nil {
-			slog.Warn("failed to persist auto-import path", "path", volumePath, "err", err)
+			slog.Warn("failed to persist auto-import path", "path", entry, "err", err)
 		}
 		return true, nil
 	case dialogExitCanceled:
@@ -393,12 +403,19 @@ func formatDateRange(oldest, newest time.Time) string {
 	return oldest.Format(full) + " – " + newest.Format(full)
 }
 
-func lookupVolumeLabelAndSize(ctx context.Context, path string) (label string, sizeStr string) {
+func lookupVolumeLabelAndSize(ctx context.Context, path string) (label, sizeStr, id string) {
 	label = filepath.Base(path)
 	ctx, cancel := context.WithTimeout(ctx, 1*time.Second)
 	defer cancel()
 
 	switch runtime.GOOS {
+	case "windows":
+		// An unlabelled volume keeps the path as its label.
+		l, serial := windowsVolumeInfo(ctx, path)
+		if l != "" {
+			label = l
+		}
+		id = serial
 	case "darwin":
 		out, err := exec.CommandContext(ctx, "diskutil", "info", path).Output()
 		if err == nil {
@@ -454,7 +471,7 @@ func lookupVolumeLabelAndSize(ctx context.Context, path string) (label string, s
 			}
 		}
 	}
-	return label, sizeStr
+	return label, sizeStr, id
 }
 
 func formatByteSize(bytes uint64) string {
@@ -662,6 +679,23 @@ func runTrayCmd(args []string) int {
 		return fail("%v", err)
 	}
 
+	// Listen (not ListenAndServe) comes before the handshake, queue.db, the
+	// timers, session-token generation and login-item registration, so the
+	// bind itself is this tray's single-instance guard: a second tray
+	// process (including one a KeepAlive=false LaunchAgent's RunAtLoad might
+	// start while a self-update relaunch is still spinning up its own status
+	// server) fails here, before any of those. Log setup and the first-run
+	// config writes above have already happened. The status sources are
+	// wired below, before Serve.
+	statusSrv := tray.NewStatusServer(cfg.Tray.StatusAddrOrDefault(), nil, nil, version)
+	statusLn, err := statusSrv.Listen()
+	if err != nil {
+		return fail("cannot bind %s (another branchdam-agent tray may already be running): %v", statusSrv.Addr, err)
+	}
+	// Serve's shutdown closes the listener too; this covers any return that
+	// never gets that far.
+	defer func() { _ = statusLn.Close() }()
+
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
@@ -683,7 +717,7 @@ func runTrayCmd(args []string) int {
 	defer runner.CloseIngester()
 	runner.SetConfigIncomplete(configIncomplete, missingFields)
 	runner.SetArchiveRoot(cfg.Ingest.ArchiveRoot)
-	runner.SetArchiveProber(func(pctx context.Context, root string) bool {
+	runner.SetArchiveProber(func(pctx context.Context, root string) (bool, ingest.HoldReason) {
 		return probeArchive(pctx, root, client, cfg.Ingest.EffectiveUploadStream())
 	})
 	runner.SetUploadMode(cfg.Ingest.EffectiveUploadStream())
@@ -737,6 +771,7 @@ func runTrayCmd(args []string) int {
 
 	settings := newConfigSettings(resolvedPath, cfg, runner)
 	settings.SetServerLocations(serverLocations)
+	settings.SetServerClient(client)
 	settings.lifetime = ctx
 
 	// Integration syncers (issue #57): started unconditionally, unlike the
@@ -805,13 +840,19 @@ func runTrayCmd(args []string) int {
 			settings.SetQueueStore(queueStore)
 
 			deleteDefaults := &deleteDefaultHolder{}
-			var drainer tray.Drainer = &queueDrainer{deleteDefault: deleteDefaults, client: client, store: queueStore, agentID: cfg.AgentID, uploadCtx: ctx, uploadGate: runner.UploadGate, resumableMinBytes: cfg.Ingest.ResumableUploadMinBytes, preflightTimeoutSecs: cfg.Ingest.PreflightTimeoutSecs}
+			var drainer tray.Drainer = &queueDrainer{onNamingTemplate: settings.templateSink(cfg.Server.BaseURL), deleteDefault: deleteDefaults, client: client, store: queueStore, agentID: cfg.AgentID, uploadCtx: ctx, uploadGate: runner.UploadGate, resumableMinBytes: cfg.Ingest.ResumableUploadMinBytes, preflightTimeoutSecs: cfg.Ingest.PreflightTimeoutSecs}
 			var pruner tray.Pruner
 			if cfg.Prune.Enabled {
 				pruner = &queuePruner{client: client, store: queueStore, cfg: cfg}
 			}
 			runner.SetQueueDeps(&queueCountsReader{store: queueStore}, drainer, pruner)
 			deletePrompt := trayLocalDeletePrompt(dialog)
+			// Read before any drain or re-sort can start a move of its own.
+			interrupted, err := queueStore.MovingLocalCopies(ctx)
+			if err != nil {
+				slog.Warn("could not read interrupted local copy moves", "err", err)
+			}
+			deleteDefaults.setInterrupted(interrupted)
 			runner.SetLocalDeleteReporter(&localDeleteReporter{
 				client: client, store: queueStore, agentID: cfg.AgentID, defaults: deleteDefaults,
 				editRoot: func() string { return settings.currentConfig().Ingest.LocalEditRoot },
@@ -852,6 +893,20 @@ func runTrayCmd(args []string) int {
 		}
 	}
 
+	// Edit inbox folder (ingest.editInboxFolder): its own loop, always
+	// running so the setting can be switched on at any time. It holds while
+	// uploads are paused or metered (Runner.UploadGate).
+	inbox := &editinbox.Watcher{Hold: runner.UploadGate, Notify: func(title, message string) {
+		go func() {
+			if dialog != nil {
+				_, _, _ = dialog(context.Background(), "-kind", "notify", "-title", title, "-message", message)
+			}
+		}()
+	}}
+	settings.editInbox = inbox
+	registerEditInbox(runner, inbox, client, cfg, queueStore)
+	go inbox.Run(ctx, editinbox.DefaultInterval)
+
 	// "Re-sort scratch to match server…": wired with or without a queue (a
 	// nil queueStore just means no upload rows to hold back or relocate).
 	runner.SetResorter(&trayResorter{settings: settings, store: queueStore, pick: func(ctx context.Context, title, start string) (string, error) {
@@ -881,9 +936,10 @@ func runTrayCmd(args []string) int {
 
 	updater := newSelfUpdateAgent(cfg, version)
 
-	statusSrv := tray.NewStatusServer(cfg.Tray.StatusAddrOrDefault(), func() tray.Status {
+	statusSrv.StatusFunc = func() tray.Status {
 		return runner.Status(updater.StatusWithRollback())
-	}, settings.Snapshot, version)
+	}
+	statusSrv.SettingsFunc = settings.Snapshot
 	statusSrv.Actions = runner
 	statusSrv.Settings = settings
 	statusSrv.Updates = updater
@@ -902,17 +958,6 @@ func runTrayCmd(args []string) int {
 		slog.Warn("session token generation failed; loopback API actions disabled this session", "err", err)
 	} else {
 		statusSrv.Token = token
-	}
-
-	// Listen (not ListenAndServe) is called before tray.Run starts, so
-	// the bind itself acts as this tray's single-instance guard: a
-	// second tray process (including one a KeepAlive=false LaunchAgent's
-	// RunAtLoad might start while a self-update relaunch is still
-	// spinning up its own status server) fails here rather than silently
-	// running two trays side by side.
-	statusLn, err := statusSrv.Listen()
-	if err != nil {
-		return fail("cannot bind %s (another branchdam-agent tray may already be running): %v", statusSrv.Addr, err)
 	}
 
 	// Publish the address actually bound so the Settings window and MCP
@@ -1303,13 +1348,8 @@ func handshakeSaveCallback(ops runtimeStateOps, runtimePath string) func(t time.
 		if err != nil {
 			return err
 		}
-		return ops.Save(runtimePath, runtimeState.State{
-			LastHandshakeAt:             t,
-			ResolveEmittedMemberships:   cur.ResolveEmittedMemberships,
-			ResolveMembershipCapReached: cur.ResolveMembershipCapReached,
-			ResolveScopeID:              cur.ResolveScopeID,
-			IntegrationLastSyncAt:       cur.IntegrationLastSyncAt,
-		})
+		cur.LastHandshakeAt = t
+		return ops.Save(runtimePath, cur)
 	}
 }
 
@@ -1395,12 +1435,8 @@ func wireResolveSyncCallback(runtimePath string) func(entries []tray.SyncMembers
 		if err != nil {
 			return err
 		}
-		st := runtimeState.State{
-			LastHandshakeAt:             rt.LastHandshakeAt,
-			ResolveScopeID:              rt.ResolveScopeID,
-			ResolveMembershipCapReached: rt.ResolveMembershipCapReached,
-			IntegrationLastSyncAt:       rt.IntegrationLastSyncAt,
-		}
+		st := rt
+		st.ResolveEmittedMemberships = nil
 		if len(entries) > 0 {
 			st.ResolveEmittedMemberships = make([]runtimeState.MembershipEntry, len(entries))
 			for i, m := range entries {
@@ -1414,16 +1450,16 @@ func wireResolveSyncCallback(runtimePath string) func(entries []tray.SyncMembers
 // probeArchive tests whether the archive destination is reachable before an
 // online ingest pass is attempted. If uploadStream is true, it calls the
 // authenticated branchDAM hello endpoint within a 2-second timeout and
-// reports unreachable on no answer or a 5xx (a 4xx refusal is reachable);
-// otherwise,
-// it verifies that archiveRoot can be stat'd within 2 seconds.
-func probeArchive(ctx context.Context, archiveRoot string, client *branchdam.Client, uploadStream bool) bool {
+// reports unreachable on no answer or a 5xx (a 4xx refusal is reachable),
+// and on a redirect, with ingest.HoldRedirected as the reason. Otherwise it
+// verifies that archiveRoot can be stat'd within 2 seconds.
+func probeArchive(ctx context.Context, archiveRoot string, client *branchdam.Client, uploadStream bool) (bool, ingest.HoldReason) {
 	probeCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 
 	if uploadStream {
 		if client == nil {
-			return false
+			return false, ""
 		}
 		_, err := client.Hello(probeCtx)
 		// A server that answers with a 4xx refusal (a revoked key, 403) is
@@ -1431,12 +1467,16 @@ func probeArchive(ctx context.Context, archiveRoot string, client *branchdam.Cli
 		// refusal, rather than every upload of the card being queued as
 		// "server unreachable" (ingest.HoldUnreachable) and retried by the
 		// drain forever. No answer, or a 5xx, is unreachable.
+		var redirect *branchdam.RedirectError
+		if errors.As(err, &redirect) {
+			return false, ingest.HoldRedirected
+		}
 		var httpErr *branchdam.HTTPError
-		return err == nil || (errors.As(err, &httpErr) && httpErr.StatusCode >= 400 && httpErr.StatusCode < 500)
+		return err == nil || (errors.As(err, &httpErr) && httpErr.StatusCode >= 400 && httpErr.StatusCode < 500), ""
 	}
 
 	if archiveRoot == "" {
-		return false
+		return false, ""
 	}
 
 	statCh := make(chan error, 1)
@@ -1447,8 +1487,8 @@ func probeArchive(ctx context.Context, archiveRoot string, client *branchdam.Cli
 
 	select {
 	case <-probeCtx.Done():
-		return false
+		return false, ""
 	case err := <-statCh:
-		return err == nil
+		return err == nil, ""
 	}
 }

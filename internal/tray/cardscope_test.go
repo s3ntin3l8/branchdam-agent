@@ -301,3 +301,30 @@ func TestTriggerDetectedIngestEjectsOnlyMountPoints(t *testing.T) {
 		})
 	}
 }
+
+func TestWatchMenuState(t *testing.T) {
+	tests := []struct {
+		name             string
+		configIncomplete bool
+		watchDirs        int
+		removableDrives  bool
+		wantTitle        string
+		wantCanIngest    bool
+	}{
+		{"incomplete config", true, 0, false, "Watch directories: not configured", false},
+		{"incomplete config with removable drives", true, 1, true, "Watch directories: not configured", false},
+		{"nothing to watch", false, 0, false, "Watch directories: none configured", false},
+		{"removable drives only", false, 0, true, "Watching removable drives", true},
+		{"one directory", false, 1, false, "Watching 1 directory", true},
+		{"two directories with removable drives", false, 2, true, "Watching 2 directories", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			title, canIngest := watchMenuState(tt.configIncomplete, tt.watchDirs, tt.removableDrives)
+			if title != tt.wantTitle || canIngest != tt.wantCanIngest {
+				t.Errorf("watchMenuState(%v, %d, %v) = %q, %v; want %q, %v",
+					tt.configIncomplete, tt.watchDirs, tt.removableDrives, title, canIngest, tt.wantTitle, tt.wantCanIngest)
+			}
+		})
+	}
+}

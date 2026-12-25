@@ -15,7 +15,7 @@ import (
 
 func TestHandleActionIngest(t *testing.T) {
 	cardPath := filepath.Join(t.TempDir(), "Card..2024")
-	actions := &spyActions{ingestSummary: IngestSummary{CardPath: cardPath, Submitted: 3, Queued: 2}}
+	actions := &spyActions{ingestSummary: IngestSummary{CardPath: cardPath, Submitted: 3, Queued: 2, QueuedRedirected: 1, Deferred: 4, DeferredRedirected: 4}}
 	s := &StatusServer{Addr: "127.0.0.1:38080", Token: "tok", Actions: actions}
 	mux := http.NewServeMux()
 	s.registerAPIRoutes(mux)
@@ -39,6 +39,9 @@ func TestHandleActionIngest(t *testing.T) {
 	}
 	if got.Queued != 2 {
 		t.Errorf("Queued = %d, want 2", got.Queued)
+	}
+	if got.QueuedRedirected != 1 || got.DeferredRedirected != 4 {
+		t.Errorf("QueuedRedirected, DeferredRedirected = %d, %d, want 1, 4", got.QueuedRedirected, got.DeferredRedirected)
 	}
 }
 

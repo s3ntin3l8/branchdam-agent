@@ -69,6 +69,12 @@ ingest:
   # SAME template, which is what makes the local copy mirror the archive
   # subtree by construction.
   pathTemplate: "{yyyy}/{yyyy}-{mm}-{dd}_{camera_model}/{original_name}"
+  # A local folder your editors export finished files into. The tray uploads
+  # each file (and .dam.json manifests) to the server's inbox once its size
+  # and mtime stop changing, and never deletes, moves or changes anything in
+  # it. Must not overlap localEditRoot, archiveRoot or a camera card. Needs
+  # the offline queue. Empty (the default) is off.
+  # editInboxFolder: "D:\\Photos\\Exports"
   # Parent directories polled for newly mounted removable volumes (used by
   # the tray's card-detection loop, not by a direct `ingest --card <path>`
   # invocation). On Windows every removable drive (SD/CF reader, USB stick)
@@ -93,9 +99,12 @@ ingest:
   # drain). Set to -1 to disable the check entirely.
   # preflightTimeoutSecs: 5
   # Defer upload-stream bytes and queue drain HTTP calls when on a metered
-  # or hotspot connection (e.g. cellular, tethered). A deferred upload keeps
-  # its verified local copy but is not queued: re-insert the card on an
-  # unmetered connection to upload it. Default false.
+  # or hotspot connection (e.g. cellular, tethered). A held-back upload keeps
+  # its verified local copy and is queued, then sent automatically once the
+  # link is unmetered, so the card can be ejected. Only with the queue off
+  # (offline.queueEnabled: false), or if writing to it fails, do you have to
+  # re-insert the card (see docs/offline-queue.md, "Upload mode on a metered
+  # connection"). Default false.
   # pauseUploadOnMetered: false
   # Automatically unmount and eject the camera card volume after a successful
   # verified ingest. Only a card volume directly under one of cardRoots that
@@ -112,6 +121,20 @@ ingest:
   # The desktop environment's PATH may not include Homebrew on macOS. Set an
   # absolute path there, commonly /opt/homebrew/bin/exiftool.
   # exiftoolPath: "/opt/homebrew/bin/exiftool"
+  # File extensions a card or folder import takes, matched case-insensitively,
+  # without the dot. Empty (the default) takes every file; OS metadata and
+  # editing-app caches are always skipped either way.
+  # allowedExtensions: ["jpg", "cr3", "mp4", "xmp"]
+  # Volume paths or labels the tray imports without asking first. The card
+  # prompt's "Always auto-import" answer adds to this list.
+  # autoImportPaths: ["EOS_DIGITAL"]
+  # Skip volumes that have no DCIM/ folder, so USB sticks and backup drives
+  # are not detected as cards. Default false.
+  # requireDCIM: false
+  # Upload mode only: the id of the branchDAM Tier-3 storage location that
+  # receives uploads. 0 or unset lets the server pick its first writable one.
+  # The Settings window offers it as "Target archive".
+  # uploadTargetLocationId: 0
 
 # M2's offline queue (branchdam-agent ingest --offline / queue-drain) -- see
 # docs/offline-queue.md for the full state machine this backs. The queue is
@@ -127,8 +150,9 @@ offline:
   # storage -- this file is the entire crash-safety guarantee (see
   # docs/offline-queue.md). Empty or unset means queue.db in the agent's
   # config directory, next to config.yaml (%AppData%\\branchdam-agent on
-  # Windows, ~/Library/Application Support/branchdam-agent on macOS).
-  queueDbPath: "C:\\ProgramData\\branchdam-agent\\queue.db"
+  # Windows, ~/Library/Application Support/branchdam-agent on macOS,
+  # ~/.config/branchdam-agent on Linux). Most installs should leave it unset.
+  # queueDbPath: "/path/to/queue.db"
   # Server-container path prefix EVENT_NODE_CREATED targets while a file's
   # archive bytes don't exist anywhere durable yet. The branchDAM server
   # must have a matching TIER0_LOCAL_STAGING storage_locations entry --
@@ -141,8 +165,8 @@ offline:
   # How often the tray (branchdam-agent tray) runs a drain pass on its own
   # timer, in seconds (issue #32) -- separate from `queue-drain -watch`'s
   # own -interval flag, which is a different process's own loop. Defaults
-  # to 5 if left unset. Not yet editable from the tray's settings menu --
-  # config-file only.
+  # to 5 if left unset. In the Settings window: Advanced -> Offline queue ->
+  # "Retry interval"; a change takes effect after the agent restarts.
   drainIntervalSecs: 5
 
 # The `prune` subcommand (branchdam#230-adjacent -- NOT real Tier-1
@@ -150,7 +174,8 @@ offline:
 # branchDAM's docs/workflow-coverage.md item 12). Deletes an offline-ingested
 # file's ingest.localEditRoot mirror once POST /api/v1/agent/node-status
 # confirms its Tier-3 archive copy is live and hash-verified. Only ever
-# considers queue.db rows -- requires offline.queueDbPath above to be set.
+# considers queue.db rows, so the offline queue above must be on (it is by
+# default).
 prune:
   # Off by default, on purpose: opt in explicitly per workstation before
   # `prune`/`prune -watch` will delete anything at all.
@@ -162,8 +187,9 @@ prune:
   minAgeHours: 24
   # How often the tray runs a prune pass on its own timer, in minutes
   # (issue #32), when enabled is true above -- separate from
-  # `prune -watch`'s own -interval flag. Defaults to 30 if left unset. Not
-  # yet editable from the tray's settings menu -- config-file only.
+  # `prune -watch`'s own -interval flag. Defaults to 30 if left unset. In the
+  # Settings window: Advanced -> Prune -> "Prune every"; a change takes effect
+  # after the agent restarts.
   intervalMinutes: 30
 
 # The tray shell (branchdam-agent tray). Both sub-sections are additive --
@@ -177,6 +203,9 @@ tray:
   # value on Windows) so the tray starts automatically at login. Off by
   # default -- opt in explicitly per workstation.
   startOnLogin: false
+  # Ask OK/Cancel before "Drain queue now", "Prune now", "Install and restart"
+  # and "Roll back". Default true.
+  confirmDestructive: true
 
 # github.com/creativeprojects/go-selfupdate. Checking for an update is ON
 # by default (enabled: true, or this key omitted entirely) -- it's a
@@ -198,9 +227,9 @@ selfUpdate:
 
 # Third-party catalog/NLE integrations. Each catalog reader is independently
 # opt-in; a fresh install has none enabled and every one of them in dry-run
-# mode -- see internal/luminar and, once wired into the tray, "Integrations"
-# in the tray menu. luminar-sync also reads this section as flag defaults
-# (explicit flags still win).
+# mode -- see internal/luminar and the Settings window's "Integrations"
+# panel. luminar-sync also reads its catalogPath and nodeIndexPath as flag
+# defaults (explicit flags still win; dryRun is not one of them).
 integrations:
   # DEPRECATED -- optional, no longer needed; files resolve via the import
   # queue and content hash. Still read as a silent fallback if set: a JSON
@@ -268,3 +297,9 @@ integrations:
     pathRewrites:
       - from: 'D:\Videos\'
         to: "/storage/archive/videos/"
+
+# Refuse to start, instead of only warning, when this file is readable by
+# group or world and holds a server.apiKey (chmod 600 fixes it; no effect on
+# Windows). The BRANCHDAM_AGENT_STRICT_CONFIG_PERMISSIONS environment
+# variable overrides it. Default false.
+strictConfigPermissions: false

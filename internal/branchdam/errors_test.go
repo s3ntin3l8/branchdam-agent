@@ -2,6 +2,8 @@ package branchdam
 
 import (
 	"encoding/json"
+	"fmt"
+	"net/http"
 	"testing"
 )
 
@@ -191,9 +193,16 @@ func TestHTTPErrorClassificationPrefersCode(t *testing.T) {
 		body string
 		want Classification
 	}{
-		{"fatal code on otherwise-transient 403", 403, problemJSON(403, "Forbidden", "nope", "NODE_NOT_OWNER"), ClassificationFatal},
+		{"fatal code on otherwise-transient 403", 403, problemJSON(403, "Forbidden", "nope", "NOT_NODE_OWNER"), ClassificationFatal},
+		{"path reserved", 400, problemJSON(400, "Bad Request", "x", "PATH_RESERVED"), ClassificationFatal},
+		{"path conflict", 409, problemJSON(409, "Conflict", "x", "PATH_CONFLICT"), ClassificationFatal},
+		// 400 and 409 problem documents are fatal by status alone, so these
+		// two are what pin the codes' membership in fatalCodes.
+		{"path reserved on otherwise-transient 500", 500, problemJSON(500, "Internal Server Error", "x", "PATH_RESERVED"), ClassificationFatal},
+		{"path conflict on otherwise-transient 403", 403, problemJSON(403, "Forbidden", "x", "PATH_CONFLICT"), ClassificationFatal},
+		{"plain-text 409 stays transient", 409, "conflict", ClassificationTransient},
 		{"fatal code on 500", 500, problemJSON(500, "Internal Server Error", "x", "HASH_CONFLICT"), ClassificationFatal},
-		{"transient code on otherwise-fatal 400", 400, problemJSON(400, "Bad Request", "x", "ARCHIVE_FILE_NOT_YET_PRESENT"), ClassificationTransient},
+		{"transient code on otherwise-fatal 400", 400, problemJSON(400, "Bad Request", "x", "ARCHIVE_FILE_NOT_PRESENT"), ClassificationTransient},
 		{"transient code on 404", 404, problemJSON(404, "Not Found", "media node not yet applied", "NODE_NOT_FOUND"), ClassificationTransient},
 		{"auth code", 401, problemJSON(401, "Unauthorized", "x", "AUTH_INVALID_KEY"), ClassificationTransient},
 		{"unknown code falls back to 409 rule", 409, problemJSON(409, "Conflict", "x", "SOMETHING_NEW"), ClassificationFatal},
@@ -202,6 +211,66 @@ func TestHTTPErrorClassificationPrefersCode(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			e := &HTTPError{StatusCode: tc.code, Body: tc.body}
+			if got := e.Classification(); got != tc.want {
+				t.Errorf("Classification() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestHTTPErrorClassificationServerCodes covers every row of the error
+// table in branchDAM's docs/agent-api.md, with each status the table lists
+// and a detail no body hint matches, so the verdict rests on code and status
+// alone. Where the table says "No" and the agent still retries, the row can
+// go through later once someone fixes the key, account or server.
+func TestHTTPErrorClassificationServerCodes(t *testing.T) {
+	const fatal, transient = ClassificationFatal, ClassificationTransient
+	cases := []struct {
+		code   string
+		status int
+		want   Classification
+	}{
+		{"AUTH_NOT_CONFIGURED", 503, transient},
+		{"AUTH_INVALID_KEY", 401, transient},
+		{"AUTH_INVALID_SIGNATURE", 401, transient},
+		{"AUTH_FORBIDDEN", 403, transient},
+		{"ACCOUNT_DISABLED", 403, transient},
+		{"AGENT_ID_MISMATCH", 403, fatal},
+		{"NOT_NODE_OWNER", 403, fatal},
+		{"VALIDATION_FAILED", 400, fatal},
+		{"VALIDATION_FAILED", 422, fatal},
+		{"PATH_OUTSIDE_STORAGE", 400, fatal},
+		{"PATH_OUTSIDE_STORAGE", 409, fatal},
+		{"PATH_RESERVED", 400, fatal},
+		{"PATH_CONFLICT", 409, fatal},
+		{"READ_ONLY_TARGET", 400, fatal},
+		{"READ_ONLY_TARGET", 403, fatal},
+		{"ARCHIVE_FILE_NOT_PRESENT", 400, transient},
+		// The server calls a re-send worthwhile; the agent deliberately ends
+		// the upload, like its own ErrUploadHashMismatch (docs/offline-queue.md).
+		{"CHECKSUM_MISMATCH", 400, fatal},
+		{"NODE_NOT_FOUND", 404, transient}, // bounded by Drain
+		{"HASH_CONFLICT", 409, fatal},
+		{"EVENT_UUID_CONFLICT", 409, fatal},
+		{"SNAPSHOT_CONFLICT", 409, fatal},
+		{"PAYLOAD_TOO_LARGE", 413, fatal},
+		{"TOO_MANY_IMPORTS", 429, transient},
+		{"INBOX_NOT_CONFIGURED", 409, fatal},
+		{"STORAGE_FULL", 507, transient},
+		{"STORAGE_NOT_CONFIGURED", 409, transient},
+		{"STORAGE_NOT_CONFIGURED", 500, transient},
+		{"STORAGE_NOT_CONFIGURED", 503, transient},
+		{"INTERNAL_ERROR", 500, transient},
+		{"ERR_SKIPPED_FILE", 422, fatal},
+		{"SERVICE_UNAVAILABLE", 503, transient},
+		{"FORBIDDEN", 403, transient},
+		{"NOT_FOUND", 404, fatal},
+		{"CONFLICT", 409, fatal},
+		{"ERROR", 418, transient},
+	}
+	for _, tc := range cases {
+		t.Run(fmt.Sprintf("%s %d", tc.code, tc.status), func(t *testing.T) {
+			e := &HTTPError{StatusCode: tc.status, Body: problemJSON(tc.status, http.StatusText(tc.status), "reworded", tc.code)}
 			if got := e.Classification(); got != tc.want {
 				t.Errorf("Classification() = %v, want %v", got, tc.want)
 			}

@@ -424,3 +424,31 @@ func TestSidecarPathFinderDuplicate(t *testing.T) {
 		}
 	}
 }
+
+func TestCameraSerial(t *testing.T) {
+	tests := []struct {
+		name string
+		row  map[string]any
+		want string
+	}{
+		{"none", map[string]any{}, ""},
+		{"exif wins", map[string]any{"EXIF:SerialNumber": "A1", "MakerNotes:SerialNumber": "B2"}, "A1"},
+		{"maker notes serial", map[string]any{"MakerNotes:SerialNumber": "B2", "MakerNotes:InternalSerialNumber": "C3"}, "B2"},
+		{"canon video", map[string]any{"MakerNotes:InternalSerialNumber": "C3"}, "C3"},
+		{"sony xavc", map[string]any{"XML:DeviceSerialNo": float64(5012345)}, "5012345"},
+		{"trimmed", map[string]any{"EXIF:SerialNumber": " A1 "}, "A1"},
+		{"large number", map[string]any{"EXIF:SerialNumber": float64(123456789012)}, "123456789012"},
+		{"zeros skipped", map[string]any{"EXIF:SerialNumber": "0000", "XML:DeviceSerialNo": "D4"}, "D4"},
+		{"numeric zero", map[string]any{"EXIF:SerialNumber": float64(0)}, ""},
+		{"numeric 0xFFFFFFFF", map[string]any{"XML:DeviceSerialNo": float64(4294967295)}, ""},
+		{"blank", map[string]any{"EXIF:SerialNumber": "  "}, ""},
+		{"gopro not read", map[string]any{"QuickTime:CameraSerialNumber": "C3441"}, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := cameraSerial(tt.row); got != tt.want {
+				t.Errorf("cameraSerial() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}

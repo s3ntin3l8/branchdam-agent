@@ -65,7 +65,7 @@ function renderHooks(status) {
             setFieldStatus(statusEl, "Opened", "saved");
           },
         },
-      ]),
+      ], false, `hook:${h.ID}`),
     );
   }
 }
@@ -83,7 +83,7 @@ function renderSelfUpdate(status, settings) {
     // update left on disk), so it stays available with checks turned off,
     // matching the tray menu's "Roll back" item.
     const rb = rollbackButton(status, su, settings);
-    if (rb) container.appendChild(actionButtonRow("Update actions", "", [rb], true));
+    if (rb) container.appendChild(actionButtonRow("Update actions", "", [rb], true, "selfupdate"));
     return;
   }
   const rows = [["Current version", su.CurrentVersion]];
@@ -164,7 +164,10 @@ function renderSelfUpdate(status, settings) {
               setFieldStatus(statusEl, String(err), "error");
               return;
             }
-            if (!confirmed) return;
+            if (!confirmed) {
+              setFieldStatus(statusEl, "");
+              return;
+            }
           }
           inFlightActions.add("applyUpdate");
           let result;
@@ -190,7 +193,7 @@ function renderSelfUpdate(status, settings) {
   const ordered = su.UpdateFound ? [installBtn, checkBtn] : [checkBtn];
   const rb = rollbackButton(status, su, settings);
   if (rb) ordered.push(rb);
-  container.appendChild(actionButtonRow("Update actions", "", ordered, true));
+  container.appendChild(actionButtonRow("Update actions", "", ordered, true, "selfupdate"));
 }
 
 // rollbackButton returns the "Roll back to <version>" button descriptor when the agent reports a
@@ -202,6 +205,7 @@ function rollbackButton(status, su, settings) {
   if (!su.RollbackVersion) return null;
   const ownsBinary = !!su.Phase && !["idle", "available", "failed", "checking"].includes(su.Phase);
   return {
+        key: "rollback",
         label: `Roll back to ${su.RollbackVersion}`,
         busyText: "Rolling back…",
         disabled: !!status.busy || ownsBinary,
@@ -294,6 +298,7 @@ function setupStep({ title, state, detailNode, panel, key, jumpLabel }) {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.textContent = jumpLabel ?? "Go to setting";
+    btn.dataset.focusKey = `setup:${title}`;
     btn.addEventListener("click", () => goToField(panel, key));
     row.appendChild(btn);
   }
@@ -676,7 +681,7 @@ function renderOverview(status, settings) {
       tile.appendChild(details);
     }
     if (t.actions && t.actions.length) {
-      tile.appendChild(actionButtonRow(`${t.title} actions`, "", t.actions, true));
+      tile.appendChild(actionButtonRow(`${t.title} actions`, "", t.actions, true, `overview:${t.title}`));
     }
     grid.appendChild(tile);
   }

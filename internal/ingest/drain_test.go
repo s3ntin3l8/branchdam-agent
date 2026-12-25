@@ -336,6 +336,55 @@ func TestDrainAuthAndServerErrorsLeaveRebasePending(t *testing.T) {
 	}
 }
 
+// TestDrainPathRefusalFailsRebaseForGood: a target path the server will
+// never accept is recorded FAILED on the first refusal and not sent again.
+func TestDrainPathRefusalFailsRebaseForGood(t *testing.T) {
+	cases := []struct {
+		code   string
+		status int
+	}{
+		{branchdam.CodePathReserved, 400},
+		{branchdam.CodePathConflict, 409},
+	}
+	for _, tc := range cases {
+		t.Run(tc.code, func(t *testing.T) {
+			dir := t.TempDir()
+			store := openStoreT(t)
+			seedMediaRow(t, store, dir, "uuid-path", []byte("hello"))
+			client := &fakeDrainClient{
+				rebase: func(branchdam.RebaseRequest) (*branchdam.RebaseResponse, error) {
+					return nil, &branchdam.HTTPError{StatusCode: tc.status, Body: fmt.Sprintf(`{"status":%d,"code":%q}`, tc.status, tc.code)}
+				},
+			}
+			t0 := time.Unix(1_800_000_000, 0)
+			ctx := context.Background()
+			if _, err := Drain(ctx, client, store, "agent-1", fixedNow(t0)); err != nil {
+				t.Fatal(err)
+			}
+			stats, err := Drain(ctx, client, store, "agent-1", fixedNow(t0.Add(MinRebaseDwell+time.Second)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if stats.RebasesFailed != 1 || stats.Remaining != 0 {
+				t.Errorf("stats = %+v, want one failed rebase and nothing remaining", stats)
+			}
+			rec, ok, err := store.ByNodeUUID(ctx, "uuid-path")
+			if err != nil || !ok {
+				t.Fatalf("ok=%v err=%v", ok, err)
+			}
+			if rec.RebaseStatus != queue.StatusFailed {
+				t.Errorf("RebaseStatus = %q, want FAILED", rec.RebaseStatus)
+			}
+			if _, err := Drain(ctx, client, store, "agent-1", fixedNow(t0.Add(time.Hour))); err != nil {
+				t.Fatal(err)
+			}
+			if len(client.rebaseCalls) != 1 {
+				t.Errorf("rebase calls = %d, want 1", len(client.rebaseCalls))
+			}
+		})
+	}
+}
+
 // TestDrainRetriesRebaseAfterResetFailed: a row FAILED by a fatal rebase
 // error is picked up again once ResetFailed puts it back to PENDING, and
 // completes when the server now accepts it.

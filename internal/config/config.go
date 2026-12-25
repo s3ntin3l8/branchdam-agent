@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -46,6 +47,10 @@ type Config struct {
 	SelfUpdate              SelfUpdateConfig   `yaml:"selfUpdate"`
 	Integrations            IntegrationsConfig `yaml:"integrations"`
 	StrictConfigPermissions bool               `yaml:"strictConfigPermissions"`
+
+	// unknownKeys is what Load found in the file that no field takes;
+	// Validate reports it.
+	unknownKeys []Problem
 }
 
 // strictConfigPermissionsSource is the resolved source of a Config's
@@ -535,6 +540,11 @@ type IngestConfig struct {
 	// local/NVMe scratch). Never sent to the server -- the local copy is not
 	// a server-tracked node.
 	LocalEditRoot string `yaml:"localEditRoot"`
+	// EditInboxFolder is a local folder editors export finished files into;
+	// the tray uploads them to the server's inbox (internal/editinbox) and
+	// never changes the folder. Empty (the default) is off. See
+	// Config.EditInboxProblem for where it may be.
+	EditInboxFolder string `yaml:"editInboxFolder"`
 	// PathTemplate is the relative-path template both ArchiveRoot and
 	// LocalEditRoot derive a destination path from, so the local copy
 	// mirrors the archive subtree by construction. UTC date and time use
@@ -599,8 +609,9 @@ type IngestConfig struct {
 	// or Windows installer, then searches PATH and the standard Homebrew
 	// locations for "exiftool" (see ingest.ResolveExiftool).
 	ExiftoolPath string `yaml:"exiftoolPath"`
-	// AutoImportPaths is the allowlist of volume paths or labels that bypass
-	// the card-detection confirmation dialog (issue #79). When a newly mounted
+	// AutoImportPaths is the allowlist of volume paths, labels or
+	// "volume:XXXX-XXXX" serials (Windows) that bypass the card-detection
+	// confirmation dialog (issue #79). When a newly mounted
 	// volume matches an entry here, it is ingested immediately without prompting.
 	AutoImportPaths []string `yaml:"autoImportPaths"`
 	// PreflightTimeoutSecs is the per-request HTTP timeout for the content
@@ -771,6 +782,7 @@ func Load(path string) (Config, error) {
 	if err := yaml.Unmarshal([]byte(expanded), &cfg); err != nil {
 		return cfg, fmt.Errorf("parse config: %w", err)
 	}
+	cfg.unknownKeys = unknownKeyProblems([]byte(expanded))
 
 	if err := checkFilePermissions(path, cfg); err != nil {
 		return cfg, err
@@ -781,9 +793,8 @@ func Load(path string) (Config, error) {
 
 // LoadUnexpanded parses path like Load but leaves every ${VAR}
 // placeholder as written, and skips the permission gate. For a settings
-// write that rewrites a list (pathMappings) and must put back the
-// entries it does not change exactly as the file has them -- Patch keeps
-// placeholders only in the values it is not given.
+// write that rewrites a list (pathMappings) and must decide which entries
+// to keep while handing them back to Patch exactly as the file has them.
 func LoadUnexpanded(path string) (Config, error) {
 	cfg := defaultConfig()
 	data, err := os.ReadFile(path)
@@ -926,10 +937,10 @@ type Problem struct {
 
 const (
 	// SeverityWarning marks a Problem as advisory: surfaced to the operator
-	// but not blocking. Used today by checkServerBaseURL for cleartext
-	// http on a loopback host (issue #96) -- a legitimate local-dev
-	// posture that no operator should have to scrub through a hard
-	// failure to use.
+	// but not blocking. Used for cleartext http on a loopback host
+	// (checkServerBaseURL, issue #96) -- a legitimate local-dev posture --
+	// and for unknown keys in the config file (unknownKeyProblems), so a
+	// config written for an older or newer agent still works.
 	SeverityWarning = "warning"
 )
 
@@ -962,7 +973,7 @@ func (p Problem) Advisory() bool {
 // and fails downstream in a way that looks like a server misconfiguration
 // (a 503 from a too-short apiKey) rather than a local one.
 func (c Config) Validate() []Problem {
-	var problems []Problem
+	problems := slices.Clone(c.unknownKeys)
 
 	// checkPlaceholder's message names the matched placeholder (e.g.
 	// "${BRANCHDAM_AGENT_API_KEY}") -- genuinely useful for an operator
@@ -1005,6 +1016,12 @@ func (c Config) Validate() []Problem {
 	checkPlaceholder("ingest.archiveRoot", c.Ingest.ArchiveRoot)
 	checkPlaceholder("ingest.localEditRoot", c.Ingest.LocalEditRoot)
 	checkPlaceholder("ingest.pathTemplate", c.Ingest.PathTemplate)
+	checkPlaceholder("ingest.editInboxFolder", c.Ingest.EditInboxFolder)
+	if !envVarRe.MatchString(c.Ingest.EditInboxFolder) {
+		if msg := c.EditInboxProblem(); msg != "" {
+			problems = append(problems, Problem{Field: "ingest.editInboxFolder", Message: msg})
+		}
+	}
 	for i, root := range c.Ingest.CardRoots {
 		checkPlaceholder(fmt.Sprintf("ingest.cardRoots[%d]", i), root)
 	}

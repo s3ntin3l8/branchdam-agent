@@ -3,14 +3,17 @@ package nodeindex
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"sync/atomic"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/s3ntin3l8/branchdam-agent/internal/branchdam"
 	"github.com/s3ntin3l8/branchdam-agent/internal/queue"
+	"github.com/s3ntin3l8/branchdam-agent/internal/testutil/denyread"
 )
 
 func openTestQueue(t *testing.T) *queue.Store {
@@ -363,5 +366,60 @@ func TestQueueResolverSourcePathSizeCheck(t *testing.T) {
 	}
 	if uuid, ok, err := res.Resolve(linkCardFile); err != nil || !ok || uuid != "node-old-link" {
 		t.Fatalf("Resolve with symlinked source_path = (%q, %v, %v), want (node-old-link, true, nil)", uuid, ok, err)
+	}
+}
+
+func TestContentHashResolverTreatsUnreadableFileAsUnresolved(t *testing.T) {
+	dir := t.TempDir()
+	locked := filepath.Join(dir, "locked.mov")
+	good := filepath.Join(dir, "good.mov")
+	for _, p := range []string{locked, good} {
+		if err := os.WriteFile(p, []byte("hello"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	denyread.File(t, locked)
+
+	checker := &fakeCheckerWithDefault{uuid: "node-live"}
+	res := NewContentHashResolver(context.Background(), checker)
+
+	if uuid, ok, err := res.Resolve(locked); err != nil || ok || uuid != "" {
+		t.Fatalf("unreadable Resolve = (%q, %v, %v), want (\"\", false, nil)", uuid, ok, err)
+	}
+	if uuid, ok, err := res.Resolve(good); err != nil || !ok || uuid != "node-live" {
+		t.Fatalf("readable Resolve = (%q, %v, %v), want (node-live, true, nil)", uuid, ok, err)
+	}
+	if got := checker.calls.Load(); got != 1 {
+		t.Fatalf("CheckContent calls = %d, want 1", got)
+	}
+}
+
+// A file that opens but fails part way through (a bad sector) is unresolved too.
+func TestContentHashResolverTreatsReadErrorAsUnresolved(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "bad.mov")
+	if err := os.WriteFile(path, []byte("hello"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	orig := fullHash
+	t.Cleanup(func() { fullHash = orig })
+	reads := 0
+	fullHash = func(r io.Reader) (string, error) {
+		reads++
+		return orig(io.MultiReader(io.LimitReader(r, 2), iotest.ErrReader(errors.New("input/output error"))))
+	}
+
+	checker := &fakeCheckerWithDefault{uuid: "node-live"}
+	res := NewContentHashResolver(context.Background(), checker)
+
+	for range 2 {
+		if uuid, ok, err := res.Resolve(path); err != nil || ok || uuid != "" {
+			t.Fatalf("Resolve = (%q, %v, %v), want (\"\", false, nil)", uuid, ok, err)
+		}
+	}
+	if reads != 1 {
+		t.Fatalf("hash attempts = %d, want 1 (cached for the pass)", reads)
+	}
+	if got := checker.calls.Load(); got != 0 {
+		t.Fatalf("CheckContent calls = %d, want 0", got)
 	}
 }

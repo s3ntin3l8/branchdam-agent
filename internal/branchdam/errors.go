@@ -67,8 +67,9 @@ func ValidateEdgeAttached(p EdgeAttachedPayload) error {
 // whether resending the same request later can succeed (Transient) or the
 // server has refused it for a reason that will not change on its own
 // (Fatal). The offline drainer (internal/ingest/drain.go) marks a rebase
-// row terminally FAILED only on ClassificationFatal and retries everything
-// else with backoff, so the default here is deliberately Transient: an
+// row terminally FAILED on ClassificationFatal (or on a capped run of
+// CodeNodeNotFound) and retries everything else with backoff, so the
+// default here is deliberately Transient: an
 // error wrongly called fatal strands a row until an operator resets it
 // (`queue-drain -retry-failed`), while one wrongly called transient merely
 // costs a request every few minutes.
@@ -85,29 +86,48 @@ const (
 )
 
 // fatalCodes / transientCodes map the machine-readable `code` field of the
-// server's problem+json error envelope (branchDAM's planned uniform agent
-// error envelope, which keeps HTTP statuses unchanged and adds `code`) to a
+// server's problem+json error envelope (the table under "Errors" in
+// branchDAM's docs/agent-api.md, constants in its internal/apierr) to a
 // Classification. A recognized code wins over every other signal; an
 // unrecognized or absent code falls through to the body hints and status
 // rules below, so this package works against servers that predate the
-// field and keeps working if a new code appears.
+// field and keeps working if a new code appears. Only codes whose HTTP
+// status would give the wrong answer, or whose verdict should not depend on
+// the status, are listed.
 var fatalCodes = map[string]bool{
 	"HASH_CONFLICT":     true, // node already has a different fullHash
-	"NODE_ARCHIVED":     true, // refusing to resurrect a superseded version
-	"NODE_NOT_OWNER":    true, // node was created by a different device
+	"NOT_NODE_OWNER":    true, // node was created by a different device
+	"AGENT_ID_MISMATCH": true, // the request's agentId is not this device's
 	"VALIDATION_FAILED": true, // request itself is malformed
-	"TARGET_READ_ONLY":  true, // target resolves to a read-only, non-Tier-3 location
+	"READ_ONLY_TARGET":  true, // target resolves to a read-only, non-Tier-3 location
+	CodePathReserved:    true, // target is in .trash/ or is a *.part file
+	CodePathConflict:    true, // another live node already holds the target path
 }
 
 var transientCodes = map[string]bool{
-	"AUTH_INVALID_KEY":             true, // fixed by re-pairing or a config change, not by dropping the row
-	"AUTH_INVALID_SIGNATURE":       true,
-	"AUTH_NOT_CONFIGURED":          true, // server-side key misconfiguration
-	"NODE_NOT_FOUND":               true, // EVENT_NODE_CREATED not applied yet
-	"ARCHIVE_FILE_NOT_YET_PRESENT": true, // NAS view on the server lags the agent's copy
-	"RATE_LIMITED":                 true,
-	CodeStorageFull:                true, // the server's disk is full: clears when space is freed, not by dropping the row
+	"AUTH_INVALID_KEY":         true, // fixed by re-pairing or a config change, not by dropping the row
+	"AUTH_INVALID_SIGNATURE":   true,
+	"AUTH_NOT_CONFIGURED":      true, // server-side key misconfiguration
+	CodeNodeNotFound:           true, // may be EVENT_NODE_CREATED not applied yet; Drain caps the retries
+	"ARCHIVE_FILE_NOT_PRESENT": true, // NAS view on the server lags the agent's copy
+	"STORAGE_NOT_CONFIGURED":   true, // server-side fix; also answered as 409
+	"RATE_LIMITED":             true,
+	CodeStorageFull:            true, // the server's disk is full: clears when space is freed, not by dropping the row
 }
+
+// CodePathReserved and CodePathConflict are the `code`s of the refusals
+// POST /api/v1/agent/rebase gives for a target path it will never accept:
+// 400 for a reserved path, 409 for one another live node holds.
+const (
+	CodePathReserved = "PATH_RESERVED"
+	CodePathConflict = "PATH_CONFLICT"
+)
+
+// CodeNodeNotFound is the `code` of a 404 for a UUID with no live node. The
+// server marks it not retryable, but it also answers it for a node whose
+// EVENT_NODE_CREATED has not been applied, so it classifies as transient and
+// the caller bounds the retries.
+const CodeNodeNotFound = "NODE_NOT_FOUND"
 
 // CodeStorageFull is the `code` of a 507 answer: the server is out of disk
 // space or quota. On a tus route the body is plain text starting with this
@@ -244,10 +264,13 @@ func (e *HTTPError) Retryable() bool {
 //     refused the request (Huma renders every handler error as one). For
 //     POST /api/v1/agent/rebase (branchDAM's handleAgentRebase) those are:
 //     400 for a malformed nodeUuid/fullHash/targetPath, a target no storage
-//     location covers, or a read-only non-Tier-3 target; 404 "asset not
-//     found" for an ARCHIVED node (rebasing would resurrect a superseded
-//     version); 409 for a fullHash that differs from the server's; 422 for
-//     a schema violation. The same statuses in plain text come from the
+//     location covers, a read-only non-Tier-3 target, or a reserved
+//     .trash/ or *.part target (PATH_RESERVED); 404 "asset not found" for
+//     an ARCHIVED node (rebasing would resurrect a superseded version; a
+//     server that sends a code calls it NODE_NOT_FOUND, which step 1
+//     decides); 409 for a fullHash that differs from the server's, or a
+//     target path another live node holds (PATH_CONFLICT); 422 for a schema
+//     violation. The same statuses in plain text come from the
 //     auth middleware, Go's mux (a route an older server lacks) or a proxy,
 //     and say nothing permanent about the request.
 //

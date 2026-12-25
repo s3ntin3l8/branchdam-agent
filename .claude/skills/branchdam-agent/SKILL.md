@@ -19,9 +19,10 @@ description: Correctness invariants for branchdam-agent (SD-card ingest, dual-wr
   - A confirmed live match (`ACTIVE`/`HIDDEN`) online deletes only the two O_EXCL copies `DualWrite` itself just created. Offline, it returns before the queue row is written.
   - A pre-existing copy is never deleted.
   - A match at this file's own archive container path is not a duplicate.
+  - A match is a duplicate only under a Tier-3 root from the handshake's `storageLocations` (`serverHeld`). A Tier-0 node, an unlisted path or a missing list keeps the copies and registers the file.
   - Any dedup failure must fall open (ingest continues).
   - In `dedupState`, a 400 on the pre-screen sets `fullOnly`. It must never latch `unavailable`. Only transport errors, 404/501, 401/403 and 429 latch `unavailable`.
-- **Re-runs never skip silently.** Identical copies at both destinations are skipped only when there is evidence the file was registered: a queue row claims it, or `check-content` reports a live node at its own container path. Without that evidence, the file is registered.
+- **Re-runs never skip silently.** Identical copies at both destinations are skipped only when there is evidence the file was registered: a queue row claims it, or `check-content` reports a live node at its own container path or under a server-held root. Without that evidence, the file is registered.
 - **Translate the path before writing.** Map through `ToContainerPath` (longest-prefix `pathMappings`) before `DualWrite` and before any payload is sent. A workstation path in a payload is a bug.
 - **Cancellation:** check `ctx` per file and per read buffer. `CancelIngest` uses `WithFileBoundaryCancel`: the file in flight still finishes copy, verify and registration/queue row. The summary must report `Canceled` and never `OK()`, so the card does not auto-eject.
 - `internal/ingest` must not import UI or windowing packages (no `fyne.io/systray`).
@@ -31,7 +32,7 @@ description: Correctness invariants for branchdam-agent (SD-card ingest, dual-wr
 - **Write intent to the queue before any network call.**
   - Offline ingest always writes a row first.
   - Online ingest with the queue on (the default; read the path only through `config.Config.QueueDBPath()`) writes an `origin = ONLINE` row before the `EVENT_NODE_CREATED` POST. A POST that is not accepted leaves the row for `Drain`, and the file reports `Queued`, not failed.
-  - An upload held back (metered link, or server unreachable: failed probe at insert or a transport-class upload error, `branchdam.IsTransportError`) writes an `origin = UPLOAD` row before it is reported `Queued`, not `Deferred`. Without a queue, or if the insert fails, it stays `Deferred`. A transport error never deletes the verified local copy, and a local read error of that copy is not transport-class.
+  - An upload held back (metered link, server unreachable: failed probe at insert or a transport-class upload error, `branchdam.IsTransportError`, or server redirecting: `HoldRedirected`) writes an `origin = UPLOAD` row before it is reported `Queued`, not `Deferred`. Without a queue, or if the insert fails, it stays `Deferred`. A transport error never deletes the verified local copy, and a local read error of that copy is not transport-class.
   - Reordering an insert to after the POST loses files when the network fails mid-ingest.
 - **Migrations:** forward-only and idempotent. Each step runs in one transaction together with its `PRAGMA user_version` bump. Pragmas go in the DSN `_pragma` list, so every pooled connection gets them; a one-off `db.Exec("PRAGMA …")` covers only one connection. The path is escaped as a `file:` URI.
   - Any schema change (`store.go`, `migrations.go`) ships to every agent with the next normal release (there is no pre-release stage), and an older binary (self-update rollback) opens a newer `queue.db` as is. Keep changes additive: new tables or `ADD COLUMN ... DEFAULT`, never a rename, drop or new constraint (CONTRIBUTING.md "queue.db schema changes").

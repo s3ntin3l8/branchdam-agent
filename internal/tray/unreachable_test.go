@@ -58,7 +58,7 @@ func TestTriggerIngestUploadModeServerUnreachableQueuesEveryFile(t *testing.T) {
 	ing := &noOfflineIngester{Engine: e}
 
 	r := NewRunner(ing, []string{dir}, localRoot)
-	r.SetArchiveProber(func(context.Context, string) bool { return false })
+	r.SetArchiveProber(func(context.Context, string) (bool, ingest.HoldReason) { return false, "" })
 	r.SetUploadMode(true)
 	r.SetOfflineFallback(false)
 	r.SetQueueDeps(&fakeQueueReader{}, nil, nil)

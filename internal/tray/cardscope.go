@@ -1,6 +1,7 @@
 package tray
 
 import (
+	"fmt"
 	"log/slog"
 	"path/filepath"
 	"runtime"
@@ -99,6 +100,19 @@ func IsCardVolumeRoot(path string, cardRoots []string, destRoots ...string) bool
 	return isCardVolumeRoot(path, cardRoots, destRoots...)
 }
 
+// isOnCardVolume reports whether path is a card volume root or a folder on
+// one, so a manual import of CARD/DCIM still counts as coming from a card.
+func isOnCardVolume(path string, cardRoots []string, destRoots ...string) bool {
+	for p := filepath.Clean(path); ; p = filepath.Dir(p) {
+		if isCardVolumeRoot(p, cardRoots, destRoots...) {
+			return true
+		}
+		if filepath.Dir(p) == p {
+			return false
+		}
+	}
+}
+
 // overlapsAny reports whether path equals, contains, or is contained in any
 // non-empty entry of roots. Both sides are compared as written and with
 // symlinks resolved (when resolvable), so an archiveRoot configured through
@@ -166,4 +180,27 @@ func volumeName(path string) string {
 // "overlaps" there only ever excludes more volumes, never fewer.
 func caseInsensitivePaths() bool {
 	return runtime.GOOS == "darwin" || runtime.GOOS == "windows"
+}
+
+// watchMenuState decides the "Watch directories" menu row and whether
+// "Ingest now" is clickable. No watch directories is not a dead end where
+// removable drives are detected without cardRoots (Windows).
+func watchMenuState(configIncomplete bool, watchDirs int, removableDrives bool) (title string, canIngest bool) {
+	switch {
+	case configIncomplete:
+		return "Watch directories: not configured", false
+	case watchDirs > 0:
+		return fmt.Sprintf("Watching %d director%s", watchDirs, plural(watchDirs)), true
+	case removableDrives:
+		return "Watching removable drives", true
+	default:
+		return "Watch directories: none configured", false
+	}
+}
+
+func plural(n int) string {
+	if n == 1 {
+		return "y"
+	}
+	return "ies"
 }
