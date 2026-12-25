@@ -1,9 +1,10 @@
 package ingest
 
 import (
+	"errors"
 	"fmt"
 	"io"
-	"log/slog"
+	"io/fs"
 	"os"
 	"path/filepath"
 
@@ -40,22 +41,20 @@ type WriteResult struct {
 // verify.go) is the separate cache-defeating re-read that proves both
 // copies actually landed correctly.
 //
-// Both destination files are created with O_EXCL: DualWrite never
-// overwrites an existing file at either destination, since a silent
-// overwrite of an already-archived master would be exactly the kind of
-// data-loss bug a verified-write pipeline exists to prevent. Any failure
-// partway through -- the second destination's create failing after the
-// first succeeded, a mid-copy I/O error, a source-size mismatch, a failed
-// fsync/close -- removes every destination file this call itself created
-// before returning the error: a failed ingest must never leave a partial or
-// corrupt file sitting in the archive location that could later be mistaken
-// for a real, complete master (by a human, or by a concurrent server-side
-// scan of the same directory). A caller retrying after a DIFFERENT kind of
-// failure (e.g. the process was killed before DualWrite could clean up)
-// must still remove or rename any surviving partial destination itself
-// before retrying -- O_EXCL means a stray leftover file blocks the retry
-// with "file exists" rather than silently overwriting it, which is the
-// safer failure mode of the two.
+// Neither destination is ever written under its final name. Both copies go
+// to their agentTempName and are renamed into place (renameNoClobber) only
+// after both are fsynced and closed, so a killed process or a power cut
+// cannot leave a truncated file that a server scan could index as a master.
+// A temp file left by such a kill is removed by the next call for the same
+// destination.
+//
+// DualWrite never overwrites an existing file at either destination, since a
+// silent overwrite of an already-archived master would be exactly the kind of
+// data-loss bug a verified-write pipeline exists to prevent: it refuses
+// before copying, and again at the rename. Any failure it survives removes
+// every file this call itself created, including a destination already
+// renamed into place. The local copy is renamed first, so a kill between the
+// two renames leaves nothing under a final name in the archive.
 func DualWrite(srcPath, archivePath, localPath string, opts ...WriteOption) (result WriteResult, err error) {
 	var created []string
 	defer func() {
@@ -78,18 +77,31 @@ func DualWrite(srcPath, archivePath, localPath string, opts ...WriteOption) (res
 	}
 	size := info.Size()
 
-	archiveFile, err := createExclusive(archivePath)
-	if err != nil {
-		return WriteResult{}, fmt.Errorf("ingest: create archive dest %s: %w", archivePath, err)
+	// Refuse an occupied destination now, not after copying the whole file.
+	for _, p := range []string{archivePath, localPath} {
+		if _, err := os.Lstat(p); err == nil {
+			return WriteResult{}, fmt.Errorf("ingest: create dest %s: %w", p, errDestinationExists)
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return WriteResult{}, fmt.Errorf("ingest: stat dest %s: %w", p, err)
+		}
 	}
-	created = append(created, archivePath)
+
+	archiveTmp := agentTempName(archivePath)
+	_ = os.Remove(archiveTmp) // leftover from a killed attempt: never renamed, so never complete
+	archiveFile, err := createExclusive(archiveTmp)
+	if err != nil {
+		return WriteResult{}, fmt.Errorf("ingest: create archive temp dest %s: %w", archiveTmp, err)
+	}
+	created = append(created, archiveTmp)
 	defer func() { _ = archiveFile.Close() }()
 
-	localFile, err := createExclusive(localPath)
+	localTmp := agentTempName(localPath)
+	_ = os.Remove(localTmp)
+	localFile, err := createExclusive(localTmp)
 	if err != nil {
-		return WriteResult{}, fmt.Errorf("ingest: create local dest %s: %w", localPath, err)
+		return WriteResult{}, fmt.Errorf("ingest: create local temp dest %s: %w", localTmp, err)
 	}
-	created = append(created, localPath)
+	created = append(created, localTmp)
 	defer func() { _ = localFile.Close() }()
 
 	fullHasher := blake3.New()
@@ -125,23 +137,13 @@ func DualWrite(srcPath, archivePath, localPath string, opts ...WriteOption) (res
 		return WriteResult{}, fmt.Errorf("ingest: close local dest %s: %w", localPath, closeErr)
 	}
 
-	// Fsync both parent directories to ensure the directory entries are
-	// durable on power loss. A crash between the file's own fsync and the
-	// OS flushing the parent directory's metadata can silently lose the
-	// file. Errors are logged, not fatal -- the file is on disk; only the
-	// directory entry might not be durable, which is the same class of
-	// risk as os.Chtimes failures (#103). Dedupe when both destinations
-	// share a parent directory.
-	archiveDir := filepath.Dir(archivePath)
-	localDir := filepath.Dir(localPath)
-	dirs := []string{archiveDir}
-	if localDir != archiveDir {
-		dirs = append(dirs, localDir)
+	// renameNoClobber also fsyncs each destination's parent directory.
+	if err := renameNoClobber(localTmp, localPath); err != nil {
+		return WriteResult{}, err
 	}
-	for _, dir := range dirs {
-		if dirErr := syncParentDirFn(dir); dirErr != nil {
-			slog.Warn("dualwrite: dir fsync failed; entry may not be durable on power loss", "dir", dir, "err", dirErr)
-		}
+	created = append(created, localPath)
+	if err := renameNoClobber(archiveTmp, archivePath); err != nil {
+		return WriteResult{}, err
 	}
 
 	return WriteResult{
