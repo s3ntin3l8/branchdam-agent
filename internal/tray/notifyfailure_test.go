@@ -65,6 +65,7 @@ func TestTriggerIngestFailureNotification(t *testing.T) {
 				var notes []string
 				r.SetNotifier(func(_, msg string) { notes = append(notes, msg) })
 				r.SetErrorNotifier(func(string, string) {})
+				r.watchDirs = []string{"/Volumes"}
 
 				if detected {
 					r.TriggerDetectedIngest(context.Background(), "/Volumes/CARD")
@@ -85,6 +86,7 @@ func TestTriggerIngestOfflineFailureNotification(t *testing.T) {
 	r := NewRunner(fi, nil, "")
 	r.SetArchiveProber(func(context.Context, string) bool { return false })
 	r.SetQueueDeps(&fakeQueueReader{}, nil, nil)
+	r.watchDirs = []string{"/Volumes"}
 	var notes []string
 	r.SetNotifier(func(_, msg string) { notes = append(notes, msg) })
 
@@ -93,6 +95,52 @@ func TestTriggerIngestOfflineFailureNotification(t *testing.T) {
 	want := []string{"Import of CARD failed -- keep the card"}
 	if !slices.Equal(notes, want) {
 		t.Errorf("notifications = %q, want %q", notes, want)
+	}
+}
+
+func TestTriggerIngestFailureAdvice(t *testing.T) {
+	tests := []struct {
+		name    string
+		path    string
+		inPlace bool
+		want    string
+	}{
+		{
+			name: "folder on a card",
+			path: "/Volumes/CARD/DCIM",
+			want: "Import of DCIM failed -- keep the card",
+		},
+		{
+			name: "plain folder",
+			path: "/home/me/shoot",
+			want: "Import of shoot failed -- run the import again",
+		},
+		{
+			name:    "in place",
+			path:    "/home/me/shoot",
+			inPlace: true,
+			want:    "Import of shoot failed -- run the import again",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := NewRunner(&fakeIngester{err: errors.New("read error")}, nil, "")
+			r.watchDirs = []string{"/Volumes"}
+			ctx := context.Background()
+			if tt.inPlace {
+				// In place is upload mode only; NAS mode drops it.
+				r.uploadMode = true
+				ctx = ingest.WithInPlace(ctx)
+			}
+			var notes []string
+			r.SetNotifier(func(_, msg string) { notes = append(notes, msg) })
+
+			r.TriggerIngest(ctx, tt.path)
+
+			if want := []string{tt.want}; !slices.Equal(notes, want) {
+				t.Errorf("notifications = %q, want %q", notes, want)
+			}
+		})
 	}
 }
 

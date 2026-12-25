@@ -334,7 +334,8 @@ func (r *Runner) triggerIngest(ctx context.Context, cardPath string, isDetection
 	var noRoom *ingest.InsufficientServerSpaceError
 	failed := summary.Err != nil || summary.Failed > 0
 	if failed && !summary.Canceled && ctx.Err() == nil && !errors.As(summary.Err, &noRoom) && notifier != nil {
-		notifier("branchDAM Agent", failedNotice(summary, volName))
+		keepCard := !summary.InPlace && (isDetection || isOnCardVolume(cardPath, cardRoots, destRoots...))
+		notifier("branchDAM Agent", failedNotice(summary, volName, keepCard))
 	}
 
 	if summary.Deferred > 0 && notifier != nil {
@@ -394,11 +395,11 @@ func promptUnansweredNotice(volName string) string {
 }
 
 // failedNotice is the notification for a run that failed, wholly or for some
-// of its files. An in-place folder import has no card to keep.
-func failedNotice(s IngestSummary, volName string) string {
-	advice := "keep the card"
-	if s.InPlace {
-		advice = "run the import again"
+// of its files. keepCard is false for an import that has no card behind it.
+func failedNotice(s IngestSummary, volName string, keepCard bool) string {
+	advice := "run the import again"
+	if keepCard {
+		advice = "keep the card"
 	}
 	switch s.Failed {
 	case 0:
