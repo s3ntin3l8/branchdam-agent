@@ -295,6 +295,8 @@ const statusOf = (btn) => btn.parent.parent.children.find((c) => c.className.sta
     if (pollMeanwhile) await run("poll()");
     finishPair(JSON.stringify({ ok: false, err: "bad code" }));
     await pairing;
+    // With no poll in between, focus is back before the next tick.
+    if (!pollMeanwhile) assert.equal(document.activeElement.dataset.focusKey, "server|pairing|pair");
     await run("poll()");
     assert.equal(document.activeElement.dataset.focusKey, "server|pairing|pair");
     assert.equal(run(`liveStatusSpan("server|pairing").textContent`), "bad code");
