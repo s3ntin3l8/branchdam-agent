@@ -1080,18 +1080,6 @@ func (r *Runner) IngestNowVolumes() []string {
 	return kept
 }
 
-// ingestNowVolumes ingests each volume in vols in order, tagging each with
-// its 1-based batch position and stopping if an ingest is canceled.
-func (r *Runner) ingestNowVolumes(ctx context.Context, vols []string) {
-	for i, vol := range vols {
-		// A cancel (the window's "Cancel ingest") stops the whole batch, not
-		// just the volume it landed on.
-		if r.TriggerIngest(WithCardPosition(ctx, i+1, len(vols)), vol).Canceled {
-			break
-		}
-	}
-}
-
 // ingestNowEmptyMessage is the notification "Ingest now" shows when
 // IngestNowVolumes found nothing to ingest. With no cardRoots configured
 // there is nowhere to look, so "no card found" would mislead -- point the
