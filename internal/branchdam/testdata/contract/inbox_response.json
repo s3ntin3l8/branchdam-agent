@@ -1,0 +1,15 @@
+{
+  "items": [
+    {
+      "itemId": 12,
+      "fileName": "A001_C002_grade.mov",
+      "sizeBytes": 1048576,
+      "blake3Hash": "abababababababababababababababababababababababababababababababab",
+      "state": "FILED",
+      "reason": "duplicate",
+      "nodeUuid": "11111111-1111-4111-8111-111111111111",
+      "createdAt": 1760000000,
+      "updatedAt": 1760000010
+    }
+  ]
+}

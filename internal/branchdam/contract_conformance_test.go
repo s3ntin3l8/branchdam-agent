@@ -35,11 +35,21 @@ type contractCase struct {
 
 func contractCases() map[string]contractCase {
 	return map[string]contractCase{
-		"hello_response":     {newDTO: func() any { return &HelloResponse{} }},
-		"handshake_request":  {newDTO: func() any { return &HandshakeRequest{} }},
-		"handshake_response": {newDTO: func() any { return &HandshakeResponse{} }},
-		"events_request":     {newDTO: func() any { return &EventEnvelope{} }},
-		"events_response":    {newDTO: func() any { return &EventResponse{} }},
+		"hello_response":    {newDTO: func() any { return &HelloResponse{} }},
+		"handshake_request": {newDTO: func() any { return &HandshakeRequest{} }},
+		"handshake_response": {
+			newDTO: func() any { return &HandshakeResponse{} },
+			notModelled: map[string]string{
+				"apiVersion":        "not read yet; tracked by issue #569",
+				"capabilities":      "not read yet; tracked by issue #569",
+				"minClientVersion":  "not read yet; tracked by issue #569",
+				"serverId":          "the agent does not tell servers apart by id",
+				"failedEventsCount": "the agent tracks its own failed rows in queue.db",
+				"inboxConfigured":   "the agent never uploads to the inbox",
+			},
+		},
+		"events_request":  {newDTO: func() any { return &EventEnvelope{} }},
+		"events_response": {newDTO: func() any { return &EventResponse{} }},
 
 		"event_node_created":         {newDTO: func() any { return &NodeCreatedPayload{} }},
 		"event_edge_attached":        {newDTO: func() any { return &EdgeAttachedPayload{} }},
@@ -85,18 +95,22 @@ func contractCases() map[string]contractCase {
 // real request the client sends (TestContractCheckContentQuery,
 // TestContractUploadHeaders), not decoded.
 var contractNotUsed = map[string]string{
-	"source_status_query":    "the agent never calls GET /api/v1/agent/source-status",
-	"source_status_response": "the agent never calls GET /api/v1/agent/source-status",
-	"check_content_query":    "checked by TestContractCheckContentQuery",
-	"removals_query":         "checked by TestContractRemovalsQuery",
-	"removals_ack_response":  "the agent ignores the ack's body (recorded/ignored counts)",
-	"upload_request_headers": "checked by TestContractUploadHeaders",
-	"assets_query":           "the agent never calls GET /api/v1/agent/assets",
-	"assets_response":        "the agent never calls GET /api/v1/agent/assets",
-	"asset_detail_response":  "the agent never reads an asset's details",
-	"collections_response":   "the agent never lists collections",
-	"frame_set_paths":        "path-rule cases, checked by internal/ingest's TestFrameSetContract",
-	"filename_stems":         "{fileName, stem} cases, checked by internal/naming's TestStemContractFixture",
+	"inbox_response":                     "the agent never calls POST /api/v1/agent/inbox",
+	"inbox_upload_request_headers":       "the agent never calls POST /api/v1/agent/inbox",
+	"inbox_upload_response":              "the agent never calls POST /api/v1/agent/inbox",
+	"inbox_upload_response_deduplicated": "the agent never calls POST /api/v1/agent/inbox",
+	"source_status_query":                "the agent never calls GET /api/v1/agent/source-status",
+	"source_status_response":             "the agent never calls GET /api/v1/agent/source-status",
+	"check_content_query":                "checked by TestContractCheckContentQuery",
+	"removals_query":                     "checked by TestContractRemovalsQuery",
+	"removals_ack_response":              "the agent ignores the ack's body (recorded/ignored counts)",
+	"upload_request_headers":             "checked by TestContractUploadHeaders",
+	"assets_query":                       "the agent never calls GET /api/v1/agent/assets",
+	"assets_response":                    "the agent never calls GET /api/v1/agent/assets",
+	"asset_detail_response":              "the agent never reads an asset's details",
+	"collections_response":               "the agent never lists collections",
+	"frame_set_paths":                    "path-rule cases, checked by internal/ingest's TestFrameSetContract",
+	"filename_stems":                     "{fileName, stem} cases, checked by internal/naming's TestStemContractFixture",
 }
 
 func readContractFixture(t *testing.T, name string) []byte {
