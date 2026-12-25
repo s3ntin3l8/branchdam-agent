@@ -54,7 +54,7 @@ type EdgeAttacher interface {
 // distinguishable from "candidates existed but weren't safe to pair."
 type Stats struct {
 	PairsFound        int // candidates with exactly one catalog source match
-	Ambiguous         int // candidates with >1 stem match -- not paired
+	Ambiguous         int // candidates with >1 stem match, or an uncorroborated cross-folder one -- not paired
 	NoSourceInCatalog int // candidates with 0 stem matches -- not paired
 	PathUnresolvable  int // candidate or its source had no volume mount -- not paired
 	SourceUnresolved  int // pairs skipped because SourcePath had no index entry
@@ -181,6 +181,10 @@ func (s *Syncer) Sync(ctx context.Context) (Stats, error) {
 		case ReasonPathUnresolvable:
 			stats.PathUnresolvable++
 			s.logger().Info("luminar-sync: skipping candidate, no volume mount to build a path",
+				"fileName", a.FileName, "suffix", a.Suffix)
+		case ReasonUncorroborated:
+			stats.Ambiguous++
+			s.logger().Info("luminar-sync: skipping candidate, only match is in another folder and EXIF does not agree",
 				"fileName", a.FileName, "suffix", a.Suffix)
 		default:
 			stats.NoSourceInCatalog++
