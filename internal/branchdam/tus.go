@@ -59,6 +59,11 @@ var (
 	// hash; a read-only or non-Tier-3 target; too large). A tus 403 is a
 	// target refusal, not a rejected API key.
 	ErrTusUploadRejected = errors.New("branchdam: tus upload rejected")
+	// ErrTusChecksumMismatch is returned (wrapped) when the server's ingest
+	// found the bytes do not match the blake3 metadata
+	// (ERR_CHECKSUM_MISMATCH). This upload can never complete: delete it and
+	// send the file again in a new one.
+	ErrTusChecksumMismatch = errors.New("branchdam: tus upload checksum mismatch")
 	// ErrTusResultUnknown is returned by TusPatch when the final PATCH
 	// committed every byte but the server sent no result headers (a
 	// recovered upload whose first completion response was lost). The
@@ -85,6 +90,10 @@ func (c *Client) TusCreate(ctx context.Context, sizeBytes int64, opts UploadOpti
 	opts, err := normalizeUploadHashes(opts)
 	if err != nil {
 		return "", err
+	}
+
+	if c.lacksCapability(CapabilityTusUpload) {
+		return "", fmt.Errorf("branchdam: tus create: %w: not among the server's capabilities", ErrTusUnsupported)
 	}
 
 	base, err := url.Parse(c.baseURL)
@@ -447,6 +456,8 @@ func tusStatusError(create bool, status int, body []byte) error {
 		return fmt.Errorf("%w: %w", ErrTusUploadGone, httpErr)
 	case status == http.StatusConflict:
 		return fmt.Errorf("%w: %w", ErrTusOffsetMismatch, httpErr)
+	case httpErr.tusCode() == codeTusChecksumMismatch:
+		return fmt.Errorf("%w: %w", ErrTusChecksumMismatch, httpErr)
 	case status == http.StatusBadRequest || status == http.StatusForbidden || status == http.StatusRequestEntityTooLarge:
 		return fmt.Errorf("%w: %w", ErrTusUploadRejected, httpErr)
 	}

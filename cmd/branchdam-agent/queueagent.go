@@ -66,6 +66,11 @@ func (q *queueCountsReader) FailedRows(ctx context.Context, limit int) ([]tray.F
 			row.Step = tray.FailedStepUpload
 			row.LastError = rec.UploadLastError
 			row.Attempts = rec.UploadAttempts
+		case rec.NodeCreatedStatus == queue.StatusFailed:
+			// Ahead of rebase, which a refused registration fails too.
+			row.Step = tray.FailedStepRegistration
+			row.LastError = rec.NodeCreatedLastError
+			row.Attempts = rec.NodeCreatedAttempts
 		default:
 			row.Step = tray.FailedStepRebase
 			row.LastError = rec.RebaseLastError
@@ -92,7 +97,7 @@ func (q *queueCountsReader) RetryFailed(ctx context.Context, nodeUUID string) (t
 	if err != nil {
 		return tray.QueueRetryCounts{}, err
 	}
-	return tray.QueueRetryCounts{ArchiveCopies: c.ArchiveCopies, Rebases: c.Rebases, Uploads: c.Uploads}, nil
+	return tray.QueueRetryCounts{Registrations: c.Registrations, ArchiveCopies: c.ArchiveCopies, Rebases: c.Rebases, Uploads: c.Uploads}, nil
 }
 
 // queueDrainer implements tray.Drainer over internal/ingest.Drain -- the

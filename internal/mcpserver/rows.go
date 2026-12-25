@@ -8,6 +8,8 @@ const (
 	stepArchiveCopy = "archive_copy"
 	stepRebase      = "rebase"
 	stepUpload      = "upload"
+
+	stepRegistration = "registration"
 )
 
 // FailedRow is one terminally failed queue row. Field names match the
@@ -69,6 +71,11 @@ func failedRow(rec queue.Record) FailedRow {
 		row.Step = stepUpload
 		row.LastError = rec.UploadLastError
 		row.Attempts = rec.UploadAttempts
+	case rec.NodeCreatedStatus == queue.StatusFailed:
+		// Ahead of rebase, which a refused registration fails too.
+		row.Step = stepRegistration
+		row.LastError = rec.NodeCreatedLastError
+		row.Attempts = rec.NodeCreatedAttempts
 	default:
 		row.Step = stepRebase
 		row.LastError = rec.RebaseLastError

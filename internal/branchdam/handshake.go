@@ -32,8 +32,10 @@ func (c *Client) Handshake(ctx context.Context, req HandshakeRequest) (*Handshak
 	}
 	if out.PendingRotation != nil {
 		if confirmed := c.adoptRotation(ctx, req, usedKey, out.PendingRotation); confirmed != nil {
+			c.noteHandshake(confirmed)
 			return confirmed, nil
 		}
 	}
+	c.noteHandshake(&out)
 	return &out, nil
 }

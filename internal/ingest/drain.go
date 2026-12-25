@@ -237,6 +237,15 @@ func Drain(ctx context.Context, client drainClient, store *queue.Store, agentID 
 			return stopDisabled()
 		}
 		if err != nil {
+			var httpErr *branchdam.HTTPError
+			if errors.As(err, &httpErr) && httpErr.Code() == branchdam.CodeEventUUIDConflict {
+				reason := withServerReason(err).Error() + " (" + branchdam.CodeEventUUIDConflict + ")"
+				slog.Warn("ingest: drain: the server refused the event UUID; not retrying", "node", r.NodeUUID, "reason", reason)
+				if markErr := store.MarkNodeCreatedFailed(ctx, r.NodeUUID, reason); markErr != nil {
+					slog.Warn("ingest: drain: could not mark the registration failed", "node", r.NodeUUID, "err", markErr)
+				}
+				continue
+			}
 			_ = store.MarkNodeCreatedAttempt(ctx, r.NodeUUID, err.Error(), backoffFor(r.NodeCreatedAttempts+1, nowT))
 			continue
 		}

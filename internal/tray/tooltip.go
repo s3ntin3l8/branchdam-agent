@@ -21,6 +21,16 @@ import (
 // "branchDAM agent", so ingest progress, the paused state and the
 // not-configured state never actually reached the tooltip.
 func TrayTooltip(st Status) string {
+	tip := activityTooltip(st)
+	// First, so a truncated tooltip still shows it; not over live progress.
+	if st.UpdateRequired != "" && !st.Busy && !st.ConfigIncomplete {
+		return st.UpdateRequired + " \u2014 " + tip
+	}
+	return tip
+}
+
+// activityTooltip is TrayTooltip without the update notice.
+func activityTooltip(st Status) string {
 	switch {
 	case st.ConfigIncomplete:
 		return "branchDAM agent \u2014 not configured"

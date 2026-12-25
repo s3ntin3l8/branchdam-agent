@@ -164,3 +164,11 @@ func TestSummarizeAccountNotice(t *testing.T) {
 		t.Errorf("TrayTooltip() = %q while busy", got)
 	}
 }
+
+// The update notice leads the status line without replacing the activity.
+func TestSummarizePrefixesUpdateRequired(t *testing.T) {
+	st := Status{UpdateRequired: "Update required: server needs v2.0.0", Paused: true}
+	if got, want := summarize(st), st.UpdateRequired+" \u00b7 ingest paused by user"; got != want {
+		t.Errorf("summarize = %q, want %q", got, want)
+	}
+}

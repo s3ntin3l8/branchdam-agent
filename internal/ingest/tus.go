@@ -251,6 +251,11 @@ func (t *tusRun) run(ctx context.Context) (*branchdam.UploadResponse, error) {
 			if created {
 				return nil, err
 			}
+		case errors.Is(err, branchdam.ErrTusChecksumMismatch):
+			// This upload is dead but the file is not: free its slot, and
+			// the next attempt sends it in a new one.
+			t.drop(ctx)
+			return nil, err
 		case tusTerminal(err):
 			// Rejected (400/403/413) or another fatal status: the upload
 			// can never complete, so free its slot.
@@ -407,6 +412,7 @@ func tusResumable(ctx context.Context, err error) bool {
 	case errors.Is(err, branchdam.ErrUploadHashMismatch),
 		errors.Is(err, branchdam.ErrTusUnsupported),
 		errors.Is(err, branchdam.ErrTusUploadRejected),
+		errors.Is(err, branchdam.ErrTusChecksumMismatch),
 		errors.Is(err, branchdam.ErrAccountDisabled),
 		errors.Is(err, errTusNotPersisted),
 		errors.Is(err, errTusUnresolved),

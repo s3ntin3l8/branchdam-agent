@@ -179,8 +179,8 @@ func (s QueueStatus) MarshalJSON() ([]byte, error) {
 // FailedQueueRow is one queue.db row with a terminally FAILED archive copy
 // or rebase -- the tray-local mirror of the fields of internal/queue.Record
 // the window's failed-rows list shows, duplicated for the same reason
-// QueueCounts is. Step names which step failed ("archive_copy" or
-// "rebase"; an archive-copy failure ends the row before rebase ever runs)
+// QueueCounts is. Step names which step failed ("archive_copy",
+// "upload", "registration" or "rebase"; an archive-copy failure ends the row before rebase ever runs)
 // and LastError is that step's recorded reason.
 type FailedQueueRow struct {
 	NodeUUID    string `json:"nodeUuid"`
@@ -202,11 +202,15 @@ const (
 	// FailedStepUpload is a queued metered-deferred upload (queue.OriginUpload)
 	// that hit a permanent failure.
 	FailedStepUpload = "upload"
+	// FailedStepRegistration is an EVENT_NODE_CREATED the server refused for
+	// good (EVENT_UUID_CONFLICT).
+	FailedStepRegistration = "registration"
 )
 
 // QueueRetryCounts is the tray-local mirror of internal/queue.ResetCounts:
 // how many FAILED steps a retry put back to PENDING.
 type QueueRetryCounts struct {
+	Registrations int64 `json:"registrations"`
 	ArchiveCopies int64 `json:"archiveCopies"`
 	Rebases       int64 `json:"rebases"`
 	Uploads       int64 `json:"uploads"`

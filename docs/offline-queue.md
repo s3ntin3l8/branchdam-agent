@@ -180,10 +180,13 @@ target, or a recognised fatal `code`); 401/403/408/429, every 5xx and transport 
 `EVENT_NODE_CREATED` is still unapplied, so the rebase is retried and turns `FAILED` only on the
 150th such answer in a row (the count is kept in `rebase_last_error`), which covers a trashed or
 archived node. With the backoff that is almost 12 hours of draining, longer than the roughly ten
-hours the server keeps retrying a deferred `EVENT_NODE_CREATED`. `node_created` has no terminal state: even a registration the server
-rejects permanently (a 4xx it will never accept) stays `PENDING` and is retried with backoff, so
-such a row is found by its growing `node_created_attempts` and the server's reason in
-`node_created_last_error`.
+hours the server keeps retrying a deferred `EVENT_NODE_CREATED`. `node_created` turns terminal
+`FAILED` for one answer only: `409 EVENT_UUID_CONFLICT`, an event UUID already used by another
+device or event type. The reason is kept in `node_created_last_error`, and a `rebase` still
+`PENDING` fails with it (it could never run); the archive copy still goes ahead. Retrying the row
+sends the registration under a new event UUID. Any other rejection, even a permanent one, stays
+`PENDING` and is retried with backoff, so such a row is found by its growing
+`node_created_attempts` and the server's reason in `node_created_last_error`.
 
 A disabled account is none of the above. While the person who paired the device is disabled,
 branchDAM answers every agent route with `403` `ACCOUNT_DISABLED`. A drain pass stops at that answer
@@ -194,6 +197,7 @@ to re-enable it." meanwhile.
 
 What the operator does depends on which step failed:
 
+- **`node_created` FAILED** -- the server refused the event UUID. Run `queue-drain -retry-failed`.
 - **`rebase` FAILED** -- read `rebase_last_error`, fix the server-side cause (e.g. un-archive the
   node, or correct the storage location), then run `queue-drain -retry-failed`.
 - **`archive_copy` FAILED** -- read `archive_copy_last_error`. For a conflict, move or rename the
@@ -202,7 +206,7 @@ What the operator does depends on which step failed:
   mismatch, restore the local edit copy to the bytes that were ingested (or re-ingest from the
   card). Then run `queue-drain -retry-failed`.
 
-`queue-drain -retry-failed` puts every failed archive copy and rebase back to `PENDING`
+`queue-drain -retry-failed` puts every failed registration, archive copy, rebase and upload back to `PENDING`
 (`queue.Store.ResetFailed`) and drains. With the tray running, the branchDAM window's
 Storage & ingest page does the same without a terminal: its Queue section lists every failed row
 with the step that failed and its last error, and offers "Retry" per row
@@ -563,6 +567,9 @@ one step, `upload_status` (`PENDING` → `DONE` \| `FAILED` \| `TRASHED_ON_SERVE
   (network, 5xx, a stalled upload, or a 2xx answer with no `nodeUuid`, which is not an upload
   response) backs off like the other steps; a hash mismatch or a fatal HTTP classification (same
   classifier as rebase) is `FAILED`, which `queue-drain -retry-failed` and the tray's Retry reset.
+  The server's `CHECKSUM_MISMATCH` (tus: `ERR_CHECKSUM_MISMATCH`) is not fatal: the bytes were
+  damaged on the way, so the row backs off and sends them again (a dead tus upload is DELETEd and
+  the next attempt creates a new one).
   `200 DEDUPLICATED` is success once the local copy re-hashes to that BLAKE3 (#401): the server
   answers a hash it already holds before reading the body, so no byte of the copy was checked, and
   the size/mtime baseline misses a same-size rewrite. The re-hash (`Verify`) runs only on a

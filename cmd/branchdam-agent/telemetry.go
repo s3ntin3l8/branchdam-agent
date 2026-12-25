@@ -41,6 +41,16 @@ func registerTelemetry(runner *tray.Runner, client *branchdam.Client, cfg config
 	runner.SetTelemetry(client, cfg.AgentID, version)
 }
 
+// registerVersionCheck wires the tray's "update required" notice to the
+// minimum version client's last handshake reported, against this build's.
+func registerVersionCheck(runner *tray.Runner, client *branchdam.Client, cfg config.Config) {
+	if !serverConfigured(cfg) || client == nil {
+		runner.SetVersionCheck("", nil)
+		return
+	}
+	runner.SetVersionCheck(version, client.MinClientVersion)
+}
+
 func registerImportReporter(runner *tray.Runner, client *branchdam.Client, cfg config.Config) {
 	if !serverConfigured(cfg) || client == nil {
 		runner.SetImportReporter(nil)
