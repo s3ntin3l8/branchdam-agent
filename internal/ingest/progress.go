@@ -253,6 +253,7 @@ type WriteOption func(*writeOptions)
 type writeOptions struct {
 	onBytes func(int64)
 	ctx     context.Context
+	archive *archiveGuard // DualWrite and CopyToArchive only
 }
 
 // WithProgress reports the cumulative byte count written or read so far,
@@ -343,7 +344,9 @@ func (p *progressReader) Read(b []byte) (int, error) {
 type DrainOption func(*drainOptions)
 
 type drainOptions struct {
-	progress func(ProgressEvent)
+	// archiveRoot is nil when WithArchiveRoot wasn't given (tests only).
+	archiveRoot *string
+	progress    func(ProgressEvent)
 	// uploadCtx, when set, bounds the archive copies and the upload phase's
 	// streaming instead of the pass's own context (see WithUploadContext).
 	uploadCtx context.Context //nolint:containedctx // an option carrying the caller's lifetime context, like http.Request
@@ -417,6 +420,13 @@ func WithPreflightTimeoutSecs(n int) DrainOption {
 // live queue-status readout wants (issue #32).
 func WithDrainProgress(fn func(ProgressEvent)) DrainOption {
 	return func(o *drainOptions) { o.progress = fn }
+}
+
+// WithArchiveRoot passes ingest.archiveRoot to Drain: archive copies are
+// written only while it is available (ErrArchiveUnavailable otherwise, and
+// the row stays PENDING). Every production caller must pass it, even empty.
+func WithArchiveRoot(root string) DrainOption {
+	return func(o *drainOptions) { o.archiveRoot = &root }
 }
 
 func applyDrainOptions(opts []DrainOption) drainOptions {

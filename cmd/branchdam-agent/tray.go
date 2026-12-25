@@ -840,7 +840,7 @@ func runTrayCmd(args []string) int {
 			settings.SetQueueStore(queueStore)
 
 			deleteDefaults := &deleteDefaultHolder{}
-			var drainer tray.Drainer = &queueDrainer{onNamingTemplate: settings.templateSink(cfg.Server.BaseURL), deleteDefault: deleteDefaults, client: client, store: queueStore, agentID: cfg.AgentID, uploadCtx: ctx, uploadGate: runner.UploadGate, resumableMinBytes: cfg.Ingest.ResumableUploadMinBytes, preflightTimeoutSecs: cfg.Ingest.PreflightTimeoutSecs}
+			var drainer tray.Drainer = &queueDrainer{onNamingTemplate: settings.templateSink(cfg.Server.BaseURL), deleteDefault: deleteDefaults, client: client, store: queueStore, agentID: cfg.AgentID, archiveRoot: cfg.Ingest.ArchiveRoot, uploadCtx: ctx, uploadGate: runner.UploadGate, resumableMinBytes: cfg.Ingest.ResumableUploadMinBytes, preflightTimeoutSecs: cfg.Ingest.PreflightTimeoutSecs}
 			var pruner tray.Pruner
 			if cfg.Prune.Enabled {
 				pruner = &queuePruner{client: client, store: queueStore, cfg: cfg}

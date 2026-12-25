@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
+	"os"
 	"strings"
 	"time"
 
@@ -115,6 +117,21 @@ type DrainStats struct {
 	// phase stopped). Neither counts a retry against any row; the next pass
 	// whose handshake shows room sends them.
 	StorageFull bool
+}
+
+// archiveCopyVanished reports whether r's archive copy is provably gone: the
+// archive is available and nothing is at the archive path. With the archive
+// unavailable that can't be told apart from an unmounted share, so the answer
+// is no and the row waits.
+func archiveCopyVanished(r queue.Record, store *queue.Store, o drainOptions) bool {
+	if o.archiveRoot != nil {
+		w := applyWriteOptions([]WriteOption{withArchiveRoot(*o.archiveRoot, store)})
+		if w.archive.check(r.ArchivePath) != nil {
+			return false
+		}
+	}
+	_, err := os.Lstat(r.ArchivePath)
+	return errors.Is(err, fs.ErrNotExist)
 }
 
 // Drain runs exactly one pass over store's pending rows: an opportunistic
@@ -227,6 +244,9 @@ func Drain(ctx context.Context, client drainClient, store *queue.Store, agentID 
 			continue
 		}
 		copyOpts := []WriteOption{WithContext(copyCtx)}
+		if drainOpts.archiveRoot != nil {
+			copyOpts = append(copyOpts, withArchiveRoot(*drainOpts.archiveRoot, store))
+		}
 		if drainOpts.progress != nil {
 			copyOpts = append(copyOpts, WithProgress(func(n int64) {
 				drainOpts.progress(ProgressEvent{Path: r.ArchivePath, Phase: ProgressPhaseCopying, BytesDone: n, TotalBytes: r.SizeBytes})
@@ -327,6 +347,12 @@ func Drain(ctx context.Context, client drainClient, store *queue.Store, agentID 
 				continue
 			}
 			msg := err.Error()
+			if httpErr != nil && httpErr.IsArchiveFileAbsent() && archiveCopyVanished(r, store, drainOpts) {
+				slog.Warn("ingest: drain: the archive copy is gone; copying it again", "archivePath", r.ArchivePath)
+				if reqErr := store.RequeueArchiveCopy(ctx, r.NodeUUID, "archive copy vanished before rebase; copying it again"); reqErr != nil {
+					slog.Warn("ingest: drain: could not requeue the archive copy", "err", reqErr)
+				}
+			}
 			if httpErr != nil && httpErr.Code() == branchdam.CodeNodeNotFound {
 				var giveUp bool
 				if msg, giveUp = countNodeNotFound(r, msg); giveUp {

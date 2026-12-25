@@ -60,6 +60,9 @@ func TestRunIngestAllowedExtensionsFlag(t *testing.T) {
 	dir := t.TempDir()
 	cardRoot := filepath.Join(dir, "card")
 	archiveRoot := filepath.Join(dir, "archive")
+	if err := os.MkdirAll(archiveRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	localRoot := filepath.Join(dir, "local")
 	if err := os.MkdirAll(cardRoot, 0o755); err != nil {
 		t.Fatal(err)
@@ -165,6 +168,9 @@ func TestRunIngestAllowedExtensionsFlagNotSet(t *testing.T) {
 	dir := t.TempDir()
 	cardRoot := filepath.Join(dir, "card")
 	archiveRoot := filepath.Join(dir, "archive")
+	if err := os.MkdirAll(archiveRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	localRoot := filepath.Join(dir, "local")
 	if err := os.MkdirAll(cardRoot, 0o755); err != nil {
 		t.Fatal(err)
@@ -237,6 +243,9 @@ func TestRunIngestAgainstRealHTTPServer(t *testing.T) {
 	dir := t.TempDir()
 	cardRoot := filepath.Join(dir, "card")
 	archiveRoot := filepath.Join(dir, "archive")
+	if err := os.MkdirAll(archiveRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	localRoot := filepath.Join(dir, "local")
 	if err := os.MkdirAll(cardRoot, 0o755); err != nil {
 		t.Fatal(err)
@@ -328,6 +337,9 @@ func TestRunIngestCollisionMultiSubdir(t *testing.T) {
 	sub1 := filepath.Join(cardRoot, "DCIM", "100")
 	sub2 := filepath.Join(cardRoot, "DCIM", "101")
 	archiveRoot := filepath.Join(dir, "archive")
+	if err := os.MkdirAll(archiveRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	localRoot := filepath.Join(dir, "local")
 	if err := os.MkdirAll(sub1, 0o755); err != nil {
 		t.Fatal(err)
@@ -618,6 +630,9 @@ func TestRunIngestQueuesRegistrationTheServerRejects(t *testing.T) {
 	dir := t.TempDir()
 	cardRoot := filepath.Join(dir, "card")
 	archiveRoot := filepath.Join(dir, "archive")
+	if err := os.MkdirAll(archiveRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	localRoot := filepath.Join(dir, "local")
 	queuePath := filepath.Join(dir, "queue.db")
 	if err := os.MkdirAll(cardRoot, 0o755); err != nil {

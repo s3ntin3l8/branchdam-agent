@@ -150,6 +150,17 @@ var transientBodyHints = []string{
 	"failed to read request body",
 }
 
+// IsArchiveFileAbsent reports whether a rebase was refused because the server
+// sees no file at the target path.
+func (e *HTTPError) IsArchiveFileAbsent() bool {
+	if e.Code() == "ARCHIVE_FILE_NOT_PRESENT" {
+		return true
+	}
+	lower := strings.ToLower(e.Body)
+	return strings.Contains(lower, "no file exists there yet") ||
+		strings.Contains(lower, "file does not exist there yet")
+}
+
 // fatalBodyHints are server messages that name an explicit, permanent
 // refusal arriving with a status that is otherwise transient.
 var fatalBodyHints = []string{

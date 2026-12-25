@@ -506,7 +506,8 @@ func (e *Engine) ingestFile(ctx context.Context, srcPath string, master *cardMas
 	}
 
 	var trashedUUID string
-	writeRes, err := DualWrite(srcPath, archivePath, localPath, e.progressOptsPass(ctx, localPath, ProgressPhaseCopying, srcInfo.Size(), rt, 0)...)
+	writeOpts := append(e.progressOptsPass(ctx, localPath, ProgressPhaseCopying, srcInfo.Size(), rt, 0), withArchiveRoot(e.Ingest.ArchiveRoot, e.Queue))
+	writeRes, err := DualWrite(srcPath, archivePath, localPath, writeOpts...)
 	if err != nil {
 		fr.Err = fmt.Errorf("dual write: %w", err)
 		return fr, self
