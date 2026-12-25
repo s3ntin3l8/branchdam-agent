@@ -2,8 +2,20 @@
 
 ## Branch protection
 
-`main` requires these status checks: `test-go / lint-and-test`, `golangci-lint`, `CodeQL`, and
-`dependency-review / dependency-review`. `strict` is `false` (branches need not be up to date
+`main` requires these status checks:
+
+- `test-go / lint-and-test`
+- `golangci-lint`
+- `CodeQL`
+- `dependency-review / dependency-review`
+- `File length / File length`
+- `test (windows/amd64, native)`
+- `build (windows/amd64)`
+- `build (darwin/arm64, excl. tray)`
+- `python / lint`
+- `python / type-and-test`
+
+`strict` is `false` (branches need not be up to date
 with `main` to merge) and `enforce_admins` is `false`. There are no required reviews (solo repo).
 
 CI runs detect-secrets on changed files through `ci-python.yml`. If a baselined secret moves to another line, refresh `.secrets.baseline` in the same change.
