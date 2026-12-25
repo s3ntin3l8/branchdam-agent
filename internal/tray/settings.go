@@ -136,9 +136,10 @@ type SettingsView struct {
 	UploadTargetLocationID int64
 	ExiftoolPath           string // ingest.exiftoolPath
 	ResolveScriptsDir      string // integrations.resolve.scriptsDir ("" = auto-detect)
-	// AutoImportPaths is ingest.autoImportPaths: volume paths or labels
-	// that skip the card-detection prompt. Also appended to by the
-	// IngestGate's "Always auto-import" answer.
+	// AutoImportPaths is ingest.autoImportPaths: volume paths, labels or
+	// "volume:XXXX-XXXX" serials (Windows) that skip the card-detection
+	// prompt. Also appended to by the IngestGate's "Always auto-import"
+	// answer.
 	AutoImportPaths         []string
 	StrictConfigPermissions bool   // strictConfigPermissions
 	QueueDBPath             string // offline.queueDbPath (restart required)

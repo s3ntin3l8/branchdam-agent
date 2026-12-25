@@ -846,7 +846,8 @@ func moveNoClobber(src, dst string) error {
 }
 
 // sidecarNameFromMaster is uploadSidecar's naming rule applied to the
-// master's server-assigned relativePath: the master's stem (or, for an
+// master's resolved relativePath (server-assigned in upload mode, resolved
+// locally in NAS and offline mode): the master's stem (or, for an
 // "IMG_1.CR3.xmp" sidecar matched by full name, its whole base name) plus the
 // sidecar's case-preserved tail. An empty relativePath keeps fallback.
 func sidecarNameFromMaster(masterRelPath, tail string, byName bool, fallback string) string {

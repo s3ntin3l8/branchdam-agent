@@ -1139,9 +1139,18 @@ function renderTextListField(f, sv) {
       input.value = val;
       input.setAttribute("aria-label", `${f.label} ${i + 1}`);
       if (f.placeholder) input.placeholder = f.placeholder;
+      // The row's note follows what is typed. It is updated in place: a
+      // re-render here would drop the focus that is moving off the input.
+      const note = fieldNote("");
+      const showNote = (v) => {
+        note.textContent = f.rowNote?.(v) ?? "";
+        note.hidden = !note.textContent;
+      };
+      showNote(val);
       input.addEventListener("change", () => {
         values[i] = input.value.trim();
         input.value = values[i];
+        showNote(values[i]);
         const sent = values[i];
         commit().then((ok) => ok && markSaved(input, sent));
       });
@@ -1161,7 +1170,8 @@ function renderTextListField(f, sv) {
       row.appendChild(remove);
 
       if (i === values.length - 1) row.appendChild(status);
-      rows.appendChild(withNote(row, f.rowNote?.(val)));
+      rows.appendChild(row);
+      rows.appendChild(note);
     });
 
     const addRow = document.createElement("div");

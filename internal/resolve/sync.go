@@ -41,7 +41,6 @@ type Stats struct {
 	Emitted           int // edges created or refreshed (or, in a dry run, that would have been)
 	Unresolved        int // clips whose rewritten path had no node-index entry
 	NoRewrite         int // clips whose Windows path matched no PathRewrite rule
-	NoMediaPath       int // timeline items skipped because their media file path is empty
 	VirtualNodes      int // virtual project nodes in the snapshot
 	EdgesAttached     int // PROJECT_SIDECAR edges the server created
 	EvidenceOnly      int // clips whose evidence was logged but not sent (dry run mode)
@@ -202,9 +201,7 @@ func (s *Syncer) Sync(ctx context.Context) (Stats, error) {
 		s.logger().Info("resolve-sync: skipping timeline items with an empty media file path",
 			"count", noMediaPath)
 	}
-	stats, err := s.syncSnapshot(ctx, clips)
-	stats.NoMediaPath = noMediaPath
-	return stats, err
+	return s.syncSnapshot(ctx, clips)
 }
 
 // databaseIdentity removes credentials and transport-only query parameters
