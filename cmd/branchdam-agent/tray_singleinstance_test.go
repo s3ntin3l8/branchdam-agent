@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -48,19 +47,9 @@ func TestSecondTrayLaunchLeavesTheRunningTrayAlone(t *testing.T) {
 		return tray.Outcome{}, tray.ErrUnsupported
 	}
 
-	// A fixed port both launches share; ":0" would let both bind.
-	probe, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	statusAddr := probe.Addr().String()
-	if err := probe.Close(); err != nil {
-		t.Fatal(err)
-	}
-
 	// Each launch gets its own server and queue.db, so anything the second
 	// one touches is visible apart from the first tray's own activity.
-	writeConfig := func(serverURL, queuePath string) string {
+	writeConfig := func(serverURL, queuePath, statusAddr string) string {
 		dir := t.TempDir()
 		archiveRoot := filepath.Join(dir, "archive")
 		cfgPath := filepath.Join(dir, "config.yaml")
@@ -97,9 +86,8 @@ func TestSecondTrayLaunchLeavesTheRunningTrayAlone(t *testing.T) {
 		return srv.URL
 	}
 	var firstHits, secondHits atomic.Int32
-	firstCfg := writeConfig(newServer(&firstHits), filepath.Join(t.TempDir(), "queue.db"))
+	firstCfg := writeConfig(newServer(&firstHits), filepath.Join(t.TempDir(), "queue.db"), "127.0.0.1:0")
 	secondQueue := filepath.Join(t.TempDir(), "queue.db")
-	secondCfg := writeConfig(newServer(&secondHits), secondQueue)
 
 	done := make(chan int, 1)
 	go func() { done <- run([]string{"tray", "-config", firstCfg}) }()
@@ -144,6 +132,9 @@ func TestSecondTrayLaunchLeavesTheRunningTrayAlone(t *testing.T) {
 		t.Fatalf("/api/status before second launch = %d, want 200", got)
 	}
 
+	// The first tray bound an ephemeral port; the second is configured for
+	// that same port, so the two contend without probing for a free one.
+	secondCfg := writeConfig(newServer(&secondHits), secondQueue, boundAddr)
 	if got := run([]string{"tray", "-config", secondCfg}); got != 1 {
 		t.Errorf("second launch = %d, want 1", got)
 	}

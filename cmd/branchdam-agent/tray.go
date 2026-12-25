@@ -662,13 +662,14 @@ func runTrayCmd(args []string) int {
 		return fail("%v", err)
 	}
 
-	// Listen (not ListenAndServe) comes before anything with a side effect,
-	// so the bind itself is this tray's single-instance guard: a second tray
+	// Listen (not ListenAndServe) comes before the handshake, queue.db, the
+	// timers, session-token generation and login-item registration, so the
+	// bind itself is this tray's single-instance guard: a second tray
 	// process (including one a KeepAlive=false LaunchAgent's RunAtLoad might
 	// start while a self-update relaunch is still spinning up its own status
-	// server) fails here, before it can contact the server, open queue.db or
-	// replace the running tray's session token. The status sources are wired
-	// below, before Serve.
+	// server) fails here, before any of those. Log setup and the first-run
+	// config writes above have already happened. The status sources are
+	// wired below, before Serve.
 	statusSrv := tray.NewStatusServer(cfg.Tray.StatusAddrOrDefault(), nil, nil, version)
 	statusLn, err := statusSrv.Listen()
 	if err != nil {
