@@ -66,6 +66,7 @@ func WithHashBudget(bytes int64) ContentHashOption {
 // passes.
 type ContentHashResolver struct {
 	ctx     context.Context
+	start   time.Time // when the pass's resolver was built
 	checker ContentChecker
 	budget  int64
 	hashes  *HashCache
@@ -86,6 +87,7 @@ func NewContentHashResolver(ctx context.Context, checker ContentChecker, opts ..
 	}
 	r := &ContentHashResolver{
 		ctx:     ctx,
+		start:   time.Now(),
 		checker: checker,
 		budget:  DefaultHashBudget,
 		cache:   make(map[contentCacheKey]contentCacheEntry),
@@ -153,18 +155,18 @@ func (r *ContentHashResolver) Resolve(path string) (string, bool, error) {
 		}
 		return r.unreadable(key, fmt.Errorf("nodeindex: open %q: %w", path, err))
 	}
+	began := time.Now()
 	var read int64
 	hash, hashErr := fullHash(ctxReader{ctx: r.ctx, r: f, n: &read})
 	_ = f.Close()
 	if hashErr != nil {
 		// A failed read still spent its I/O, so it counts against the budget.
 		r.charge(read)
-		// An over-budget file that outlasts the deadline would fail every
-		// later pass the same way, so leave it alone for a while.
-		if overBudget && errors.Is(r.ctx.Err(), context.DeadlineExceeded) {
-			r.hashes.put(key, hashEntry{retryAfter: time.Now().Add(tooSlowRetry)})
-			slog.Warn("nodeindex: file is too large to hash within the pass timeout; skipping it for now",
-				"path", path, "sizeBytes", size, "retryIn", tooSlowRetry)
+		// With nothing hashed before it, a file cut off by the deadline would
+		// block every path after it on each later pass. After another hash it
+		// only got the tail: that digest is cached, so it gets longer next time.
+		if !r.hashedOne && errors.Is(r.ctx.Err(), context.DeadlineExceeded) {
+			r.cutOff(key, began)
 		}
 		return r.unreadable(key, fmt.Errorf("nodeindex: hash %q: %w", path, hashErr))
 	}
@@ -173,6 +175,21 @@ func (r *ContentHashResolver) Resolve(path string) (string, bool, error) {
 	r.charge(size)
 	r.hashes.put(key, hashEntry{hash: hash})
 	return r.lookup(key, hash)
+}
+
+// cutOff records that the deadline stopped the hash of a file, begun at began,
+// that no other hash preceded. It parks the file for tooSlowRetry if it had at
+// least half of the pass. With less, slow lookups or other work may be to
+// blame, so it is parked only if the same happens again. r.mu must be held.
+func (r *ContentHashResolver) cutOff(key contentCacheKey, began time.Time) {
+	deadline, _ := r.ctx.Deadline()
+	if deadline.Sub(began) < deadline.Sub(r.start)/2 && !r.hashes.wasCutOff(key) {
+		r.hashes.put(key, hashEntry{cutOff: true})
+		return
+	}
+	r.hashes.put(key, hashEntry{retryAfter: time.Now().Add(tooSlowRetry)})
+	slog.Warn("nodeindex: file cannot be hashed within the pass timeout; skipping it for now",
+		"path", key.path, "sizeBytes", key.size, "retryIn", tooSlowRetry)
 }
 
 // lookup asks the server which live node holds hash. r.mu must be held.
