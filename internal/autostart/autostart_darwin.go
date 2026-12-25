@@ -8,7 +8,8 @@ import (
 	"os/exec"
 )
 
-func runCommand(name string, args ...string) error {
+// runCommand is a variable so tests can see what Enable and Disable issue.
+var runCommand commandRunner = func(name string, args ...string) error {
 	return exec.Command(name, args...).Run()
 }
 
