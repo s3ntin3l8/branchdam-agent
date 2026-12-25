@@ -20,9 +20,9 @@ import (
 // this single method, and it now also serializes them: a call blocks
 // until any other in-flight ingest (from either path) has finished, via
 // gate. Manual triggers bypass the confirmation dialog and session skip set.
-// When paused (issue #83), triggerIngest returns early without acquiring
-// gate: a manual call drops the volume, a detection-driven one is held for
-// the next resume (holdPausedInserts).
+// While paused (issue #83) nothing new starts: a manual call returns
+// Err = ErrPaused and a detection-driven one is held for the next resume.
+// See skipPaused.
 //
 // If the archive destination is probed and found unreachable:
 //   - In upload mode (SetUploadMode), it runs IngestCard with an unreachable
@@ -70,14 +70,8 @@ func (r *Runner) triggerIngest(ctx context.Context, cardPath string, isDetection
 	if noWait {
 		acquireGate = r.tryLockGate
 	}
-	// A detection that finds the tray paused (including one that raced a
-	// re-pause after offerCardsHeldDuringPause checked) is held for the
-	// next resume rather than dropped: the detector won't report an
-	// unchanged volume again. If the tray resumed in between, nothing is
-	// held and the ingest goes ahead.
-	if r.paused.Load() && (!isDetection || r.holdPausedInserts(ingest.Diff{Inserted: []string{cardPath}})) {
-		slog.Info("tray: ingest paused, skipping", "path", agentlog.Sanitize(cardPath))
-		return IngestSummary{CardPath: cardPath}
+	if sum, skip := r.skipPaused(cardPath, isDetection, noWait); skip {
+		return sum
 	}
 	if r.ConfigIncomplete() {
 		slog.Info("tray: config incomplete, skipping ingest", "path", agentlog.Sanitize(cardPath))
@@ -136,6 +130,13 @@ func (r *Runner) triggerIngest(ctx context.Context, cardPath string, isDetection
 				return IngestSummary{CardPath: cardPath}
 			}
 		}
+		// Paused while the prompt was open. A cancelled ctx is left to the
+		// check below the gate, so the card is offered again instead.
+		if ctx.Err() == nil {
+			if sum, skip := r.skipPaused(cardPath, isDetection, noWait); skip {
+				return sum
+			}
+		}
 	}
 
 	// The gate is taken before the mode flags are read and the archive
@@ -159,6 +160,10 @@ func (r *Runner) triggerIngest(ctx context.Context, cardPath string, isDetection
 	if isDetection && r.removalCount(cardPath) != removals {
 		slog.Info("tray: detected volume was removed before its import began", "path", agentlog.Sanitize(cardPath))
 		return IngestSummary{CardPath: cardPath}
+	}
+	// Paused while this ingest waited for the gate behind another one.
+	if sum, skip := r.skipPaused(cardPath, isDetection, noWait); skip {
+		return sum
 	}
 
 	r.mu.Lock()

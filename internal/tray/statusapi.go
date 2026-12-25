@@ -1136,7 +1136,7 @@ func (s *StatusServer) handleActionIngestStart(w http.ResponseWriter, r *http.Re
 		s.writeJSON(w, http.StatusOK, ingestStartResult{Err: err.Error()})
 	}
 	if s.Actions.Paused() {
-		refuse(errors.New("ingest is paused -- resume it first"))
+		refuse(ErrPaused)
 		return
 	}
 	if s.Actions.ConfigIncomplete() {
@@ -1228,7 +1228,9 @@ func (s *StatusServer) handleActionIngestStart(w http.ResponseWriter, r *http.Re
 				log.Printf("tray: ingest-start: batch stopped, %d of %d volumes not ingested: %v", len(paths)-i, len(paths), ErrGateBusy)
 				return
 			}
-			if sum.Canceled {
+			// Paused between volumes: the rest of the batch is refused
+			// too, and TriggerIngestNoWait has already notified.
+			if sum.Canceled || errors.Is(sum.Err, ErrPaused) {
 				return
 			}
 		}

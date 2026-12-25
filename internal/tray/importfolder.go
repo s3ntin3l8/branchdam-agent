@@ -2,6 +2,7 @@ package tray
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -23,6 +24,14 @@ import (
 // already surface it; no second return value is needed at this layer).
 func handleImportFolder(ctx context.Context, r *Runner, pickDir func(ctx context.Context) (string, error), notify func(ctx context.Context, msg string)) bool {
 	if pickDir == nil || r == nil {
+		return false
+	}
+
+	// Said before the picker opens, not after a folder was chosen.
+	if r.Paused() {
+		if notify != nil {
+			notify(ctx, ErrPaused.Error())
+		}
 		return false
 	}
 
@@ -52,7 +61,10 @@ func handleImportFolder(ctx context.Context, r *Runner, pickDir func(ctx context
 		}
 	}
 
-	r.TriggerIngest(ctx, path)
+	// Paused while the picker or the in-place question was open.
+	if sum := r.TriggerIngest(ctx, path); errors.Is(sum.Err, ErrPaused) && notify != nil {
+		notify(ctx, pausedNotice(path))
+	}
 	return true
 }
 
