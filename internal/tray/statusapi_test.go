@@ -532,6 +532,7 @@ func TestNewSyncActionResultAnnotations(t *testing.T) {
 		"annotationsEdited",
 		"annotationsUnresolved",
 		"annotationsSkipped",
+		"annotationsUnchecked",
 	}
 
 	zeroRaw, err := json.Marshal(newSyncActionResult(SyncSummary{Emitted: 1}, true))
@@ -557,6 +558,7 @@ func TestNewSyncActionResultAnnotations(t *testing.T) {
 		AnnotationsEdited:     24,
 		AnnotationsUnresolved: 12,
 		AnnotationsSkipped:    3,
+		AnnotationsUnchecked:  4,
 	}, true))
 	if err != nil {
 		t.Fatal(err)
@@ -573,6 +575,7 @@ func TestNewSyncActionResultAnnotations(t *testing.T) {
 		"annotationsEdited":     24,
 		"annotationsUnresolved": 12,
 		"annotationsSkipped":    3,
+		"annotationsUnchecked":  4,
 	}
 	for k, w := range want {
 		if got, ok := fullMap[k]; !ok || got != w {

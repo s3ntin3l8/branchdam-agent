@@ -511,8 +511,9 @@ function renderOverview(status, settings) {
     }),
   );
 
-  // XMP sidecar sync is on by default and needs no setup, so it does not
-  // count towards this step.
+  // XMP sidecar sync is on by default and needs no setup: it is left out of
+  // the blocker check, but being enabled marks this step done and shapes the
+  // copy shown when no other integration is on.
   const integrations = (settings.Integrations ?? []).filter((iv) => iv.ID !== "xmp");
   const xmpOn = (settings.Integrations ?? []).some((iv) => iv.ID === "xmp" && iv.Enabled);
   const enabled = integrations.filter((iv) => iv.Enabled);

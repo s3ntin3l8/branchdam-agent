@@ -1082,6 +1082,7 @@ function formatSyncSummary(s) {
   const edited = s.AnnotationsEdited ?? s.annotationsEdited ?? 0;
   const unresolved = s.AnnotationsUnresolved ?? s.annotationsUnresolved ?? 0;
   const skipped = s.AnnotationsSkipped ?? s.annotationsSkipped ?? 0;
+  const unchecked = s.AnnotationsUnchecked ?? s.annotationsUnchecked ?? 0;
 
   // XMP sidecar passes never link anything, and send only when something changed.
   const annotationsOnly = Boolean(s.AnnotationsOnly ?? s.annotationsOnly);
@@ -1111,6 +1112,9 @@ function formatSyncSummary(s) {
   }
   if (skipped > 0) {
     parts.push(`${skipped} skipped by the server`);
+  }
+  if (unchecked > 0) {
+    parts.push(`${unchecked} could not be looked up`);
   }
   return parts.join(", ") + (dryRun ? " (dry run)" : "");
 }

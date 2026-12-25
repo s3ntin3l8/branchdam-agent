@@ -25,6 +25,8 @@ type fakeServer struct {
 	status int
 	calls  int
 	url    string
+	// skipUnknown is answered as SkippedUnknownNode.
+	skipUnknown int
 }
 
 func newFakeServer(t *testing.T) *fakeServer {
@@ -43,7 +45,7 @@ func newFakeServer(t *testing.T) *fakeServer {
 			t.Error(err)
 		}
 		f.posts = append(f.posts, s)
-		_ = json.NewEncoder(w).Encode(branchdam.CatalogSnapshotResponse{Applied: len(s.Items)})
+		_ = json.NewEncoder(w).Encode(branchdam.CatalogSnapshotResponse{Applied: len(s.Items), SkippedUnknownNode: f.skipUnknown})
 	}))
 	t.Cleanup(srv.Close)
 	f.url = srv.URL
@@ -271,6 +273,44 @@ func TestUnchangedPassAsksTheServerNothing(t *testing.T) {
 	if content.lookups != 2 {
 		t.Errorf("lookups after edit = %d, want 2", content.lookups)
 	}
+}
+
+func TestRememberedNodesAreRechecked(t *testing.T) {
+	root := t.TempDir()
+	sidecar := filepath.Join(root, "a.xmp")
+	write(t, filepath.Join(root, "a.jpg"), "jpg")
+	write(t, sidecar, xmp(`xmp:Rating="3"`))
+	srv := newFakeServer(t)
+	s := newSyncer(t, root, srv, mapIndex{})
+	content := &countingContent{}
+	s.Content = content
+	mustSync(t, s)
+
+	lookups := func(want int) {
+		t.Helper()
+		if content.lookups != want {
+			t.Errorf("lookups = %d, want %d", content.lookups, want)
+		}
+	}
+	lookups(1)
+
+	// Another server knows other nodes.
+	s.Server += "/other"
+	mustSync(t, s)
+	lookups(2)
+	mustSync(t, s)
+	lookups(2)
+
+	// A node the server refuses is looked up again on the next pass.
+	srv.skipUnknown = 1
+	write(t, sidecar, xmp(`xmp:Rating="5" xmp:Label="Red"`))
+	mustSync(t, s)
+	lookups(2)
+	srv.skipUnknown = 0
+	mustSync(t, s)
+	lookups(3)
+	mustSync(t, s)
+	lookups(3)
 }
 
 func TestMediaExtensions(t *testing.T) {

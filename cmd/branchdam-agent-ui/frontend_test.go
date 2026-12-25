@@ -720,6 +720,14 @@ assert.strictEqual(formatSyncSummary({ dryRun: true, emitted: 1 }), "would link 
 
 // XMP sidecars: annotations only, never links.
 assert.strictEqual(formatSyncSummary({ AnnotationsOnly: true }), "nothing new to send");
+assert.strictEqual(
+  formatSyncSummary({ AnnotationsOnly: true, AnnotationsUnchecked: 3 }),
+  "nothing new to send, 3 could not be looked up",
+);
+assert.strictEqual(
+  formatSyncSummary({ annotationsOnly: true, annotationsUnchecked: 1 }),
+  "nothing new to send, 1 could not be looked up",
+);
 assert.strictEqual(formatSyncSummary({ annotationsOnly: true, errors: 2 }), "nothing new to send, 2 unreadable");
 assert.strictEqual(
   formatSyncSummary({ AnnotationsOnly: true, DryRun: true, AnnotationsSent: 2, AnnotationsRated: 2 }),

@@ -88,6 +88,7 @@ type SyncSummary struct {
 	AnnotationsEdited     int // ... edited: adjusted, cropped or cannot tell
 	AnnotationsUnresolved int // annotated catalog items the server doesn't know (no resolved node UUID)
 	AnnotationsSkipped    int // annotated items skipped server-side (unknown node or invalid)
+	AnnotationsUnchecked  int // annotated items whose node could not be looked up this pass
 	// AnnotationsOnly marks a sync that never emits links.
 	AnnotationsOnly bool
 	Err             error

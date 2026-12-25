@@ -143,6 +143,7 @@ func (s *xmpSyncer) Sync(ctx context.Context) (tray.SyncSummary, error) {
 	summary.AnnotationsEdited = stats.Edited
 	summary.AnnotationsUnresolved = stats.Unknown
 	summary.AnnotationsSkipped = stats.Skipped
+	summary.AnnotationsUnchecked = stats.Unchecked
 	summary.Errors = stats.Unreadable
 	summary.Removed = stats.Removed
 	return summary, err
