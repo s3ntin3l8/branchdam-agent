@@ -301,6 +301,8 @@ func (r *Runner) SetDetectorInterval(d time.Duration) {
 	if d <= 0 {
 		d = ingest.DefaultPollInterval
 	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	r.detectorInterval = d
 }
 
@@ -314,6 +316,8 @@ func (r *Runner) SetDetectorInterval(d time.Duration) {
 func (r *Runner) SetDetectorRequireDCIM(v bool) {
 	r.detectorMu.Lock()
 	defer r.detectorMu.Unlock()
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	r.detectorRequireDCIM = v
 }
 
@@ -328,6 +332,8 @@ func (r *Runner) SetDetectorSettle(d time.Duration) {
 	if d < 0 {
 		d = DefaultSettleDuration
 	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	r.detectorSettle = d
 }
 

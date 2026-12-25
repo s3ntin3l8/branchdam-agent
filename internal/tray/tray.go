@@ -793,15 +793,12 @@ type Runner struct {
 	// by detectorMu; picked up on the next applied Reconfigure, same as
 	// detectorInterval.
 	detectorSettle time.Duration
-	// detectorRunningInterval, detectorRunningRequireDCIM and
-	// detectorRunningSettle are the settings the running detector was
-	// built with (guarded by detectorMu; meaningful only while
-	// detectorCancel != nil). A reload that changes any of them restarts
-	// the detector when its Reconfigure is applied, never while an ingest
-	// holds the gate -- see detectorStale.
-	detectorRunningInterval    time.Duration
-	detectorRunningRequireDCIM bool
-	detectorRunningSettle      time.Duration
+	// detectorLive is the running detector and the settings it was built
+	// with (guarded by mu, not detectorMu, so a Reconfigure holding the
+	// gate can cancel it). A reload that changes any of them restarts the
+	// detector when its Reconfigure is applied, never while an ingest holds
+	// the gate -- see cancelDetectorIfOutdated.
+	detectorLive detectorRun
 	// detectorListFn overrides selectCardVolumes for tests driving the
 	// real ReconfigureDetector loop. Guarded by detectorMu.
 	detectorListFn func() ([]string, error)
@@ -813,7 +810,7 @@ type Runner struct {
 	nowFn func() time.Time
 
 	// detectorRequireDCIM is the latest SetDetectorRequireDCIM value
-	// (guarded by detectorMu). "Ingest now" and the resume offer read it
+	// (written under detectorMu and mu). "Ingest now" and the resume offer read it
 	// at once; a running detector picks it up on its deferred restart.
 	detectorRequireDCIM  bool
 	onCardIngested       func()
