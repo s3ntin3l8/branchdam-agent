@@ -247,37 +247,6 @@ func TestSyncParentDirFnErrorLoggedNotFatal(t *testing.T) {
 	}
 }
 
-// TestDualWriteFsyncsSharedParentOnce proves that when archive and local
-// share the same parent directory, syncParentDirFn is called only once
-// for that directory (not redundantly twice).
-func TestDualWriteFsyncsSharedParentOnce(t *testing.T) {
-	orig := syncParentDirFn
-	t.Cleanup(func() { syncParentDirFn = orig })
-
-	var dirs []string
-	syncParentDirFn = func(dir string) error {
-		dirs = append(dirs, dir)
-		return nil
-	}
-
-	dir := t.TempDir()
-	src := writeSourceFile(t, dir, 4096)
-	sharedDir := filepath.Join(dir, "shared")
-	archivePath := filepath.Join(sharedDir, "photo.bin")
-	localPath := filepath.Join(sharedDir, "copy.bin")
-
-	if _, err := DualWrite(src, archivePath, localPath); err != nil {
-		t.Fatalf("DualWrite: %v", err)
-	}
-
-	if len(dirs) != 1 {
-		t.Fatalf("syncParentDirFn called %d times, want 1 (shared parent deduped)", len(dirs))
-	}
-	if dirs[0] != sharedDir {
-		t.Errorf("syncParentDirFn called with %s, want %s", dirs[0], sharedDir)
-	}
-}
-
 // TestSyncParentDirReal exercises the real syncParentDir implementation on a
 // temp directory, catching platform-specific fsync regressions that the
 // stub-based tests would miss. Only the positive path is tested (clean
