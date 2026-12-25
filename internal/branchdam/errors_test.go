@@ -192,6 +192,9 @@ func TestHTTPErrorClassificationPrefersCode(t *testing.T) {
 		want Classification
 	}{
 		{"fatal code on otherwise-transient 403", 403, problemJSON(403, "Forbidden", "nope", "NODE_NOT_OWNER"), ClassificationFatal},
+		{"path reserved", 400, problemJSON(400, "Bad Request", "x", "PATH_RESERVED"), ClassificationFatal},
+		{"path conflict", 409, problemJSON(409, "Conflict", "x", "PATH_CONFLICT"), ClassificationFatal},
+		{"plain-text 409 stays transient", 409, "conflict", ClassificationTransient},
 		{"fatal code on 500", 500, problemJSON(500, "Internal Server Error", "x", "HASH_CONFLICT"), ClassificationFatal},
 		{"transient code on otherwise-fatal 400", 400, problemJSON(400, "Bad Request", "x", "ARCHIVE_FILE_NOT_YET_PRESENT"), ClassificationTransient},
 		{"transient code on 404", 404, problemJSON(404, "Not Found", "media node not yet applied", "NODE_NOT_FOUND"), ClassificationTransient},

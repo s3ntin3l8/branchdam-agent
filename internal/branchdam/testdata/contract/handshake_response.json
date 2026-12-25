@@ -1,9 +1,24 @@
 {
   "ok": true,
+  "serverId": "0f8b6c1e-4d2a-4b7e-9a35-2c6f1d8e7a90",
   "serverVersion": "1.2.3",
+  "apiVersion": 1,
+  "capabilities": [
+    "upload",
+    "tusUpload",
+    "removals",
+    "rebase",
+    "nodeStatus",
+    "catalogSnapshot",
+    "resolveSnapshot",
+    "checkContent",
+    "telemetry"
+  ],
+  "minClientVersion": "0.9.0",
   "serverTimeUnix": 1760000000,
   "acknowledgedEventUuid": "33333333-3333-4333-8333-333333333333",
   "pendingEventsCount": 2,
+  "failedEventsCount": 1,
   "pendingRemovalsCount": 3,
   "namingTemplate": "{yyyy}/{yyyy}-{mm}-{dd}_{camera_model}/{original_name}",
   "deleteDefault": "ask",
@@ -36,5 +51,6 @@
     "totalBytes": 1000204886016,
     "lowSpace": false
   },
-  "trashOnDeviceDeletion": true
+  "trashOnDeviceDeletion": true,
+  "inboxConfigured": true
 }

@@ -97,6 +97,8 @@ var fatalCodes = map[string]bool{
 	"NODE_NOT_OWNER":    true, // node was created by a different device
 	"VALIDATION_FAILED": true, // request itself is malformed
 	"TARGET_READ_ONLY":  true, // target resolves to a read-only, non-Tier-3 location
+	CodePathReserved:    true, // target is in .trash/ or is a *.part file
+	CodePathConflict:    true, // another live node already holds the target path
 }
 
 var transientCodes = map[string]bool{
@@ -108,6 +110,14 @@ var transientCodes = map[string]bool{
 	"RATE_LIMITED":                 true,
 	CodeStorageFull:                true, // the server's disk is full: clears when space is freed, not by dropping the row
 }
+
+// CodePathReserved and CodePathConflict are the `code`s of the refusals
+// POST /api/v1/agent/rebase gives for a target path it will never accept:
+// 400 for a reserved path, 409 for one another live node holds.
+const (
+	CodePathReserved = "PATH_RESERVED"
+	CodePathConflict = "PATH_CONFLICT"
+)
 
 // CodeStorageFull is the `code` of a 507 answer: the server is out of disk
 // space or quota. On a tus route the body is plain text starting with this
@@ -244,10 +254,12 @@ func (e *HTTPError) Retryable() bool {
 //     refused the request (Huma renders every handler error as one). For
 //     POST /api/v1/agent/rebase (branchDAM's handleAgentRebase) those are:
 //     400 for a malformed nodeUuid/fullHash/targetPath, a target no storage
-//     location covers, or a read-only non-Tier-3 target; 404 "asset not
-//     found" for an ARCHIVED node (rebasing would resurrect a superseded
-//     version); 409 for a fullHash that differs from the server's; 422 for
-//     a schema violation. The same statuses in plain text come from the
+//     location covers, a read-only non-Tier-3 target, or a reserved
+//     .trash/ or *.part target (PATH_RESERVED); 404 "asset not found" for
+//     an ARCHIVED node (rebasing would resurrect a superseded version); 409
+//     for a fullHash that differs from the server's, or a target path
+//     another live node holds (PATH_CONFLICT); 422 for a schema
+//     violation. The same statuses in plain text come from the
 //     auth middleware, Go's mux (a route an older server lacks) or a proxy,
 //     and say nothing permanent about the request.
 //

@@ -295,6 +295,9 @@ func Drain(ctx context.Context, client drainClient, store *queue.Store, agentID 
 			if errors.As(err, &httpErr) && httpErr.Classification() == branchdam.ClassificationFatal {
 				_ = store.MarkRebaseFailed(ctx, r.NodeUUID, err.Error())
 				stats.RebasesFailed++
+				if code := httpErr.Code(); code == branchdam.CodePathReserved || code == branchdam.CodePathConflict {
+					slog.Warn("ingest: drain: server refused the rebase target path; not retrying", "code", code, "targetPath", r.ArchiveContainerPath)
+				}
 				continue
 			}
 			_ = store.MarkRebaseAttempt(ctx, r.NodeUUID, err.Error(), backoffFor(r.RebaseAttempts+1, nowT))
