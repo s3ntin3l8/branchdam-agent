@@ -407,6 +407,7 @@ func tusResumable(ctx context.Context, err error) bool {
 	case errors.Is(err, branchdam.ErrUploadHashMismatch),
 		errors.Is(err, branchdam.ErrTusUnsupported),
 		errors.Is(err, branchdam.ErrTusUploadRejected),
+		errors.Is(err, branchdam.ErrAccountDisabled),
 		errors.Is(err, errTusNotPersisted),
 		errors.Is(err, errTusUnresolved),
 		errors.Is(err, errTusLocalChanged):

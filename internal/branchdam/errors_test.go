@@ -234,7 +234,7 @@ func TestHTTPErrorClassificationServerCodes(t *testing.T) {
 		{"AUTH_INVALID_KEY", 401, transient},
 		{"AUTH_INVALID_SIGNATURE", 401, transient},
 		{"AUTH_FORBIDDEN", 403, transient},
-		{"ACCOUNT_DISABLED", 403, transient},
+		{"ACCOUNT_DISABLED", 403, ClassificationAccountDisabled},
 		{"AGENT_ID_MISMATCH", 403, fatal},
 		{"NOT_NODE_OWNER", 403, fatal},
 		{"VALIDATION_FAILED", 400, fatal},

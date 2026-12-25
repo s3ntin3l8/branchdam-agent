@@ -138,6 +138,14 @@ func (c *Client) TusOffset(ctx context.Context, uploadURL string) (int64, error)
 		return 0, fmt.Errorf("branchdam: tus offset: %w", err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		// A HEAD answer has no body, so a 403 cannot say whether the upload
+		// is refused or the account is disabled: ask, rather than give up
+		// an upload that only has to wait.
+		if resp.StatusCode == http.StatusForbidden && len(body) == 0 {
+			if _, herr := c.Hello(ctx); errors.Is(herr, ErrAccountDisabled) {
+				return 0, fmt.Errorf("branchdam: tus offset: %w", herr)
+			}
+		}
 		return 0, fmt.Errorf("branchdam: tus offset: %w", tusStatusError(false, resp.StatusCode, body))
 	}
 	off, err := parseUploadOffset(resp.Header)
@@ -431,6 +439,8 @@ func (c *Client) tusUploadURL(raw string) (*url.URL, error) {
 func tusStatusError(create bool, status int, body []byte) error {
 	httpErr := &HTTPError{StatusCode: status, Body: string(bytes.TrimSpace(body))}
 	switch {
+	case errors.Is(httpErr, ErrAccountDisabled):
+		return httpErr // not a refusal of this upload: its URL stays good
 	case create && (status == http.StatusNotFound || status == http.StatusMethodNotAllowed || status == http.StatusNotImplemented):
 		return fmt.Errorf("%w: %w", ErrTusUnsupported, httpErr)
 	case !create && (status == http.StatusNotFound || status == http.StatusGone):

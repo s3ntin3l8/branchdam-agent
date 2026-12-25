@@ -86,7 +86,10 @@ type DrainSummary struct {
 	ServerTotalBytes int64
 	ServerLowSpace   bool
 	StorageFull      bool
-	Err              error
+	// AccountDisabled mirrors ingest.DrainStats.AccountDisabled: the pass
+	// stopped because the device owner's account is disabled.
+	AccountDisabled bool
+	Err             error
 }
 
 // MarshalJSON renders Err as a string -- see

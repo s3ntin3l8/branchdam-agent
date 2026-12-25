@@ -83,6 +83,11 @@ const (
 	ClassificationUnknown Classification = iota
 	ClassificationFatal
 	ClassificationTransient
+	// ClassificationAccountDisabled: the key is valid but the person who
+	// paired the device is disabled (CodeAccountDisabled). Neither a
+	// resend nor a re-pairing helps until an admin re-enables them, and
+	// nothing is wrong with the request, so queued work is held, not failed.
+	ClassificationAccountDisabled
 )
 
 // fatalCodes / transientCodes map the machine-readable `code` field of the
@@ -133,6 +138,19 @@ const CodeNodeNotFound = "NODE_NOT_FOUND"
 // space or quota. On a tus route the body is plain text starting with this
 // code instead of a problem document.
 const CodeStorageFull = "STORAGE_FULL"
+
+// CodeAccountDisabled is the `code` of the 403 every agent route gives a
+// valid device key whose pairing owner is disabled.
+const CodeAccountDisabled = "ACCOUNT_DISABLED"
+
+// ErrAccountDisabled matches, with errors.Is, any *HTTPError carrying
+// CodeAccountDisabled.
+var ErrAccountDisabled = errors.New("branchdam: the device owner's account is disabled")
+
+// Is makes errors.Is(err, ErrAccountDisabled) work on an *HTTPError.
+func (e *HTTPError) Is(target error) bool {
+	return target == ErrAccountDisabled && e.Code() == CodeAccountDisabled
+}
 
 // transientBodyHints are messages from handleAgentRebase (branchDAM's
 // internal/httpapi/routes.go) and the auth middleware that arrive as 400
@@ -260,15 +278,17 @@ func IsStorageFull(err error) bool {
 }
 
 // Retryable reports whether resending the request later can succeed --
-// i.e. Classification() is not ClassificationFatal.
+// i.e. Classification() is neither ClassificationFatal nor
+// ClassificationAccountDisabled.
 func (e *HTTPError) Retryable() bool {
-	return e.Classification() != ClassificationFatal
+	c := e.Classification()
+	return c != ClassificationFatal && c != ClassificationAccountDisabled
 }
 
 // Classification decides, in order:
 //
-//  1. a recognized `code` in a problem+json body (fatalCodes /
-//     transientCodes);
+//  1. a recognized `code` in a problem+json body (CodeAccountDisabled,
+//     fatalCodes / transientCodes);
 //  2. transientBodyHints, then fatalBodyHints, against the raw body;
 //  3. the status. Only 400, 404, 409, 410, 413 and 422 are fatal, and only
 //     when the body is a problem document -- i.e. the route's own handler
@@ -292,6 +312,9 @@ func (e *HTTPError) Retryable() bool {
 // name.
 func (e *HTTPError) Classification() Classification {
 	p, isProblem := e.problem()
+	if p.Code == CodeAccountDisabled {
+		return ClassificationAccountDisabled
+	}
 	if fatalCodes[p.Code] {
 		return ClassificationFatal
 	}

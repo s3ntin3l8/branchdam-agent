@@ -353,7 +353,7 @@ func drainUploads(ctx context.Context, up uploadDrainer, store *queue.Store, row
 			// The server is not answering: this row counted its attempt
 			// and backs off; the rest wait for the next pass rather than
 			// each wait out its own timeout against a server that is down.
-			if !stats.StorageFull {
+			if !stats.StorageFull && !stats.AccountDisabled {
 				slog.Info("drain: the server is unreachable; leaving the remaining queued uploads for the next pass", "node", r.NodeUUID)
 			}
 			return
@@ -529,6 +529,9 @@ func drainUploadOne(uctx context.Context, up uploadDrainer, store *queue.Store, 
 			// matches: never placed at the server's path (URL forgotten).
 			fail("local copy changed since it was queued")
 			return
+		case errors.Is(err, branchdam.ErrAccountDisabled):
+			stats.AccountDisabled = true
+			return true // no attempt counted; the URL is kept
 		case errors.Is(err, branchdam.ErrTusUploadGone),
 			errors.Is(err, branchdam.ErrTusOffsetMismatch),
 			errors.Is(err, errTusUnresolved):
@@ -659,15 +662,22 @@ func rehashQueuedCopy(ctx context.Context, r queue.Record, onVerify func(int64))
 // status fails the row, anything else (network, stall, 401/429/5xx) counts
 // an attempt and backs off. A 507 STORAGE_FULL is neither: nothing is wrong
 // with the row, so no attempt is counted and no backoff set (it is sent as
-// soon as a handshake shows room), and stats.StorageFull stops the pass. It
-// reports whether the pass should stop sending further rows: err was
-// transport-class (branchdam.IsTransportError) or the server is full. A read
+// soon as a handshake shows room), and stats.StorageFull stops the pass. A
+// disabled account (branchdam.ErrAccountDisabled) is the same: no attempt, no
+// backoff, stats.AccountDisabled stops the pass. It reports whether the pass
+// should stop sending further rows: err was transport-class
+// (branchdam.IsTransportError), the server is full or the account is
+// disabled. A read
 // error of the local copy (errLocalCopyRead) counts an attempt but is not
 // transport-class: only this row is affected.
 func handleDrainUploadErr(err error, fail, attempt func(string), stats *DrainStats) (unreachable bool) {
 	if branchdam.IsStorageFull(err) {
 		slog.Info("drain: the server's disk is full; leaving the remaining queued uploads for a pass whose handshake shows room")
 		stats.StorageFull = true
+		return true
+	}
+	if errors.Is(err, branchdam.ErrAccountDisabled) {
+		stats.AccountDisabled = true
 		return true
 	}
 	var httpErr *branchdam.HTTPError

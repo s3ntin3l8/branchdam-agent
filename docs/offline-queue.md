@@ -185,6 +185,13 @@ rejects permanently (a 4xx it will never accept) stays `PENDING` and is retried 
 such a row is found by its growing `node_created_attempts` and the server's reason in
 `node_created_last_error`.
 
+A disabled account is none of the above. While the person who paired the device is disabled,
+branchDAM answers every agent route with `403` `ACCOUNT_DISABLED`. A drain pass stops at that answer
+(normally at its handshake, so it sends one request): no archive copy, no attempt counted, no backoff,
+no row failed. Each later pass handshakes again and drains as usual once an admin re-enables the
+account. Nothing needs re-pairing. The tray shows "Your branchDAM account is disabled. Ask an admin
+to re-enable it." meanwhile.
+
 What the operator does depends on which step failed:
 
 - **`rebase` FAILED** -- read `rebase_last_error`, fix the server-side cause (e.g. un-archive the

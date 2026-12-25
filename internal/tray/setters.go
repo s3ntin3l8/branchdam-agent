@@ -142,6 +142,7 @@ func (r *Runner) SetServerProbe(probe ServerProbe) {
 		// from before they cleared it, since TriggerServerProbe's own
 		// nil-probe guard returns before ever touching r.lastProbe.
 		r.lastProbe = nil
+		r.accountDisabled.Store(false)
 	}
 }
 

@@ -248,6 +248,7 @@ func (r *Runner) Status(selfUpdate UpdateStatus) Status {
 		HandshakeOK:             lastDrain != nil && lastDrain.HandshakeOK,
 		LastHandshakeAt:         lastHandshakeAt,
 		HasDrained:              lastDrain != nil,
+		AccountNotice:           r.accountNotice(),
 		InFlightDrain:           inFlightDrain,
 		InFlightPrune:           inFlightPrune,
 		Integrations:            integrations,
