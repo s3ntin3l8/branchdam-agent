@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/zeebo/blake3"
@@ -153,8 +154,7 @@ func TestCreateExclusiveMkdirFails(t *testing.T) {
 }
 
 // TestDualWriteCleansUpArchiveCopyWhenLocalCreateFails proves that when the
-// SECOND destination's O_EXCL create fails (a pre-existing file at
-// localPath, or any other setup error), DualWrite does not leave a
+// SECOND destination's O_EXCL create fails, DualWrite does not leave a
 // zero-byte (or partial) file behind at the FIRST destination -- a stray
 // leftover there would silently block every future retry with a confusing
 // "file exists" error despite nothing having actually been archived, and
@@ -166,18 +166,22 @@ func TestDualWriteCleansUpArchiveCopyWhenLocalCreateFails(t *testing.T) {
 	archivePath := filepath.Join(dir, "archive.bin")
 	localPath := filepath.Join(dir, "local.bin")
 
-	// Pre-create localPath so DualWrite's O_EXCL create of the SECOND
-	// destination fails after the FIRST has already succeeded.
-	if err := os.WriteFile(localPath, []byte("pre-existing"), 0o644); err != nil {
+	// A non-empty directory at the local temp name survives DualWrite's
+	// leftover removal and makes the SECOND destination's O_EXCL create fail
+	// after the FIRST has already succeeded.
+	if err := os.MkdirAll(filepath.Join(agentTempName(localPath), "blocker"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 
-	if _, err := DualWrite(src, archivePath, localPath); err == nil {
-		t.Fatal("expected DualWrite to fail when the local destination already exists")
+	_, err := DualWrite(src, archivePath, localPath)
+	if err == nil || !strings.Contains(err.Error(), "create local temp dest") {
+		t.Fatalf("DualWrite error = %v, want the local temp create to fail", err)
 	}
 
-	if _, err := os.Stat(archivePath); !os.IsNotExist(err) {
-		t.Errorf("archive destination should have been cleaned up after local create failed, stat err = %v", err)
+	for _, p := range []string{archivePath, agentTempName(archivePath)} {
+		if _, err := os.Stat(p); !os.IsNotExist(err) {
+			t.Errorf("%s should have been cleaned up after local create failed, stat err = %v", p, err)
+		}
 	}
 }
 
