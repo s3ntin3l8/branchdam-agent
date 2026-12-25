@@ -67,6 +67,12 @@ type State struct {
 	// "resolve", "applephotos") to the timestamp of its last successful
 	// sync pass. Plain string keys avoid importing internal/tray.
 	IntegrationLastSyncAt map[string]time.Time `json:"integrationLastSyncAt,omitempty"`
+
+	// NamingTemplate is the naming template of the last successful
+	// handshake that sent one, used when a later handshake fails.
+	// NamingTemplateServer is the server.baseUrl it came from.
+	NamingTemplate       string `json:"namingTemplate,omitempty"`
+	NamingTemplateServer string `json:"namingTemplateServer,omitempty"`
 }
 
 // MembershipEntry is one (media path, timeline ID) pair from a Resolve
@@ -102,7 +108,7 @@ const ResolveMembershipCap = 10_000
 // preventing a fresh install from writing a non-empty JSON object.
 func (s State) MarshalJSON() ([]byte, error) {
 	type stateAlias State // avoid infinite recursion on the custom MarshalJSON
-	if s.LastHandshakeAt.IsZero() && len(s.ResolveEmittedMemberships) == 0 && !s.ResolveMembershipCapReached && s.ResolveScopeID == "" && len(s.IntegrationLastSyncAt) == 0 {
+	if s.LastHandshakeAt.IsZero() && len(s.ResolveEmittedMemberships) == 0 && !s.ResolveMembershipCapReached && s.ResolveScopeID == "" && len(s.IntegrationLastSyncAt) == 0 && s.NamingTemplate == "" {
 		return []byte("{}"), nil
 	}
 	return json.Marshal(stateAlias(s))

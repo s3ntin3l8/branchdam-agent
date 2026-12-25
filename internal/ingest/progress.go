@@ -362,6 +362,16 @@ type drainOptions struct {
 	// attempted.
 	holdFull           bool
 	holdFullLocationID int64
+	// onNamingTemplate is told the handshake's naming template (see
+	// WithOnNamingTemplate).
+	onNamingTemplate func(template string)
+}
+
+// WithOnNamingTemplate makes Drain report the naming template of its
+// handshake to fn, right after the handshake succeeds and so ahead of the
+// pass's long phases. An empty string means the server sent none.
+func WithOnNamingTemplate(fn func(template string)) DrainOption {
+	return func(o *drainOptions) { o.onNamingTemplate = fn }
 }
 
 // WithUploadContext bounds Drain's upload phase with ctx instead of the

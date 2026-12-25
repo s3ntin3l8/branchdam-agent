@@ -16,7 +16,7 @@ func TestMain(m *testing.M) {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	for _, k := range []string{"XDG_CONFIG_HOME", "HOME", "AppData"} {
+	for _, k := range []string{"XDG_CONFIG_HOME", "XDG_STATE_HOME", "HOME", "AppData", "LOCALAPPDATA"} {
 		_ = os.Setenv(k, dir)
 	}
 	code := m.Run()

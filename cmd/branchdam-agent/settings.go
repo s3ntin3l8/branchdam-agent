@@ -92,6 +92,8 @@ type configSettings struct {
 	// Drainer/Pruner built from it captured at startup very much can go
 	// stale).
 	queueStore *queue.Store
+	// client is the server client the current engine was built with.
+	client *branchdam.Client
 	// deleteDefaults and deletePrompt are set once via SetLocalDeleteWiring.
 	// reload() hands the same holder to the rebuilt queueDrainer (so later
 	// handshakes keep updating it) and re-wires the deleted-copy reporter
@@ -1067,8 +1069,12 @@ func resolveServerConfig(ctx context.Context, cfg *config.Config, configPath str
 
 		hsCtx, hsCancel := context.WithTimeout(ctx, hsTimeout)
 		if hs, err := client.Handshake(hsCtx, branchdam.HandshakeRequest{AgentID: cfg.AgentID}); err != nil {
-			slog.Warn("could not sync naming template from server handshake"+warnPrefix+"; using config value", "err", err)
+			slog.Warn("could not sync naming template from server handshake"+warnPrefix+"; using the server's last template, or the config value", "err", err)
+			if stored := storedNamingTemplate(cfg.Server.BaseURL); stored != "" {
+				cfg.Ingest.PathTemplate = stored
+			}
 		} else {
+			rememberNamingTemplate(cfg.Server.BaseURL, hs.NamingTemplate)
 			if hs.NamingTemplate != "" {
 				cfg.Ingest.PathTemplate = hs.NamingTemplate
 			}
@@ -1274,6 +1280,7 @@ func (s *configSettings) reload() error {
 	s.mu.Lock()
 	oldResolveScriptsDir := s.cfg.Integrations.Resolve.ScriptsDir
 	s.cfg = newCfg
+	s.client = client
 	s.applyServerLocationsLocked(locations, newCfg.Server.BaseURL)
 	s.restartKeys = restartRequiredKeys(s.applied, newCfg)
 	s.restartRequired = len(s.restartKeys) > 0
@@ -1316,15 +1323,7 @@ func (s *configSettings) reload() error {
 	// this replaces is closed once it is swapped out.
 	// The archive-mode flags travel with the engine so an ingest never
 	// pairs one config's flags with the other's engine (#416).
-	uploadStream := newCfg.Ingest.EffectiveUploadStream()
-	modes := tray.ArchiveModes{
-		Root: newCfg.Ingest.ArchiveRoot,
-		Prober: func(pctx context.Context, root string) bool {
-			return probeArchive(pctx, root, client, uploadStream)
-		},
-		UploadMode:      uploadStream,
-		OfflineFallback: offlineFallback(newCfg),
-	}
+	modes := archiveModes(newCfg, client)
 	if !s.runner.ReconfigureWithModes(engine, newCfg.Ingest.CardRoots, newCfg.Ingest.LocalEditRoot, modes) {
 		slog.Info("settings saved; ingest settings apply when the current ingest finishes")
 	}
@@ -1376,7 +1375,7 @@ func (s *configSettings) reload() error {
 	}
 
 	if queueStore != nil {
-		var drainer tray.Drainer = &queueDrainer{deleteDefault: deleteDefaults, client: client, store: queueStore, agentID: newCfg.AgentID, uploadCtx: s.lifetime, uploadGate: s.runner.UploadGate, resumableMinBytes: newCfg.Ingest.ResumableUploadMinBytes, preflightTimeoutSecs: newCfg.Ingest.PreflightTimeoutSecs}
+		var drainer tray.Drainer = &queueDrainer{onNamingTemplate: s.templateSink(newCfg.Server.BaseURL), deleteDefault: deleteDefaults, client: client, store: queueStore, agentID: newCfg.AgentID, uploadCtx: s.lifetime, uploadGate: s.runner.UploadGate, resumableMinBytes: newCfg.Ingest.ResumableUploadMinBytes, preflightTimeoutSecs: newCfg.Ingest.PreflightTimeoutSecs}
 		var pruner tray.Pruner
 		if newCfg.Prune.Enabled {
 			pruner = &queuePruner{client: client, store: queueStore, cfg: newCfg}
