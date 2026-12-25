@@ -19,7 +19,7 @@ class El {
     this.listeners = {};
     this.className = "";
     this.id = "";
-    this.disabled = false;
+    this._disabled = false;
     this.value = "";
     this._text = "";
     this._html = "";
@@ -31,6 +31,9 @@ class El {
       toggle: (c, on) => (on ? this.classList.add(c) : this.classList.remove(c)),
     };
   }
+  // A browser blurs a focused control that gets disabled, for good.
+  set disabled(v) { this._disabled = !!v; if (v && focused === this) focused = null; }
+  get disabled() { return this._disabled; }
   appendChild(c) {
     if (c.parent) c.parent.children.splice(c.parent.children.indexOf(c), 1);
     c.parent = this;
@@ -57,7 +60,7 @@ class El {
   getAttribute(k) { return this.attrs[k] ?? null; }
   removeAttribute(k) { delete this.attrs[k]; }
   addEventListener(ev, fn) { (this.listeners[ev] ||= []).push(fn); }
-  async fire(ev) { for (const fn of this.listeners[ev] ?? []) await fn({ target: this, preventDefault() {} }); }
+  async fire(ev) { if (this.disabled) return; for (const fn of this.listeners[ev] ?? []) await fn({ target: this, preventDefault() {} }); }
   get isConnected() { return this === body || !!this.parent?.isConnected; }
   focus() { if (this.isConnected && !this.disabled) focused = this; }
   setSelectionRange() {}
@@ -221,15 +224,32 @@ const statusOf = (btn) => btn.parent.parent.children.find((c) => c.className.sta
   // Every live-panel button keeps focus across a poll, including rows whose
   // titles collide.
   const keys = () => body.querySelectorAll("[data-focus-key]").map((el) => el.dataset.focusKey);
-  assert.equal(new Set(keys()).size, keys().length, `duplicate focus keys: ${keys()}`);
-  for (const key of keys()) {
-    const before = body.querySelectorAll("[data-focus-key]").find((el) => el.dataset.focusKey === key);
-    if (before.disabled) continue;
-    before.focus();
+  // Settings incomplete (setup buttons), complete (ingest buttons) and busy
+  // (cancel).
+  const checked = new Set();
+  const keepsFocus = async () => {
     await run("poll()");
-    await settle();
-    assert.equal(document.activeElement.dataset.focusKey, key, `focus lost from ${key}`);
-    assert.notEqual(document.activeElement, before, `${key} was not rebuilt`);
+    assert.equal(new Set(keys()).size, keys().length, `duplicate focus keys: ${keys()}`);
+    for (const key of keys()) {
+      const before = body.querySelectorAll("[data-focus-key]").find((el) => el.dataset.focusKey === key);
+      if (before.disabled) continue;
+      before.focus();
+      await run("poll()");
+      await settle();
+      assert.equal(document.activeElement.dataset.focusKey, key, `focus lost from ${key}`);
+      assert.notEqual(document.activeElement, before, `${key} was not rebuilt`);
+      checked.add(key);
+    }
+  };
+  await keepsFocus();
+  status.busy = true;
+  status.configIncomplete = false;
+  status.missingFields = [];
+  await keepsFocus();
+  status.busy = false;
+  await keepsFocus();
+  for (const key of ["ingest|Ingest now", "ingest|Import from folder…", "ingest|cancel"]) {
+    assert.ok([...checked].some((k) => k === key), `${key} never checked: ${[...checked]}`);
   }
 
   // A refused action's message survives the next poll.
@@ -253,6 +273,52 @@ const statusOf = (btn) => btn.parent.parent.children.find((c) => c.className.sta
   await run("poll()");
   assert.match(statusOf(button("queue", "Drain now")).textContent, /^Skipped/);
   assert.equal(document.activeElement.dataset.focusKey, "queue|Drain now");
+
+  // Cancel on the pairing row hands focus back to its trigger.
+  const trigger = "server|Pair with server…";
+  run("pairingOpen = true");
+  await run("poll()");
+  const cancel = button("server|pairing", "cancel");
+  cancel.focus();
+  await cancel.fire("click");
+  assert.equal(document.activeElement.dataset.focusKey, trigger);
+
+  // A failed Pair keeps focus on Pair, also when a poll ran meanwhile.
+  let finishPair;
+  app.Pair = () => new Promise((resolve) => { finishPair = resolve; });
+  run("pairingOpen = true; pairingValue = 'branchdam://x'");
+  await run("poll()");
+  for (const pollMeanwhile of [false, true]) {
+    const pair = button("server|pairing", "pair");
+    pair.focus();
+    const pairing = pair.fire("click");
+    if (pollMeanwhile) await run("poll()");
+    finishPair(JSON.stringify({ ok: false, err: "bad code" }));
+    await pairing;
+    await run("poll()");
+    assert.equal(document.activeElement.dataset.focusKey, "server|pairing|pair");
+    assert.equal(run(`liveStatusSpan("server|pairing").textContent`), "bad code");
+  }
+
+  // A row that goes away takes its message with it.
+  status.queueStatus.Configured = false;
+  await run("poll()");
+  status.queueStatus.Configured = true;
+  await run("poll()");
+  assert.equal(statusOf(button("queue", "Drain now")).textContent, "");
+
+  // The settings-load retry writes its alert once per distinct error.
+  const alert = document.getElementById("settings-error");
+  let writes = 0;
+  const text = Object.getOwnPropertyDescriptor(El.prototype, "textContent");
+  Object.defineProperty(alert, "textContent", {
+    get: text.get,
+    set(v) { writes++; text.set.call(this, v); },
+  });
+  app.SettingsJSON = async () => { throw new Error("agent not running"); };
+  await run("loadSettings()");
+  await run("loadSettings()");
+  assert.equal(writes, 1, "unchanged settings error was rewritten");
 })().catch((e) => {
   console.error(e);
   process.exit(1);

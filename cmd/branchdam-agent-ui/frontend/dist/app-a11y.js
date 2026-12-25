@@ -20,7 +20,9 @@ function statusSpan() {
 
 // liveStatusSpans keeps one status span per action row of the live panels.
 // The 5s poll rebuilds those rows; reusing the node keeps the last message,
-// and lets an action still running write to the span that is on screen.
+// and lets an action still running write to the span that is on screen. A row
+// that a rebuild dropped loses its span, so an old message cannot come back
+// with it later.
 const liveStatusSpans = new Map();
 
 function liveStatusSpan(key) {
@@ -61,5 +63,8 @@ function keepFocus(rebuild) {
   const key = document.activeElement?.dataset?.focusKey;
   if (key) wantedFocus = key;
   rebuild();
+  for (const [scope, el] of liveStatusSpans) {
+    if (!el.isConnected) liveStatusSpans.delete(scope);
+  }
   restoreFocus();
 }

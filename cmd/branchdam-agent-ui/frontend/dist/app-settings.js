@@ -1562,7 +1562,9 @@ async function loadSettings(retry = true) {
     // (only on a config revision change, and never under an in-flight
     // action or a recent edit), not on a timer, so an in-progress edit is
     // never overwritten.
-    byId("settings-error").textContent = String(err);
+    // Only on a change, so the alert is not re-read on every retry.
+    const el = byId("settings-error");
+    if (el.textContent !== String(err)) el.textContent = String(err);
     setTimeout(loadSettings, POLL_INTERVAL_MS);
   }
 }

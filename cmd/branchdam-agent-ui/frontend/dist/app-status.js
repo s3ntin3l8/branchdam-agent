@@ -279,6 +279,13 @@ function renderServer(status) {
   }
 }
 
+// focusPairingTrigger puts keyboard focus back on "Pair with server…" once
+// the pairing row that held it is gone.
+function focusPairingTrigger() {
+  wantedFocus = "server|Pair with server…";
+  restoreFocus();
+}
+
 // renderPairingRow builds the inline "paste the branchdam:// URL" control
 // that replaces the prompt() dialog above. Built as real DOM (addEventListener,
 // not innerHTML) for the same CSP reason actionButtonRow's own doc comment
@@ -314,6 +321,8 @@ function renderPairingRow(status) {
     const app = getApp();
     if (!app) return;
 
+    // Disabling drops focus; remember it for restoreFocus.
+    if (document.activeElement === pairBtn) wantedFocus = pairBtn.dataset.focusKey;
     pairBtn.disabled = true;
     inFlightActions.add("pairServer");
     let result;
@@ -326,6 +335,7 @@ function renderPairingRow(status) {
     } finally {
       inFlightActions.delete("pairServer");
       pairBtn.disabled = false;
+      restoreFocus();
     }
 
     if (!result || !result.ok) {
@@ -343,9 +353,11 @@ function renderPairingRow(status) {
     // actually run.
     setFieldStatus(status_, `Paired with ${result.server}`, "saved");
     await new Promise((r) => setTimeout(r, 1200));
+    const hadRowFocus = !!document.activeElement?.dataset?.focusKey?.startsWith("server|pairing|");
     pairingOpen = false;
     pairingValue = "";
     await poll();
+    if (hadRowFocus) focusPairingTrigger();
     await loadSettings();
   });
   row.appendChild(pairBtn);
@@ -355,9 +367,11 @@ function renderPairingRow(status) {
   cancelBtn.textContent = "Cancel";
   cancelBtn.dataset.focusKey = "server|pairing|cancel";
   cancelBtn.addEventListener("click", () => {
+    const hadFocus = document.activeElement === cancelBtn;
     pairingOpen = false;
     pairingValue = "";
-    keepFocus(() => renderServer(status));
+    renderServer(status);
+    if (hadFocus) focusPairingTrigger();
   });
   row.appendChild(cancelBtn);
 
