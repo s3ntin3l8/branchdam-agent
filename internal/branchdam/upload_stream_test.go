@@ -306,6 +306,7 @@ func TestUploadDeduplicatedHashChecks(t *testing.T) {
 		{name: "DEDUPLICATED different hash", status: "DEDUPLICATED", respHash: other},
 		{name: "deduplicated lowercase empty hash", status: "deduplicated", respHash: ""},
 		{name: "UPLOADED different hash", status: "UPLOADED", respHash: other, wantErr: ErrUploadHashMismatch},
+		{name: "UPLOADED no hash", status: "UPLOADED", respHash: "", wantErr: ErrUploadHashMismatch},
 		{name: "missing status different hash", status: "", respHash: other, wantErr: ErrUploadHashMismatch},
 		{name: "unknown status different hash", status: "OTHER", respHash: other, wantErr: ErrUploadHashMismatch},
 	}
@@ -331,6 +332,38 @@ func TestUploadDeduplicatedHashChecks(t *testing.T) {
 			}
 			if resp.NodeUUID != "node-1" || resp.RelativePath != "2026/a.jpg" {
 				t.Errorf("resp = %+v, want NodeUUID=node-1 RelativePath=2026/a.jpg", resp)
+			}
+		})
+	}
+}
+
+// A 2xx JSON answer naming no node (a proxy's, say) is not a stored file,
+// DEDUPLICATED or not. It must not be a hash mismatch: the drain fails the row
+// for good on one, and should retry this instead.
+func TestUploadRequiresNodeUUID(t *testing.T) {
+	sent := strings.Repeat("a", 64)
+	for name, body := range map[string]string{
+		"empty object":           `{}`,
+		"null":                   `null`,
+		"DEDUPLICATED, no uuid":  `{"status":"DEDUPLICATED","blake3Hash":"` + sent + `"}`,
+		"matching hash, no uuid": `{"status":"UPLOADED","blake3Hash":"` + sent + `"}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, _ = io.Copy(io.Discard, r.Body)
+				_, _ = io.WriteString(w, body)
+			}))
+			defer srv.Close()
+			c := New(srv.URL, "k")
+
+			for _, opts := range []UploadOptions{{Blake3Hash: sent}, {}} {
+				resp, err := c.Upload(context.Background(), strings.NewReader("x"), opts)
+				if err == nil {
+					t.Fatalf("Upload = %+v, want an error", resp)
+				}
+				if errors.Is(err, ErrUploadHashMismatch) {
+					t.Errorf("err = %v, must not be ErrUploadHashMismatch", err)
+				}
 			}
 		})
 	}

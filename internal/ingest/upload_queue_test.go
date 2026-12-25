@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -533,11 +535,22 @@ func TestDrainUploadErrorClassification(t *testing.T) {
 	// A Huma problem document on a request-shaped status: the same fixture
 	// the rebase classification test uses.
 	fatal := &branchdam.HTTPError{StatusCode: 409, Body: `{"title":"Conflict","status":409,"detail":"full hash differs"}`}
+	// What the real client returns for a 2xx answer that names no node.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		_, _ = io.WriteString(w, `{}`)
+	}))
+	defer srv.Close()
+	_, noUUID := branchdam.New(srv.URL, "k").Upload(context.Background(), strings.NewReader("x"), branchdam.UploadOptions{})
+	if noUUID == nil {
+		t.Fatal("Upload accepted an answer without a nodeUuid")
+	}
 	cases := []struct {
 		name       string
 		err        error
 		wantStatus string
 	}{
+		{"answer without a nodeUuid", noUUID, queue.StatusPending},
 		{"transient network error", errors.New("connection reset"), queue.StatusPending},
 		{"server 503", &branchdam.HTTPError{StatusCode: 503}, queue.StatusPending},
 		{"stalled upload", branchdam.ErrUploadStalled, queue.StatusPending},

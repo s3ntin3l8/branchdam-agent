@@ -49,7 +49,7 @@ var ErrUploadStalled = errors.New("branchdam: upload stalled")
 
 // ErrUploadHashMismatch is returned (wrapped) by Upload and TusPatch when
 // the server reports a BLAKE3 for the stored bytes that differs from
-// UploadOptions.Blake3Hash (or, for TusPatch, omits it) on a non-DEDUPLICATED
+// UploadOptions.Blake3Hash, or omits it, on a non-DEDUPLICATED
 // answer. On a DEDUPLICATED answer the server's hash is the existing node's
 // current hash (or empty) and may differ from UploadOptions.Blake3Hash. The
 // server already refuses mismatched uploaded bytes with 400 CHECKSUM_MISMATCH;
@@ -248,9 +248,19 @@ func (c *Client) Upload(ctx context.Context, body io.Reader, opts UploadOptions)
 	if err := json.Unmarshal(respBody, &out); err != nil {
 		return nil, fmt.Errorf("branchdam: decode upload response: %w", err)
 	}
-	if !strings.EqualFold(out.Status, "DEDUPLICATED") && opts.Blake3Hash != "" && out.Blake3Hash != "" && !strings.EqualFold(out.Blake3Hash, opts.Blake3Hash) {
+	// A 2xx JSON body naming no node is not an upload answer (a proxy's, say),
+	// so nothing says the server has the file. Not ErrUploadHashMismatch: the
+	// drain retries this one rather than failing the row.
+	if out.NodeUUID == "" {
+		return nil, fmt.Errorf("branchdam: upload: HTTP %d response has no nodeUuid", resp.StatusCode)
+	}
+	if !strings.EqualFold(out.Status, "DEDUPLICATED") && opts.Blake3Hash != "" && !strings.EqualFold(out.Blake3Hash, opts.Blake3Hash) {
+		reported := out.Blake3Hash
+		if reported == "" {
+			reported = "no hash"
+		}
 		return nil, fmt.Errorf("%w: sent %s, server reports %s for node %s at %s",
-			ErrUploadHashMismatch, opts.Blake3Hash, out.Blake3Hash, out.NodeUUID, out.RelativePath)
+			ErrUploadHashMismatch, opts.Blake3Hash, reported, out.NodeUUID, out.RelativePath)
 	}
 	return &out, nil
 }

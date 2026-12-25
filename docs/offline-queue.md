@@ -519,8 +519,9 @@ one step, `upload_status` (`PENDING` → `DONE` \| `FAILED` \| `TRASHED_ON_SERVE
   the row -- the recorded BLAKE3 would no longer describe the bytes. The upload sends that BLAKE3 in
   `X-Blake3-Hash`; on an `UPLOADED` answer the response's hash must match, while a `DEDUPLICATED`
   completion skips that check (the server's hash may differ or be empty when the existing node was
-  rewritten in place). A transient error (network, 5xx, a stalled
-  upload) backs off like the other steps; a hash mismatch or a fatal HTTP classification (same
+  rewritten in place); on any other status a missing hash counts as a mismatch. A transient error
+  (network, 5xx, a stalled upload, or a 2xx answer with no `nodeUuid`, which is not an upload
+  response) backs off like the other steps; a hash mismatch or a fatal HTTP classification (same
   classifier as rebase) is `FAILED`, which `queue-drain -retry-failed` and the tray's Retry reset.
   `200 DEDUPLICATED` is success once the local copy re-hashes to that BLAKE3 (#401): the server
   answers a hash it already holds before reading the body, so no byte of the copy was checked, and
