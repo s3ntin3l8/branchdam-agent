@@ -107,6 +107,20 @@ var fatalCodes = map[string]bool{
 	"READ_ONLY_TARGET":  true, // target resolves to a read-only, non-Tier-3 location
 	CodePathReserved:    true, // target is in .trash/ or is a *.part file
 	CodePathConflict:    true, // another live node already holds the target path
+
+	CodeEventUUIDConflict: true, // the eventUuid is taken; this event can never be accepted under it
+
+	// The tus routes' plain-text codes (tusCode), classed as their
+	// single-request equivalents.
+	"ERR_FORBIDDEN":                true,
+	"ERR_INVALID_METADATA":         true,
+	"ERR_INVALID_FILENAME":         true,
+	"ERR_INVALID_CAMERA_MODEL":     true,
+	"ERR_INVALID_PATH":             true,
+	"ERR_INVALID_STORAGE_LOCATION": true,
+	"ERR_SKIPPED_FILE":             true,
+	"ERR_READ_ONLY_TARGET":         true,
+	"ERR_UPLOAD_SIZE_EXCEEDED":     true,
 }
 
 var transientCodes = map[string]bool{
@@ -118,6 +132,15 @@ var transientCodes = map[string]bool{
 	"STORAGE_NOT_CONFIGURED":   true, // server-side fix; also answered as 409
 	"RATE_LIMITED":             true,
 	CodeStorageFull:            true, // the server's disk is full: clears when space is freed, not by dropping the row
+	"CHECKSUM_MISMATCH":        true, // the bytes were damaged on the way: send them again
+
+	"ERR_TUS_UNAVAILABLE":        true,
+	"ERR_UNAUTHORIZED":           true, // as AUTH_INVALID_KEY
+	codeTusChecksumMismatch:      true,
+	"ERR_STORAGE_NOT_CONFIGURED": true,
+	"ERR_TOO_MANY_UPLOADS":       true,
+	"ERR_UPLOAD_COMPLETE":        true, // the file is committed; it is looked up, not failed
+	"ERR_INTERNAL_SERVER_ERROR":  true,
 }
 
 // CodePathReserved and CodePathConflict are the `code`s of the refusals
@@ -127,6 +150,24 @@ const (
 	CodePathReserved = "PATH_RESERVED"
 	CodePathConflict = "PATH_CONFLICT"
 )
+
+// CodeEventUUIDConflict is the `code` of the 409 POST /api/v1/agent/events
+// gives an eventUuid another device, or another event type, already used.
+const CodeEventUUIDConflict = "EVENT_UUID_CONFLICT"
+
+// codeTusChecksumMismatch is the tus routes' code for bytes that do not match
+// the upload's blake3 metadata.
+const codeTusChecksumMismatch = "ERR_CHECKSUM_MISMATCH"
+
+// tusCode returns the ERR_* code of a tus route's plain-text "<code>:
+// <message>" body, or "" for any other body.
+func (e *HTTPError) tusCode() string {
+	code, _, ok := strings.Cut(strings.TrimSpace(e.Body), ":")
+	if !ok || !strings.HasPrefix(code, "ERR_") {
+		return ""
+	}
+	return code
+}
 
 // CodeNodeNotFound is the `code` of a 404 for a UUID with no live node. The
 // server marks it not retryable, but it also answers it for a node whose
@@ -287,8 +328,9 @@ func (e *HTTPError) Retryable() bool {
 
 // Classification decides, in order:
 //
-//  1. a recognized `code` in a problem+json body (CodeAccountDisabled,
-//     fatalCodes / transientCodes);
+//  1. a recognized `code` in a problem+json body, or else a tus route's
+//     plain-text ERR_* code (CodeAccountDisabled, fatalCodes /
+//     transientCodes);
 //  2. transientBodyHints, then fatalBodyHints, against the raw body;
 //  3. the status. Only 400, 404, 409, 410, 413 and 422 are fatal, and only
 //     when the body is a problem document -- i.e. the route's own handler
@@ -315,10 +357,14 @@ func (e *HTTPError) Classification() Classification {
 	if p.Code == CodeAccountDisabled {
 		return ClassificationAccountDisabled
 	}
-	if fatalCodes[p.Code] {
+	code := p.Code
+	if !isProblem {
+		code = e.tusCode()
+	}
+	if fatalCodes[code] {
 		return ClassificationFatal
 	}
-	if transientCodes[p.Code] {
+	if transientCodes[code] {
 		return ClassificationTransient
 	}
 

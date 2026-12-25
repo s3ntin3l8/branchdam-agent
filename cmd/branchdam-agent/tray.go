@@ -755,6 +755,7 @@ func runTrayCmd(args []string) int {
 	// runStartupTelemetryPass.
 	registerTelemetry(runner, client, cfg)
 	registerImportReporter(runner, client, cfg)
+	registerVersionCheck(runner, client, cfg)
 	go runStartupTelemetryPass(ctx, runner, startupUsageWait)
 	go startPeriodic(ctx, telemetryInterval, telemetryTimeout, func(pctx context.Context) {
 		runTelemetryPass(pctx, runner)

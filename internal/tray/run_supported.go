@@ -831,6 +831,17 @@ func buildUnconfiguredTrayIcon() []byte {
 // banner. The tray menu needs only a quick pointer to Settings, not a
 // wall of technical field names.
 func summarize(st Status) string {
+	line := summarizeActivity(st)
+	// In front of the activity line, not instead of it: the agent keeps
+	// working, and a failed ingest must stay visible.
+	if st.UpdateRequired != "" && !st.Busy && !st.ConfigIncomplete {
+		return st.UpdateRequired + " \u00b7 " + line
+	}
+	return line
+}
+
+// summarizeActivity is summarize without the update notice.
+func summarizeActivity(st Status) string {
 	if st.ConfigIncomplete {
 		return "not configured"
 	}

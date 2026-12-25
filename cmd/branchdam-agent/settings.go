@@ -1308,6 +1308,7 @@ func (s *configSettings) reload() error {
 	registerServerProbe(s.runner, client, serverConfigured(newCfg))
 	registerTelemetry(s.runner, client, newCfg)
 	registerImportReporter(s.runner, client, newCfg)
+	registerVersionCheck(s.runner, client, newCfg)
 	registerEditInbox(s.runner, s.editInbox, client, newCfg, queueStore)
 	s.runner.SetDetectorInterval(time.Duration(newCfg.Ingest.PollIntervalSecs) * time.Second)
 	s.runner.SetDetectorSettle(time.Duration(newCfg.Ingest.EffectiveSettleSecs()) * time.Second)

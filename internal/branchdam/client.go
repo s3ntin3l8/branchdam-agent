@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -50,6 +51,10 @@ type Client struct {
 	uploadIdleTimeout time.Duration
 
 	persistKey KeyPersister
+
+	// negotiated is the last handshake's capabilities and minimum client
+	// version (negotiation.go).
+	negotiated atomic.Pointer[negotiation]
 
 	// adoptMu serializes rotated-key adoption (adoptRotation).
 	adoptMu sync.Mutex

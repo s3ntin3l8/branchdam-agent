@@ -246,9 +246,8 @@ func TestHTTPErrorClassificationServerCodes(t *testing.T) {
 		{"READ_ONLY_TARGET", 400, fatal},
 		{"READ_ONLY_TARGET", 403, fatal},
 		{"ARCHIVE_FILE_NOT_PRESENT", 400, transient},
-		// The server calls a re-send worthwhile; the agent deliberately ends
-		// the upload, like its own ErrUploadHashMismatch (docs/offline-queue.md).
-		{"CHECKSUM_MISMATCH", 400, fatal},
+		// Damaged on the way: worth sending again (issue #569).
+		{"CHECKSUM_MISMATCH", 400, transient},
 		{"NODE_NOT_FOUND", 404, transient}, // bounded by Drain
 		{"HASH_CONFLICT", 409, fatal},
 		{"EVENT_UUID_CONFLICT", 409, fatal},
@@ -300,5 +299,53 @@ func TestHTTPErrorClassificationNoGenericTransientHint(t *testing.T) {
 	}
 	if got := e.Classification(); got != ClassificationFatal {
 		t.Fatalf("Classification() = %v, want ClassificationFatal", got)
+	}
+}
+
+func TestTusAndEventUUIDErrorClassification(t *testing.T) {
+	plain := func(status int, code string) *HTTPError {
+		return &HTTPError{StatusCode: status, Body: code + ": message"}
+	}
+	cases := []struct {
+		code   string
+		status int
+		want   Classification
+	}{
+		{"ERR_TUS_UNAVAILABLE", 503, ClassificationTransient},
+		{"ERR_UNAUTHORIZED", 401, ClassificationTransient},
+		{"ERR_FORBIDDEN", 403, ClassificationFatal},
+		{"ERR_INVALID_METADATA", 400, ClassificationFatal},
+		{"ERR_INVALID_FILENAME", 400, ClassificationFatal},
+		{"ERR_INVALID_CAMERA_MODEL", 400, ClassificationFatal},
+		{"ERR_INVALID_PATH", 400, ClassificationFatal},
+		{"ERR_INVALID_STORAGE_LOCATION", 400, ClassificationFatal},
+		{"ERR_SKIPPED_FILE", 422, ClassificationFatal},
+		{"ERR_CHECKSUM_MISMATCH", 400, ClassificationTransient},
+		{"ERR_READ_ONLY_TARGET", 403, ClassificationFatal},
+		{"ERR_STORAGE_NOT_CONFIGURED", 503, ClassificationTransient},
+		{"ERR_UPLOAD_SIZE_EXCEEDED", 413, ClassificationFatal},
+		{"ERR_INTERNAL_SERVER_ERROR", 500, ClassificationTransient},
+		{"ERR_UPLOAD_COMPLETE", 409, ClassificationTransient},
+		{"ERR_TOO_MANY_UPLOADS", 429, ClassificationTransient},
+	}
+	for _, tc := range cases {
+		if got := plain(tc.status, tc.code).Classification(); got != tc.want {
+			t.Errorf("%s: Classification() = %v, want %v", tc.code, got, tc.want)
+		}
+	}
+
+	envelope := []struct {
+		code   string
+		status int
+		want   Classification
+	}{
+		{CodeEventUUIDConflict, 409, ClassificationFatal},
+		{"CHECKSUM_MISMATCH", 400, ClassificationTransient},
+	}
+	for _, tc := range envelope {
+		e := &HTTPError{StatusCode: tc.status, Body: fmt.Sprintf(`{"status":%d,"code":%q}`, tc.status, tc.code)}
+		if got := e.Classification(); got != tc.want {
+			t.Errorf("%s: Classification() = %v, want %v", tc.code, got, tc.want)
+		}
 	}
 }

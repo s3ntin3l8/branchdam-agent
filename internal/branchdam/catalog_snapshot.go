@@ -99,6 +99,9 @@ func (c *Client) PostCatalogSnapshot(ctx context.Context, snapshot CatalogSnapsh
 		}
 	}
 	snapshot.Items = items
+	if c.lacksCapability(CapabilityCatalogSnapshot) {
+		return nil, fmt.Errorf("%w: not among the server's capabilities", ErrCatalogSnapshotUnsupported)
+	}
 	var out CatalogSnapshotResponse
 	if err := c.post(ctx, "/api/v1/agent/catalog-snapshot", snapshot, &out); err != nil {
 		var he *HTTPError

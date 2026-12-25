@@ -63,8 +63,9 @@ const (
 	// occupies the final archive path (the agent never overwrites one), or
 	// the local copy no longer matches the hash recorded at ingest (see
 	// internal/ingest's ErrArchiveConflict / ErrLocalCopyMismatch). A row
-	// whose archive copy FAILED never reaches rebase. node_created has no
-	// FAILED state; it retries indefinitely with backoff, as do every other
+	// whose archive copy FAILED never reaches rebase. node_created is FAILED
+	// only when the server refused the event UUID (MarkNodeCreatedFailed);
+	// otherwise it retries indefinitely with backoff, as do every other
 	// archive_copy failure (network down, NAS unmounted), since those are
 	// expected to eventually clear.
 	//
@@ -218,10 +219,10 @@ func (r Record) Done() bool {
 	return archiveDone && rebaseDone
 }
 
-// Failed reports whether the row ended in a terminal failure on its archive
-// copy, its rebase or its upload.
+// Failed reports whether the row ended in a terminal failure on its
+// registration, its archive copy, its rebase or its upload.
 func (r Record) Failed() bool {
-	return r.ArchiveCopyStatus == StatusFailed || r.RebaseStatus == StatusFailed || r.UploadStatus == StatusFailed
+	return r.NodeCreatedStatus == StatusFailed || r.ArchiveCopyStatus == StatusFailed || r.RebaseStatus == StatusFailed || r.UploadStatus == StatusFailed
 }
 
 // Store wraps queue.db. A single *sql.DB with SetMaxOpenConns(1): one
@@ -524,7 +525,7 @@ func (s *Store) ByLocalPath(ctx context.Context, localPath string) (Record, bool
 const terminalSQL = `((archive_copy_status IN ('DONE', 'SKIPPED') AND rebase_status IN ('DONE', 'SKIPPED', 'FAILED')) OR archive_copy_status = 'FAILED') AND NOT (origin = 'ONLINE' AND node_created_status = 'PENDING') AND upload_status <> 'PENDING'`
 
 // failedSQL is the row-level predicate matching Record.Failed().
-const failedSQL = `(archive_copy_status = 'FAILED' OR rebase_status = 'FAILED' OR upload_status = 'FAILED')`
+const failedSQL = `(node_created_status = 'FAILED' OR archive_copy_status = 'FAILED' OR rebase_status = 'FAILED' OR upload_status = 'FAILED')`
 
 // Pending returns every row not yet Done(), oldest first -- the set Drain
 // works through on each pass.
@@ -653,8 +654,8 @@ func (s *Store) MarkNodeCreatedSubmitted(ctx context.Context, nodeUUID, eventID 
 // MarkNodeCreatedAttempt records a failed EVENT_NODE_CREATED attempt:
 // increments the attempt counter, stores errMsg, and schedules the next
 // attempt via nextAttempt (exponential backoff -- see drain.go's
-// backoffFor). The row stays PENDING; node_created has no terminal FAILED
-// state (see StatusFailed's doc comment).
+// backoffFor). The row stays PENDING; a refusal that is final goes through
+// MarkNodeCreatedFailed instead.
 func (s *Store) MarkNodeCreatedAttempt(ctx context.Context, nodeUUID, errMsg string, nextAttempt time.Time) error {
 	_, err := s.db.ExecContext(ctx,
 		`UPDATE queue_nodes SET node_created_attempts = node_created_attempts + 1, node_created_last_error = ?, node_created_next_attempt_unix = ? WHERE node_uuid = ?`,
@@ -931,6 +932,7 @@ func (s *Store) RelocateLocalPath(ctx context.Context, from, to string) (int64, 
 // ResetCounts reports how many FAILED steps ResetFailed put back to
 // PENDING.
 type ResetCounts struct {
+	Registrations int64
 	ArchiveCopies int64
 	Rebases       int64
 	Uploads       int64
@@ -972,6 +974,10 @@ func (s *Store) resetFailed(ctx context.Context, nodeUUID string) (ResetCounts, 
 		return c, fmt.Errorf("queue: reset failed: begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+
+	if c.Registrations, err = resetFailedRegistrations(ctx, tx, nodeUUID); err != nil {
+		return ResetCounts{}, fmt.Errorf("queue: reset failed registrations: %w", err)
+	}
 
 	// nodeFilter matches every row when nodeUUID is "" and exactly one row
 	// otherwise, so both entry points share one statement per step.

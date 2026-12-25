@@ -196,6 +196,7 @@ function renderServer(status) {
     if (probe.err) rows.push(["Error", raw(pill(probe.err, "bad"))]);
   }
   if (status.accountNotice) rows.push(["Account", raw(pill(status.accountNotice, "bad"))]);
+  if (status.updateRequired) rows.push(["Update", raw(pill(status.updateRequired, "warn"))]);
   const lastHandshake = fmtTime(status.lastHandshakeAt);
   if (lastHandshake) rows.push(["Last successful handshake", lastHandshake]);
   if (status.paused) rows.push(["Paused", raw(pill("yes — resume from Storage & ingest or the tray menu", "warn"))]);
@@ -693,6 +694,7 @@ const FAILED_STEP_LABELS = {
   archive_copy: "archive copy",
   rebase: "archive confirmation",
   upload: "upload",
+  registration: "registration",
 };
 
 // renderFailedRows lists the queue's FAILED rows, each with its reason and
@@ -712,7 +714,7 @@ function renderFailedRows(holder) {
   holder.appendChild(intro);
 
   const retried = async (statusEl, result) => {
-    const n = (result.archiveCopies ?? 0) + (result.rebases ?? 0) + (result.uploads ?? 0);
+    const n = (result.registrations ?? 0) + (result.archiveCopies ?? 0) + (result.rebases ?? 0) + (result.uploads ?? 0);
     setFieldStatus(statusEl, n ? "Queued for retry" : "Already retried", "saved");
     await refreshFailedRows();
     await poll();

@@ -252,7 +252,9 @@ type HandshakeResponse struct {
 	ServerID      string `json:"serverId,omitempty"`
 	ServerVersion string `json:"serverVersion"`
 	// APIVersion, Capabilities and MinClientVersion are the server's
-	// version negotiation fields; this client does not act on them.
+	// version negotiation fields. The client gates requests on Capabilities
+	// (an empty list gates nothing) and the tray compares MinClientVersion
+	// with its own version; APIVersion is not acted on.
 	APIVersion            int      `json:"apiVersion,omitempty"`
 	Capabilities          []string `json:"capabilities,omitempty"`
 	MinClientVersion      string   `json:"minClientVersion,omitempty"`

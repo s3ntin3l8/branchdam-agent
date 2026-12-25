@@ -471,6 +471,9 @@ type Status struct {
 	// AccountNotice is AccountDisabledMessage while the server refuses this
 	// device because its owner's account is disabled, else empty.
 	AccountNotice string `json:"accountNotice,omitempty"`
+	// UpdateRequired is "Update required: server needs vX" while this build
+	// is older than the server's minClientVersion, else empty.
+	UpdateRequired string `json:"updateRequired,omitempty"`
 	// InFlightDrain reports whether a drain pass is currently running.
 	InFlightDrain bool `json:"inFlightDrain"`
 	// InFlightPrune reports whether a prune pass is currently running.
@@ -584,6 +587,10 @@ type Runner struct {
 
 	// accountDisabled -- see noteAccountState (account.go).
 	accountDisabled atomic.Bool
+
+	// versionCheck and updateRequiredLogged -- see updaterequired.go.
+	versionCheck         atomic.Pointer[versionCheck]
+	updateRequiredLogged atomic.Bool
 
 	// telemetry is the POST /api/v1/agent/telemetry wiring -- see
 	// telemetry.go.

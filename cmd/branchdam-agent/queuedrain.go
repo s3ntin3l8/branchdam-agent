@@ -112,7 +112,7 @@ func resetFailed(w io.Writer, store *queue.Store, timeout time.Duration) int {
 		_, _ = fmt.Fprintf(w, "[FAIL] reset failed rows: %v\n", err)
 		return 1
 	}
-	_, _ = fmt.Fprintf(w, "retry-failed: reset %d failed archive copies, %d failed rebases and %d failed uploads to pending\n", n.ArchiveCopies, n.Rebases, n.Uploads)
+	_, _ = fmt.Fprintf(w, "retry-failed: reset %d failed registrations, %d failed archive copies, %d failed rebases and %d failed uploads to pending\n", n.Registrations, n.ArchiveCopies, n.Rebases, n.Uploads)
 	return 0
 }
 
