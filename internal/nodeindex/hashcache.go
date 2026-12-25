@@ -5,7 +5,7 @@ import (
 	"time"
 )
 
-// tooSlowRetry is how long a file whose over-budget hash outlasted the pass
+// tooSlowRetry is how long a file that could not be hashed before the pass
 // deadline is left alone before it is tried again.
 const tooSlowRetry = 24 * time.Hour
 
@@ -29,6 +29,9 @@ type hashEntry struct {
 	// retryAfter is set, with an empty hash, on a file too slow to hash
 	// within one pass.
 	retryAfter time.Time
+	// cutOff is set, with an empty hash, on a file the deadline stopped once
+	// after it got less than half a pass. It does not park the file.
+	cutOff bool
 }
 
 func (c *HashCache) get(k contentCacheKey) (hashEntry, bool) {
@@ -45,6 +48,17 @@ func (c *HashCache) get(k contentCacheKey) (hashEntry, bool) {
 		return hashEntry{}, false
 	}
 	return e, true
+}
+
+// wasCutOff reports whether k's last attempt left a cutOff entry.
+func (c *HashCache) wasCutOff(k contentCacheKey) bool {
+	if c == nil {
+		return false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	e, ok := c.entries[k.path]
+	return ok && e.cutOff && e.size == k.size && e.mtime == k.mtimeUnix
 }
 
 func (c *HashCache) put(k contentCacheKey, e hashEntry) {

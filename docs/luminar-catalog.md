@@ -234,8 +234,10 @@ the first file hashed in a pass may be larger. The tray keeps each file's digest
 (`nodeindex.HashCache`, keyed on path, size and mtime), so later passes continue with the files not
 hashed yet, while `check-content` is still asked every pass. When the pass
 timeout expires, the paths not yet resolved count as unresolved and the pass carries on to post its
-snapshot; a larger-than-budget file whose hash outlasted the timeout is then left alone for 24
-hours. Each pass logs the
+snapshot. A file that was not finished by then, with no other file hashed before it in that pass,
+is left alone for 24 hours, so it does not block the paths after it on every pass. If other work
+had left it less than half of the pass, that happens only the second time. A file cut off after
+other hashes is tried again on the next pass. Each pass logs the
 files it skipped (hash budget, too slow, unreadable, or a failed `check-content`), counted by reason.
 This applies to Resolve sync too.
 
