@@ -170,7 +170,7 @@ func TestTimelineClipsEmpty(t *testing.T) {
 		t.Fatalf("insert media item: %v", err)
 	}
 
-	clips, err := db.TimelineClips(context.Background(), DefaultTimelineQuery)
+	clips, _, err := db.TimelineClips(context.Background(), DefaultTimelineQuery)
 	if err != nil {
 		t.Fatalf("TimelineClips: %v", err)
 	}
@@ -207,7 +207,7 @@ func TestTimelineClipsWithData(t *testing.T) {
 		t.Fatalf("insert item 2: %v", err)
 	}
 
-	clips, err := db.TimelineClips(context.Background(), DefaultTimelineQuery)
+	clips, _, err := db.TimelineClips(context.Background(), DefaultTimelineQuery)
 	if err != nil {
 		t.Fatalf("TimelineClips: %v", err)
 	}
