@@ -781,9 +781,8 @@ func Load(path string) (Config, error) {
 
 // LoadUnexpanded parses path like Load but leaves every ${VAR}
 // placeholder as written, and skips the permission gate. For a settings
-// write that rewrites a list (pathMappings) and must put back the
-// entries it does not change exactly as the file has them -- Patch keeps
-// placeholders only in the values it is not given.
+// write that rewrites a list (pathMappings) and must decide which entries
+// to keep while handing them back to Patch exactly as the file has them.
 func LoadUnexpanded(path string) (Config, error) {
 	cfg := defaultConfig()
 	data, err := os.ReadFile(path)

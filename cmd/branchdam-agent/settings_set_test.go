@@ -748,6 +748,36 @@ func TestConfigSettingsSetStringSliceAutoImportPaths(t *testing.T) {
 	}
 }
 
+// The Settings window sends back the expanded list it was shown, plus the
+// new entry; the entry the operator wrote as ${VAR} must stay that way.
+func TestConfigSettingsSetStringSliceKeepsPlaceholder(t *testing.T) {
+	path, _, runner := settingsTestFixture(t)
+	roots := t.TempDir()
+	t.Setenv("ZZ_CARD_ROOTS", roots)
+
+	if err := config.Patch(path, map[string]any{"ingest.cardRoots": []string{"${ZZ_CARD_ROOTS}"}}); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := newConfigSettings(path, cfg, runner)
+
+	added := t.TempDir()
+	if err := s.SetStringSlice("ingest.cardRoots", append(slices.Clone(cfg.Ingest.CardRoots), added)); err != nil {
+		t.Fatalf("SetStringSlice: %v", err)
+	}
+
+	raw, err := config.LoadUnexpanded(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"${ZZ_CARD_ROOTS}", added}; !slices.Equal(raw.Ingest.CardRoots, want) {
+		t.Errorf("cardRoots on disk = %q, want %q", raw.Ingest.CardRoots, want)
+	}
+}
+
 // TestConfigSettingsSetStringReSyncsNamingTemplate is the non-interactive
 // counterpart of the deleted TestConfigSettingsPromptAndSetReSyncsNamingTemplate
 // (issue #217): pins AGENTS.md invariant #17d -- a settings change re-runs
