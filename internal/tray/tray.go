@@ -627,6 +627,8 @@ type Runner struct {
 	// never offered at all; SetPaused(false) offers the ones still
 	// present (see offerCardsHeldDuringPause).
 	pausedInserts map[string]bool
+	// quitting is set once Quit is requested (see SetQuitting).
+	quitting atomic.Bool
 
 	// detectedVolumes is the volume set the detector last reported
 	// (inserted and not since removed), guarded by mu. A restarted
