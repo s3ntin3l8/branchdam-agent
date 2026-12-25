@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -112,12 +114,73 @@ func TestRunTrayRelaunchesWithWindowRequestInFlight(t *testing.T) {
 		}
 	}
 
+	cfgPath := writeRelaunchConfig(t, srv.URL)
+
+	if got := run([]string{"tray", "-config", cfgPath}); got != 0 {
+		t.Errorf("run([tray]) = %d, want 0", got)
+	}
+	if got := relaunches.Load(); got != 1 {
+		t.Errorf("relaunches = %d, want 1", got)
+	}
+	select {
+	case <-requestDone:
+	case <-time.After(30 * time.Second):
+		t.Error("window request was not closed by the status server")
+	}
+}
+
+// TestRunTrayRelaunchesAfterStatusServerError pins that a pending restart
+// comes before reporting any other status server failure.
+func TestRunTrayRelaunchesAfterStatusServerError(t *testing.T) {
+	stubTrayDialog(t, nil)
+
+	var relaunches atomic.Int32
+	origStart := startRelaunchCmd
+	t.Cleanup(func() { startRelaunchCmd = origStart })
+	startRelaunchCmd = func(*exec.Cmd) error {
+		relaunches.Add(1)
+		return nil
+	}
+
+	origServe := serveStatus
+	t.Cleanup(func() { serveStatus = origServe })
+	serveStatus = func(_ *tray.StatusServer, _ context.Context, ln net.Listener) error {
+		_ = ln.Close()
+		return errors.New("accept failed")
+	}
+	trayRun = func(
+		context.Context,
+		*tray.Runner,
+		tray.SelfUpdater,
+		tray.Settings,
+		func(context.Context, string, string) bool,
+		bool,
+		func(context.Context, string) (string, error),
+		func(context.Context, string, string),
+	) (tray.Outcome, error) {
+		return tray.Outcome{RestartRequested: true}, nil
+	}
+
+	srv := httptest.NewServer(http.NotFoundHandler())
+	t.Cleanup(srv.Close)
+
+	if got := run([]string{"tray", "-config", writeRelaunchConfig(t, srv.URL)}); got != 0 {
+		t.Errorf("run([tray]) = %d, want 0", got)
+	}
+	if got := relaunches.Load(); got != 1 {
+		t.Errorf("relaunches = %d, want 1", got)
+	}
+}
+
+// writeRelaunchConfig writes a complete tray config pointing at baseURL.
+func writeRelaunchConfig(t *testing.T, baseURL string) string {
+	t.Helper()
 	dir := t.TempDir()
 	archiveRoot := filepath.Join(dir, "archive")
 	cfgPath := filepath.Join(dir, "config.yaml")
 	content := "" +
 		"server:\n" +
-		"  baseUrl: " + strconv.Quote(srv.URL) + "\n" +
+		"  baseUrl: " + strconv.Quote(baseURL) + "\n" +
 		"  apiKey: \"0123456789abcdef0123456789abcdef\"\n" +
 		"agentId: \"test-agent\"\n" +
 		"ingest:\n" +
@@ -133,16 +196,5 @@ func TestRunTrayRelaunchesWithWindowRequestInFlight(t *testing.T) {
 	if err := os.WriteFile(cfgPath, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}
-
-	if got := run([]string{"tray", "-config", cfgPath}); got != 0 {
-		t.Errorf("run([tray]) = %d, want 0", got)
-	}
-	if got := relaunches.Load(); got != 1 {
-		t.Errorf("relaunches = %d, want 1", got)
-	}
-	select {
-	case <-requestDone:
-	case <-time.After(30 * time.Second):
-		t.Error("window request was not closed by the status server")
-	}
+	return cfgPath
 }

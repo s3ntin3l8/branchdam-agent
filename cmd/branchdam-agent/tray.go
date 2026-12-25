@@ -53,6 +53,9 @@ var trayDialogSetup = func() (run dialogRunner, selfExe string, err error) {
 // loop. Production always uses tray.Run.
 var trayRun = tray.Run
 
+// serveStatus is an indirection so tests can make the status server fail.
+var serveStatus = (*tray.StatusServer).Serve
+
 // trayGOOS is the platform used by tray startup helpers; tests override it
 // to exercise macOS-only backfill behaviour on other runners.
 var trayGOOS = runtime.GOOS
@@ -965,7 +968,7 @@ func runTrayCmd(args []string) int {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		statusErr = statusSrv.Serve(ctx, statusLn)
+		statusErr = serveStatus(statusSrv, ctx, statusLn)
 	}()
 	go updater.Run(ctx)
 
