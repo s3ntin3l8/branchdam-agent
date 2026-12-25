@@ -18,6 +18,7 @@ import (
 
 	"github.com/s3ntin3l8/branchdam-agent/internal/branchdam"
 	"github.com/s3ntin3l8/branchdam-agent/internal/config"
+	"github.com/s3ntin3l8/branchdam-agent/internal/tray"
 )
 
 // TestPairCmdPersistsCredentials covers the happy path: a stub server
@@ -338,6 +339,12 @@ func TestPairConfigHelloFailureWording(t *testing.T) {
 		http.Error(w, "bad gateway", http.StatusBadGateway)
 	}))
 	defer badGateway.Close()
+	disabled := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/problem+json")
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(`{"code":"ACCOUNT_DISABLED"}`))
+	}))
+	defer disabled.Close()
 	dead := httptest.NewServer(http.NotFoundHandler())
 	deadURL := dead.URL
 	dead.Close() // nothing listening: connection refused
@@ -348,6 +355,7 @@ func TestPairConfigHelloFailureWording(t *testing.T) {
 	}{
 		{"server replied 401", rejecting.URL, "rejected the key", "could not reach"},
 		{"proxy 502 is not a key problem", badGateway.URL, "replied HTTP 502", "rejected the key"},
+		{"owner account disabled", disabled.URL, tray.AccountDisabledMessage, "rejected the key"},
 		{"server unreachable", deadURL, "could not reach server at " + deadURL, "rejected the key"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

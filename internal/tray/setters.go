@@ -132,6 +132,9 @@ func (r *Runner) SetServerProbe(probe ServerProbe) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.probe = probe
+	// The notice describes the server the old probe talked to; the next
+	// probe or drain pass raises it again if it still applies.
+	r.accountDisabled.Store(false)
 	if probe == nil {
 		// A stale "reachable" (or "unreachable") result must not survive
 		// the server fields going from configured to unconfigured --
@@ -142,7 +145,6 @@ func (r *Runner) SetServerProbe(probe ServerProbe) {
 		// from before they cleared it, since TriggerServerProbe's own
 		// nil-probe guard returns before ever touching r.lastProbe.
 		r.lastProbe = nil
-		r.accountDisabled.Store(false)
 	}
 }
 

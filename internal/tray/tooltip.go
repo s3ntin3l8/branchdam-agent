@@ -24,7 +24,7 @@ func TrayTooltip(st Status) string {
 	switch {
 	case st.ConfigIncomplete:
 		return "branchDAM agent \u2014 not configured"
-	case st.AccountNotice != "":
+	case st.AccountNotice != "" && !st.Busy:
 		return st.AccountNotice
 	case st.Paused:
 		return "branchDAM agent (ingest paused)"

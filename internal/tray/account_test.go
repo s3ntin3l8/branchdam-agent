@@ -51,3 +51,38 @@ func TestPlainForbiddenRaisesNoAccountNotice(t *testing.T) {
 		t.Errorf("notice = %q, want none", got)
 	}
 }
+
+// A drain pass alone raises and clears the notice.
+func TestDrainUpdatesAccountNotice(t *testing.T) {
+	r := NewRunner(&fakeIngester{}, nil, "")
+	fd := &fakeDrainer{summary: DrainSummary{AccountDisabled: true}}
+	r.SetQueueDeps(nil, fd, nil)
+
+	r.TriggerDrain(context.Background())
+	st := r.Status(UpdateStatus{})
+	if st.AccountNotice != AccountDisabledMessage || TrayTooltip(st) != AccountDisabledMessage {
+		t.Errorf("notice = %q, tooltip = %q", st.AccountNotice, TrayTooltip(st))
+	}
+
+	st.Busy, st.BusyCard = true, "CARD"
+	if got := TrayTooltip(st); got == AccountDisabledMessage {
+		t.Errorf("tooltip = %q while busy, want ingest progress", got)
+	}
+
+	fd.summary = DrainSummary{HandshakeOK: true}
+	r.TriggerDrain(context.Background())
+	st = r.Status(UpdateStatus{})
+	if st.AccountNotice != "" || TrayTooltip(st) == AccountDisabledMessage {
+		t.Errorf("notice = %q, tooltip = %q, want both cleared", st.AccountNotice, TrayTooltip(st))
+	}
+}
+
+// Replacing the probe drops a notice about the previous server.
+func TestProbeSwapClearsAccountNotice(t *testing.T) {
+	r := NewRunner(&fakeIngester{}, nil, "")
+	r.noteAccountState(true, false)
+	r.SetServerProbe(&errProbe{})
+	if got := r.Status(UpdateStatus{}).AccountNotice; got != "" {
+		t.Errorf("notice = %q after a probe swap", got)
+	}
+}
