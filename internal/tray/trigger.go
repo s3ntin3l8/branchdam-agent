@@ -94,6 +94,12 @@ func (r *Runner) triggerIngest(ctx context.Context, cardPath string, isDetection
 
 		if gate != nil {
 			proceed, err := gate.Confirm(ctx, cardPath, volumeName(cardPath))
+			// A detector restart killed the prompt, whether the gate
+			// reports that as an error or a decline: no answer.
+			if ctx.Err() != nil && (err != nil || !proceed) {
+				r.forgetDetected(cardPath)
+				return IngestSummary{CardPath: cardPath, Err: ctx.Err()}
+			}
 			if err != nil {
 				return IngestSummary{CardPath: cardPath, Err: err}
 			}
@@ -119,6 +125,14 @@ func (r *Runner) triggerIngest(ctx context.Context, cardPath string, isDetection
 		return r.gateBusy(cardPath, notifyErr)
 	}
 	defer r.unlockGate()
+
+	// The detector was restarted before this detection's ingest began (a
+	// queued card of the same batch, or a wait for the gate): nothing was
+	// read, so the next detector must offer the card again.
+	if isDetection && ctx.Err() != nil {
+		r.forgetDetected(cardPath)
+		return IngestSummary{CardPath: cardPath, Err: ctx.Err()}
+	}
 
 	r.mu.Lock()
 	prober := r.archiveProber

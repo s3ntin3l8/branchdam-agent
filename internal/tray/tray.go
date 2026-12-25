@@ -621,7 +621,8 @@ type Runner struct {
 	// insertion. "Handled" means reported, whatever the ingest outcome
 	// (config incomplete, a failed IngestCard, a gate error): a reload is
 	// not an insertion. Re-inserting the card or "Ingest now" offers it
-	// again.
+	// again. The exception is an offer the restart itself cut off
+	// (forgetDetected).
 	detectedVolumes map[string]bool
 
 	// mu guards every field below, including ingester/watchDirs/
@@ -911,6 +912,15 @@ func (r *Runner) recordDetected(diff ingest.Diff) {
 		}
 		r.detectedVolumes[v] = true
 	}
+}
+
+// forgetDetected drops path from detectedVolumes, for an offer that ended
+// with the detector's context cancelled before the card was skipped or its
+// ingest began. The restarted detector then reports it as inserted again.
+func (r *Runner) forgetDetected(path string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.detectedVolumes, path)
 }
 
 // offerCardsHeldDuringPause runs, in its own goroutine, a detection-style
