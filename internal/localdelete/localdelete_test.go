@@ -138,7 +138,7 @@ func TestSweepAskSendsNothingUntilAnswered(t *testing.T) {
 	if res, _ = Sweep(ctx, p, f.store, "agent", f.root, branchdam.DeleteDefaultAsk); len(res.Awaiting) != 2 || len(p.sent) != 0 {
 		t.Fatalf("second ask Sweep = %+v, sent %d", res, len(p.sent))
 	}
-	n, err := Answer(ctx, p, f.store, "agent", f.root, true)
+	n, err := Answer(ctx, p, f.store, "agent", f.root, pendingIDs(t, f.store), true)
 	if err != nil || n != 2 {
 		t.Fatalf("Answer = %d, %v", n, err)
 	}
@@ -161,7 +161,7 @@ func TestAnswerKeepSendsHere(t *testing.T) {
 	if _, err := Sweep(ctx, p, f.store, "agent", f.root, branchdam.DeleteDefaultAsk); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Answer(ctx, p, f.store, "agent", f.root, false); err != nil {
+	if _, err := Answer(ctx, p, f.store, "agent", f.root, pendingIDs(t, f.store), false); err != nil {
 		t.Fatal(err)
 	}
 	if len(p.sent) != 1 || p.sent[0].Scope != "here" {
@@ -323,5 +323,42 @@ func TestOutOfRootGoneCopyIsNeverReportedButCollectable(t *testing.T) {
 	n, err := f.store.CollectGarbage(ctx, time.Now().Add(200*24*time.Hour), queue.GCRetention)
 	if err != nil || n != 1 {
 		t.Fatalf("CollectGarbage = %d, %v; want the out-of-root row collected", n, err)
+	}
+}
+
+func pendingIDs(t *testing.T, store *queue.Store) []string {
+	t.Helper()
+	items, err := Pending(context.Background(), store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := make([]string, 0, len(items))
+	for _, it := range items {
+		ids = append(ids, it.RowID)
+	}
+	return ids
+}
+
+func TestAnswerSendsOnlyTheListedRows(t *testing.T) {
+	f := newFixture(t, "a.jpg", "b.jpg")
+	keepRootPopulated(t, f.root)
+	f.del(t, "a.jpg")
+	p := &fakePoster{}
+	ctx := context.Background()
+	if _, err := Sweep(ctx, p, f.store, "agent", f.root, branchdam.DeleteDefaultAsk); err != nil {
+		t.Fatal(err)
+	}
+	shown := pendingIDs(t, f.store)
+	// b goes after the operator was shown the list.
+	f.del(t, "b.jpg")
+	if _, err := Detect(ctx, f.store, f.root); err != nil {
+		t.Fatal(err)
+	}
+	n, err := Answer(ctx, p, f.store, "agent", f.root, shown, true)
+	if err != nil || n != 1 || len(p.sent) != 1 || p.sent[0].NodeUUID != "uuid-a.jpg" {
+		t.Fatalf("Answer = %d, %v, sent %+v; want only a", n, err, p.sent)
+	}
+	if pend, _ := Pending(ctx, f.store); len(pend) != 1 || pend[0].RowID != "uuid-b.jpg" {
+		t.Fatalf("pending = %+v, want b still awaiting", pend)
 	}
 }

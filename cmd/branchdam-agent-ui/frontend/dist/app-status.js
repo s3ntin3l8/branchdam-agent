@@ -757,9 +757,9 @@ function renderFailedRows(holder) {
 // renderDeletedCopies lists local edit copies deleted on this workstation
 // that the server has not been told about (status.deletedCopies), each by
 // file name and path, with "Trash on server" (scope everywhere) / "Keep on
-// server" (scope here) buttons. Both answer every listed copy, as the
-// tray's prompt does; the list clears when the next status poll no longer
-// carries them. Absent while the list is empty.
+// server" (scope here) buttons. Both answer the listed copies only (by
+// rowId), so one deleted since this render is not included; the list
+// clears when the next status poll no longer carries them. Absent while the list is empty.
 function renderDeletedCopies(holder, copies) {
   holder.innerHTML = "";
   if (!copies || !copies.length) return;
@@ -780,7 +780,7 @@ function renderDeletedCopies(holder, copies) {
     run: async (statusEl) => {
       const app = getApp();
       if (!app) return;
-      const result = await runTracked(key, () => app.AnswerDeletedCopies(trash));
+      const result = await runTracked(key, () => app.AnswerDeletedCopies(copies.map((c) => c.rowId), trash));
       if (result.err) {
         setFieldStatus(statusEl, result.err, "error");
       } else {

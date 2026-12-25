@@ -275,7 +275,7 @@ never is). The tray's status line and tooltip and the window's Server card show 
 once per run, and nothing is held back. The handshake's `capabilities` gate two requests: without
 `tusUpload` files go as single-request uploads, and without `catalogSnapshot` no snapshot is sent.
 An empty list (an older server) gates nothing, and the agent asks as before. `/api/status` and `/status.json`
-also carry `deletedCopies` (array, omitted when empty; each `nodeUuid`, `fileName`, `localPath`):
+also carry `deletedCopies` (array, omitted when empty; each `rowId`, `nodeUuid`, `fileName`, `localPath`):
 local edit copies deleted on this workstation that the server has not been told about, waiting on
 the "Also trash on server?" answer or a retry. `/api/status` and `/status.json` also carry
 `telemetry` (object, omitted before the first attempt: `lastAttemptAt`, `outcome`
@@ -1122,8 +1122,9 @@ A live-refresh via TUF is the proper long-term answer but is out of scope here.
   restarting through the same `restarting` phase as a window apply, with `RolledBack` set);
   while `deletedCopies` is non-empty the Queue section lists those local edit copies (file name,
   path) with "Trash on server" / "Keep on server" (`POST /api/actions/deleted-copies-answer`,
-  body `{"trash": bool}` -> `Runner.AnswerDeletedCopies` -> the reporter's `Answer`, scope
-  everywhere / here for every listed copy). The route is bounded server-side by
+  body `{"trash": bool, "rowIds": [string]}` -> `Runner.AnswerDeletedCopies` -> the reporter's
+  `Answer`, scope everywhere / here for the listed rows that are still pending, never one
+  detected since; the tray prompt likewise answers only the copies it counted). The route is bounded server-side by
   `drainPruneClickTimeout`, refuses while paused or while a deleted-copy sweep is running, and
   the list is re-read read-only afterwards (a failed send stays listed).
   Drain, prune and roll back ask for confirmation through a native dialog (`App.ConfirmAction`)

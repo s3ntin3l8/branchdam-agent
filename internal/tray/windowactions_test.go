@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -475,9 +476,11 @@ func TestHandleActionDeletedCopiesAnswer(t *testing.T) {
 		wantCode  int
 		wantTrash *bool
 	}{
-		{"trash", `{"trash":true}`, http.StatusOK, ptrBool(true)},
-		{"keep", `{"trash":false}`, http.StatusOK, ptrBool(false)},
-		{"missing is not keep", `{}`, http.StatusBadRequest, nil},
+		{"trash", `{"trash":true,"rowIds":["r1"]}`, http.StatusOK, ptrBool(true)},
+		{"keep", `{"trash":false,"rowIds":["r1"]}`, http.StatusOK, ptrBool(false)},
+		{"missing is not keep", `{"rowIds":["r1"]}`, http.StatusBadRequest, nil},
+		{"no rows", `{"trash":true}`, http.StatusBadRequest, nil},
+		{"empty rows", `{"trash":true,"rowIds":[]}`, http.StatusBadRequest, nil},
 		{"bad json", `x`, http.StatusBadRequest, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -496,6 +499,9 @@ func TestHandleActionDeletedCopiesAnswer(t *testing.T) {
 			if tc.wantTrash != nil {
 				var got deletedCopiesAnswerResult
 				_ = json.Unmarshal(rec.Body.Bytes(), &got)
+				if !slices.Equal(a.answerRows, []string{"r1"}) {
+					t.Errorf("rowIds = %v, want [r1]", a.answerRows)
+				}
 				if got.Sent != 2 || got.Err != "" {
 					t.Errorf("result = %+v, want sent 2", got)
 				}
@@ -505,7 +511,7 @@ func TestHandleActionDeletedCopiesAnswer(t *testing.T) {
 
 	a := &spyActions{answerErr: errors.New("server down")}
 	rec := httptest.NewRecorder()
-	newWindowActionServer(a).ServeHTTP(rec, newAuthedRequest(http.MethodPost, "/api/actions/deleted-copies-answer", []byte(`{"trash":true}`)))
+	newWindowActionServer(a).ServeHTTP(rec, newAuthedRequest(http.MethodPost, "/api/actions/deleted-copies-answer", []byte(`{"trash":true,"rowIds":["r1"]}`)))
 	var got deletedCopiesAnswerResult
 	_ = json.Unmarshal(rec.Body.Bytes(), &got)
 	if rec.Code != http.StatusOK || got.Err != "server down" {
