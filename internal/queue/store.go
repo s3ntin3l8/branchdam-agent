@@ -905,16 +905,6 @@ func (s *Store) UnfinishedUploadBySource(ctx context.Context, sourcePath, fullHa
 	return s.uploadRowBy(ctx, "source_path "+sourcePath, "source_path = ? AND full_hash = ? COLLATE NOCASE", []any{sourcePath, fullHash}, StatusPending, StatusFailed, StatusTrashedOnServer)
 }
 
-// SetUploadLocalPath corrects the local_path of an UPLOAD row after a move
-// that was recorded ahead of the rename did not happen.
-func (s *Store) SetUploadLocalPath(ctx context.Context, nodeUUID, localPath string) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE queue_nodes SET local_path = ? WHERE node_uuid = ? AND origin = ?`, localPath, nodeUUID, OriginUpload)
-	if err != nil {
-		return fmt.Errorf("queue: set upload local_path for %s: %w", nodeUUID, err)
-	}
-	return nil
-}
-
 // RelocateLocalPath points every row whose local_path is from at to, after
 // (or just before) the agent itself moved that local copy -- the re-sort of
 // the local edit tree. The local-copy sweep reads a missing local_path as
