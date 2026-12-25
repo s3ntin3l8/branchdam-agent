@@ -378,6 +378,39 @@ SELECT '2', '/mnt', 'p', 'IMG_0001_hdr.jpg', 0, '', 0
 	}
 }
 
+// TestSyncCountsUncorroboratedAsAmbiguous covers a sole stem match in another
+// folder with no EXIF agreement: counted as Ambiguous, not as a missing source.
+func TestSyncCountsUncorroboratedAsAmbiguous(t *testing.T) {
+	dir := t.TempDir()
+	path := createFixtureCatalog(t, dir)
+	ctx := context.Background()
+
+	cat, err := Open(ctx, path)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer func() { _ = cat.Close() }()
+
+	override := `
+SELECT '1', '/mnt', 'Trip2019', 'IMG_1767.JPG', 0, '', 0
+UNION ALL
+SELECT '2', '/mnt', 'Trip2026', 'IMG_1767_upscale.jpg', 0, '', 0
+`
+	attacher := &fakeAttacher{}
+	syncer := &Syncer{Catalog: cat, Index: fakeIndex{}, Client: attacher, AgentID: "a", CatalogPath: path, Query: override}
+
+	stats, err := syncer.Sync(ctx)
+	if err != nil {
+		t.Fatalf("Sync: %v", err)
+	}
+	if stats.Ambiguous != 1 || stats.NoSourceInCatalog != 0 || stats.PairsFound != 0 {
+		t.Errorf("stats = %+v, want Ambiguous=1 NoSourceInCatalog=0 PairsFound=0", stats)
+	}
+	if len(attacher.calls) != 0 {
+		t.Errorf("expected no edges, got %d calls", len(attacher.calls))
+	}
+}
+
 type cancelingAttacher struct {
 	cancel context.CancelFunc
 }

@@ -36,8 +36,8 @@ type EditSourcePair struct {
 	// Suffix is the derivative suffix that matched (e.g. "_upscale").
 	Suffix string
 	// CameraModelMatch/CaptureTimeMatch are EXIF corroboration recorded as
-	// evidence, never a pairing gate -- see PairDerivatives' doc comment for
-	// why capture time must stay optional.
+	// evidence. Only a cross-folder pair needs one of them -- see
+	// PairDerivatives' doc comment.
 	CameraModelMatch bool
 	CaptureTimeMatch bool
 	SourceTrashed    bool
@@ -59,6 +59,11 @@ const (
 	// no VolumeMount, so no absolute path (and therefore no nodeindex
 	// lookup) can be built for it.
 	ReasonPathUnresolvable
+	// ReasonUncorroborated means the sole stem match is in another folder
+	// and neither camera model nor capture time agrees with the candidate:
+	// only the filename links them, and the real source may no longer be in
+	// the catalog.
+	ReasonUncorroborated
 )
 
 // Ambiguity records a derivative-suffix candidate that did NOT produce a
@@ -67,7 +72,7 @@ const (
 type Ambiguity struct {
 	FileName string
 	Suffix   string
-	Matches  int // count of stem matches found (0, or >1 for ReasonAmbiguous)
+	Matches  int // count of stem matches considered: same-folder ones if any, else all
 	Reason   AmbiguityReason
 }
 
@@ -107,29 +112,21 @@ func splitDerivative(fileName string, suffixes []string) (base, suffix string, o
 	return "", "", false
 }
 
-// PairDerivatives infers edit->source pairs from images purely by filename
-// convention: for each image whose stem ends in one of suffixes, look up
-// every other image sharing the stripped-suffix stem. Exactly one match
-// pairs; zero or more than one is reported as an Ambiguity and never
-// emitted, so a coincidental collision can't silently mislink two unrelated
-// files.
+// PairDerivatives infers edit->source pairs from images by filename
+// convention: for each image whose stem ends in one of suffixes, look up the
+// other images sharing the stripped-suffix stem. Matches in the candidate's
+// own folder are preferred over matches elsewhere. Exactly one match pairs;
+// zero or more than one is reported as an Ambiguity and never emitted.
 //
-// The stem key deliberately ignores DirPath -- two same-named source images
-// in different folders (e.g. IMG_1767.jpeg imported from two separate
-// trips/cards) would make every derivative of that name ambiguous, even
-// though only one folder's derivative is really its match. Acknowledged and
-// left as-is: this is forward-looking (the verified catalog had zero stem
-// collisions across all 995 images -- see docs/luminar-catalog.md) and the
-// fail-closed design means a collision produces zero wrong edges, only a
-// missed one (ReasonAmbiguous). If cross-directory same-name collisions
-// ever show up in practice, key on (DirPath, base stem) instead.
+// A sole match in another folder pairs only if camera model or capture time
+// agrees, and is otherwise reported as ReasonUncorroborated: camera counters
+// repeat (IMG_1767 from two trips), so once the real source has left the
+// catalog the name alone would link two unrelated files.
 //
-// EXIF (camera model, capture time) is recorded as corroborating evidence on
-// the resulting pair, never used to gate the match itself: the two pairs
-// this rule was verified against agree on camera model, but only one of the
-// two also agrees on capture time (Neo's Panorama Stitching output is
-// finalized well after the source shots) -- gating on capture-time agreement
-// would silently drop a true pair.
+// Capture time is never required: of the two pairs this rule was verified
+// against, both agree on camera model but only one on capture time (Neo's
+// Panorama Stitching output is finalized well after the source shots). A
+// same-folder match needs no EXIF agreement at all.
 func PairDerivatives(images []CatalogImage, suffixes []string) (pairs []EditSourcePair, amb []Ambiguity) {
 	byStem := make(map[string][]CatalogImage, len(images))
 	for _, img := range images {
@@ -143,6 +140,10 @@ func PairDerivatives(images []CatalogImage, suffixes []string) (pairs []EditSour
 			continue
 		}
 		candidates := byStem[base]
+		local := sameFolder(img, candidates)
+		if len(local) > 0 {
+			candidates = local
+		}
 		if len(candidates) != 1 {
 			reason := ReasonAmbiguous
 			if len(candidates) == 0 {
@@ -152,6 +153,12 @@ func PairDerivatives(images []CatalogImage, suffixes []string) (pairs []EditSour
 			continue
 		}
 		src := candidates[0]
+		cameraMatch := src.CameraModel != "" && src.CameraModel == img.CameraModel
+		timeMatch := src.CaptureTime != 0 && src.CaptureTime == img.CaptureTime
+		if len(local) == 0 && !cameraMatch && !timeMatch {
+			amb = append(amb, Ambiguity{FileName: img.FileName, Suffix: suffix, Matches: len(candidates), Reason: ReasonUncorroborated})
+			continue
+		}
 
 		srcPath, srcOK := src.FullPath()
 		editPath, editOK := img.FullPath()
@@ -166,11 +173,22 @@ func PairDerivatives(images []CatalogImage, suffixes []string) (pairs []EditSour
 			SourceRowID:      src.ImageID,
 			EditRowID:        img.ImageID,
 			Suffix:           suffix,
-			CameraModelMatch: src.CameraModel != "" && src.CameraModel == img.CameraModel,
-			CaptureTimeMatch: src.CaptureTime != 0 && src.CaptureTime == img.CaptureTime,
+			CameraModelMatch: cameraMatch,
+			CaptureTimeMatch: timeMatch,
 			SourceTrashed:    src.Trashed,
 			EditTrashed:      img.Trashed,
 		})
 	}
 	return pairs, amb
+}
+
+// sameFolder returns the candidates in img's own folder on img's own volume.
+func sameFolder(img CatalogImage, candidates []CatalogImage) []CatalogImage {
+	var out []CatalogImage
+	for _, c := range candidates {
+		if c.VolumeMount == img.VolumeMount && c.DirPath == img.DirPath {
+			out = append(out, c)
+		}
+	}
+	return out
 }

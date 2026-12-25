@@ -122,19 +122,17 @@ Since the catalog carries no lineage, pairing is inferred entirely from filename
 Go (`PairDerivatives`), not SQL — this makes the heuristic unit-testable and lets it reuse
 ordinary string logic instead of encoding a guess inside a query no test can isolate.
 
-An image whose stem ends in a known suffix is a **candidate**; if stripping the suffix produces a
-stem matching **exactly one** other image in the catalog, that's the pair. Zero matches or more
-than one is reported (`Ambiguity`, `Stats.NoSourceInCatalog`/`Stats.Ambiguous`) and never emitted
-— pairing is a guess either way, but an *unambiguous* guess is a different risk profile from a
-guess among multiple candidates.
+An image whose stem ends in a known suffix is a **candidate**. The other images whose stem equals
+the candidate's stem minus the suffix are its possible sources, and those in the candidate's **own
+folder** (same volume and directory) are preferred over those elsewhere. Exactly one match pairs.
+Zero matches or more than one is reported (`Ambiguity`,
+`Stats.NoSourceInCatalog`/`Stats.Ambiguous`) and never emitted.
 
-The stem key deliberately ignores directory: two same-named source images in different folders
-(e.g. `IMG_1767.jpeg` imported from two separate trips or cards) would make every derivative named
-after either of them ambiguous, even though only one folder's derivative is really its match. Left
-as-is — this is forward-looking, since the verified catalog had zero stem collisions across all
-995 images (see the measurement below), and the fail-closed design means a collision produces zero
-wrong edges, only a missed one. If cross-directory same-name collisions ever show up in practice,
-key on `(DirPath, base stem)` instead of stem alone.
+A sole match in **another folder** also needs camera model or capture time to agree, otherwise it
+is reported as ambiguous (`ReasonUncorroborated`, counted in `Stats.Ambiguous`). Camera counters
+repeat: if `Trip2026/IMG_1767_upscale.jpg`'s own source has left the catalog, the name alone would
+link it to an unrelated `Trip2019/IMG_1767.JPG`. This does not catch an unrelated cross-folder
+image shot on the same camera model.
 
 `DefaultDerivativeSuffixes = ["_upscale", "_panorama"]` — the only two suffixes confirmed against
 the real catalog, both written by Luminar Neo features that produce a **new file** added back to
@@ -154,7 +152,8 @@ holding `Confidence` at 0.89 (see below) rather than lowering it now that pairin
 filename-inferred instead of read from the catalog.
 
 EXIF (camera model, capture time) is corroboration recorded as `cameraModelMatch`/
-`captureTimeMatch` in `evidenceJson`, **never a pairing gate**: the upscale pair agrees on both
+`captureTimeMatch` in `evidenceJson`. A same-folder match needs neither, and capture time is
+**never required**: the upscale pair agrees on both
 camera and capture time, but the panorama pair agrees only on camera — Neo finalizes a stitched
 panorama well after the source shots were taken. Gating on capture-time agreement would have
 silently dropped a true pair.
@@ -190,7 +189,7 @@ Two independent knobs now, not one, because pairing moved out of SQL:
 
 ## Evidence stamping and the tier-1 promotion path
 
-Every emitted edge's `evidenceJson` includes `schemaMapping: "neo-db155.2"` (`luminar.SchemaMappingVersion`
+Every emitted edge's `evidenceJson` includes `schemaMapping: "neo-db155.3"` (`luminar.SchemaMappingVersion`
 — **not** `"verified"` unqualified: lineage itself is inferred from filenames, not read from the
 catalog, and only one Luminar Neo version has been checked), the catalog path, both file paths,
 both catalog row IDs, `matchRule: "filename-suffix"`, the matched `suffix`, `cameraModelMatch`/
@@ -317,4 +316,5 @@ endpoint) is skipped quietly. `-dry-run` logs and prints the counts (candidates 
 reject, edit, colour label; resolved and unresolved) and posts nothing. Moving the catalog file changes its key, so
 the server treats it as a new catalog.
 
-`SchemaMappingVersion` is `neo-db155.2` since the query gained the history guid.
+`SchemaMappingVersion` is `neo-db155.3`: `.2` came with the history guid in the query, `.3` with the
+rule that an uncorroborated cross-folder match no longer pairs.
