@@ -16,8 +16,8 @@ Module layout, deliberately:
   Resolve's scripting API (``GetProjectManager``, ``GetRenderJobList``,
   ``GetItemListInTrack``, ``GetClipProperty``, ...). It cannot be exercised by CI —
   there is no Resolve install available in this pipeline — and is therefore kept as
-  small and mechanical as possible: fetch data from the API, hand it to the pure
-  functions above. See the README's "Manual testing" section for how this half was
+  small as possible: fetch data from the API, hand it to the pure functions above.
+  Only ``poll_render_queue`` and what it calls are tested, against a fake. See the README's "Manual testing" section for how this half was
   actually verified.
 
 Design decision (do not re-litigate; see branchDAM issue #233 / this repo's issue
@@ -145,10 +145,21 @@ def write_manifest(
     media_references: Sequence[MediaReference],
     version: str = MANIFEST_VERSION,
 ) -> Path:
-    """Write the manifest for one completed render and return the written path."""
+    """Write the manifest for one completed render and return the written path.
+
+    The content goes to a temporary file first and is then renamed into place, so
+    branchDAM never scans a half-written manifest.
+    """
     manifest = build_manifest(project_name, media_references, version)
     out_path = Path(target_dir) / manifest_filename(render_output_name)
-    out_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    # Not tempfile.mkstemp: its 0600 mode could leave the server unable to read
+    # the manifest on a shared folder.
+    tmp_path = out_path.with_name(f"{out_path.name}.{os.getpid()}.tmp")
+    try:
+        tmp_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+        os.replace(tmp_path, out_path)
+    finally:
+        tmp_path.unlink(missing_ok=True)
     return out_path
 
 
@@ -225,12 +236,19 @@ def find_timeline_by_name(project, timeline_name: str):  # pragma: no cover
     return None
 
 
-def process_completed_job(project, job: dict) -> Path | None:  # pragma: no cover
-    """Write the `.dam.json` sidecar for one completed render job, if possible."""
+def process_completed_job(project, job: dict, overwrite: bool = True) -> Path | None:
+    """Write the `.dam.json` sidecar for one completed render job, if possible.
+
+    With ``overwrite=False`` an existing manifest is left as it is.
+    """
     timeline_name = job.get("TimelineName")
     target_dir = job.get("TargetDir")
     output_filename = job.get("OutputFilename")
     if not (timeline_name and target_dir and output_filename):
+        return None
+
+    manifest_path = Path(target_dir) / manifest_filename(output_filename)
+    if not overwrite and manifest_path.exists():
         return None
 
     timeline = find_timeline_by_name(project, timeline_name)
@@ -240,6 +258,51 @@ def process_completed_job(project, job: dict) -> Path | None:  # pragma: no cove
     refs = get_clip_references(timeline)
     project_name = project.GetName() or timeline_name
     return write_manifest(target_dir, output_filename, project_name, refs)
+
+
+def poll_render_queue(
+    project,
+    processed: set[str],
+    preexisting: dict[str, set[str]],
+) -> None:
+    """Run one pass over a project's render queue, updating both state arguments.
+
+    ``processed`` holds the job ids that need no further work. ``preexisting``
+    maps each project name to the job ids that were already queued when the
+    watcher first saw that project and have not been seen unfinished since. Such a
+    job may have rendered long ago from a timeline that was edited afterwards, so
+    its existing manifest is never overwritten.
+
+    An error in one job is printed and does not stop the others.
+    """
+    jobs = project.GetRenderJobList() or []
+    project_name = project.GetName()
+    if project_name not in preexisting:
+        preexisting[project_name] = {job.get("JobId") for job in jobs}
+    old_jobs = preexisting[project_name]
+
+    for job in jobs:
+        job_id = job.get("JobId")
+        if not job_id or job_id in processed:
+            continue
+        try:
+            status = project.GetRenderJobStatus(job_id) or {}
+            job_status = status.get("JobStatus")
+            if job_status not in _TERMINAL_JOB_STATUSES:
+                if job_status:
+                    old_jobs.discard(job_id)
+                continue
+            # Marked before the write, so a failure is not retried: a later
+            # attempt could list clips from a since-edited timeline.
+            processed.add(job_id)
+            # Failed/Cancelled: nothing rendered, nothing to link.
+            if job_status == "Complete":
+                process_completed_job(project, job, overwrite=job_id not in old_jobs)
+        except Exception as exc:  # noqa: BLE001 - the watcher must keep running
+            print(
+                f"branchdam_render_hook: render job {job_id}: {exc}",
+                file=sys.stderr,
+            )
 
 
 def watch_render_queue(
@@ -255,22 +318,12 @@ def watch_render_queue(
     """
     project_manager = resolve.GetProjectManager()
     processed: set[str] = set()
+    preexisting: dict[str, set[str]] = {}
 
     while True:
         project = project_manager.GetCurrentProject()
         if project is not None:
-            for job in project.GetRenderJobList() or []:
-                job_id = job.get("JobId")
-                if not job_id or job_id in processed:
-                    continue
-                status = project.GetRenderJobStatus(job_id) or {}
-                job_status = status.get("JobStatus")
-                if job_status == "Complete":
-                    process_completed_job(project, job)
-                    processed.add(job_id)
-                elif job_status in _TERMINAL_JOB_STATUSES:
-                    # Failed/Cancelled: nothing rendered, nothing to link.
-                    processed.add(job_id)
+            poll_render_queue(project, processed, preexisting)
         time.sleep(poll_interval_seconds)
 
 
