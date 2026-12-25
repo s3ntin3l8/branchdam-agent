@@ -34,6 +34,7 @@ globalThis.setTimeout = () => 0;
 const capture = {};
 class Element {
   constructor(tag) { this.tag = tag; this.children = []; this.listeners = {}; this.dataset = {}; this.value = ""; this.id = ""; }
+  setAttribute() {}
   appendChild(c) { c.parent = this; this.children.push(c); return c; }
   addEventListener(ev, fn) { (this.listeners[ev] ??= []).push(fn); }
   matches(sel) { return sel.split(", ").includes(this.tag); }
@@ -48,6 +49,7 @@ const document = {
   createElement: (tag) => new Element(tag),
   addEventListener: (ev, fn) => (capture[ev] ??= []).push(fn),
   querySelectorAll: () => form.all().filter((el) => el.tag === "input"),
+  querySelector: () => form.all().find((el) => el.dataset.unsaved) ?? null,
 };
 const fire = (el, ev) => {
   for (const fn of capture[ev] ?? []) fn({ target: el });
@@ -56,10 +58,12 @@ const fire = (el, ev) => {
 
 let revision = 1;
 const stored = { url: "https://old", key: "" };
+let reject = false;
 const app = {
+  PickDirectory: async () => "/media/card",
   SettingsJSON: async () => JSON.stringify(stored),
   StatusJSON: async () => JSON.stringify({ status: { configRevision: revision } }),
-  SetSetting: async (key, value) => { stored[key] = value; revision++; return JSON.stringify(stored); },
+  SetSetting: async (key, value) => { if (reject) throw new Error("refused"); stored[key] = value; revision++; return JSON.stringify(stored); },
 };
 const getApp = () => app;
 const byId = () => errorEl;
@@ -81,7 +85,7 @@ function renderSettingsForm(sv) {
 `)
 	b.Write(refresh)
 	b.WriteString(extractJSConst(t, src, "pendingSaves"))
-	for _, fn := range []string{"resolveRequiredNote", "fieldNote", "withNote", "setFieldStatus", "savedStatusText", "saveSetting", "renderTextField"} {
+	for _, fn := range []string{"resolveRequiredNote", "fieldNote", "withNote", "setFieldStatus", "savedStatusText", "saveSetting", "renderTextField", "renderFolderListField", "renderChipListField"} {
 		b.WriteString(extractJSFunction(t, src, fn))
 	}
 	for _, fn := range []string{"saveSettingNow", "loadSettings"} {
@@ -156,6 +160,36 @@ const pollAfter = async (ms) => { now += ms; noteConfigRevision({ configRevision
   await settle();
   await pollAfter(20000);
   assert.equal(renders, 5);
+
+  // A refused picked folder or chip leaves no dirty input, but still blocks
+  // the reload until a later save is accepted.
+  const button = (el, text) => el.all().find((c) => c.textContent === text);
+  const folders = form.appendChild(renderFolderListField({ key: "folders", label: "F", get: () => [] }, {}));
+  const chips = form.appendChild(renderChipListField({ key: "exts", label: "E", get: () => [] }, {}));
+  const enter = (value) => {
+    const input = chips.all().find((c) => c.tag === "input");
+    input.value = value;
+    for (const fn of input.listeners.keydown) fn({ key: "Enter", preventDefault() {} });
+  };
+  for (const [editor, edit, retry] of [
+    [folders, () => fire(button(folders, "Add folder\u2026"), "click"), () => fire(button(folders, "Remove"), "click")],
+    [chips, () => enter("jpg"), () => enter("png")],
+  ]) {
+    const before = renders;
+    form.children = [editor];
+    reject = true;
+    edit();
+    await settle();
+    revision++;
+    await pollAfter(20000);
+    assert.equal(renders, before);
+    reject = false;
+    retry();
+    await settle();
+    revision++;
+    await pollAfter(20000);
+    assert.equal(renders, before + 1);
+  }
 })().catch((err) => { console.error(err); process.exit(1); });
 `)
 	if out, err := nodeScriptCmd(t, node, b.String()).CombinedOutput(); err != nil {

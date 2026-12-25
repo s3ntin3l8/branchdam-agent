@@ -45,11 +45,22 @@ function markSaved(input, value) {
   input.renderedValue = value;
 }
 
+// trackUnsaved flags a list editor whose last save was refused: a picked
+// folder or a committed chip has no dirty input left to show it. Each save
+// sends the whole list, so the next accepted one clears the flag.
+async function trackUnsaved(editor, save) {
+  const ok = await save;
+  if (ok) delete editor.dataset.unsaved;
+  else editor.dataset.unsaved = "1";
+  return ok;
+}
+
 // settingsFormBusy reports whether a re-render would take something from the
 // operator: focus, or a value that is not saved (half typed, or rejected).
 function settingsFormBusy() {
   const active = document.activeElement;
   if (active && active.matches("input, select, textarea") && active.closest('[id$="-config"]')) return true;
+  if (document.querySelector('[id$="-config"] [data-unsaved]')) return true;
   return [...document.querySelectorAll('[id$="-config"] input')].some(
     // badInput: a number field holding "1e" reads as "".
     (el) => el.renderedValue !== undefined && (el.value !== el.renderedValue || !!el.validity?.badInput),

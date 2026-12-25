@@ -487,11 +487,8 @@ function renderFolderListField(f, sv) {
   const status = statusSpan();
 
   function commit() {
-    return saveSetting(
-      f.key,
-      values.map((v) => v.trim()).filter((v) => v.length > 0),
-      status,
-    );
+    const list = values.map((v) => v.trim()).filter((v) => v.length > 0);
+    return trackUnsaved(wrap, saveSetting(f.key, list, status));
   }
 
   function render() {
@@ -614,7 +611,7 @@ function renderChipListField(f, sv) {
   let values = [...new Set((f.get(sv) ?? []).map(normalizeExtension).filter(Boolean))];
 
   function commit() {
-    saveSetting(f.key, values, status);
+    trackUnsaved(row, saveSetting(f.key, values, status));
   }
 
   function render() {
@@ -1109,11 +1106,8 @@ function renderTextListField(f, sv) {
     for (const v of values) seen.add(v);
     return (chain = chain.then(async () => {
       await mergeUnseen();
-      return saveSetting(
-        f.key,
-        values.filter((v) => v.length > 0),
-        status,
-      );
+      const list = values.filter((v) => v.length > 0);
+      return trackUnsaved(wrap, saveSetting(f.key, list, status));
     }));
   }
 
