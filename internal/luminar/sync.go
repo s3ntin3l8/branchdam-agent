@@ -3,6 +3,7 @@ package luminar
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 
@@ -193,16 +194,24 @@ func (s *Syncer) Sync(ctx context.Context) (Stats, error) {
 		}
 	}
 
-	for _, p := range pairs {
+	for i, p := range pairs {
+		// An expired pass deadline leaves the remaining pairs unresolved and
+		// moves on to the snapshot; cancellation ends the pass.
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			stats.SourceUnresolved += len(pairs) - i
+			s.logger().Warn("luminar-sync: pass timeout reached; the remaining pairs are left unresolved",
+				"pairs", len(pairs)-i)
+			break
+		}
 		if err := ctx.Err(); err != nil {
 			return stats, err
 		}
 		sourceUUID, sourceOK, err := s.Index.Resolve(p.SourcePath)
-		if err != nil {
+		if err != nil && !errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			return stats, fmt.Errorf("luminar: resolve source path %q: %w", p.SourcePath, err)
 		}
 		editUUID, editOK, err := s.Index.Resolve(p.EditPath)
-		if err != nil {
+		if err != nil && !errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			return stats, fmt.Errorf("luminar: resolve edit path %q: %w", p.EditPath, err)
 		}
 
@@ -273,7 +282,7 @@ func (s *Syncer) Sync(ctx context.Context) (Stats, error) {
 			"sourcePath", p.SourcePath, "editPath", p.EditPath)
 	}
 
-	if err := ctx.Err(); err != nil {
+	if err := ctx.Err(); err != nil && !errors.Is(err, context.DeadlineExceeded) {
 		return stats, err
 	}
 
@@ -283,7 +292,7 @@ func (s *Syncer) Sync(ctx context.Context) (Stats, error) {
 	poster, _ := s.Client.(SnapshotPoster)
 	if !s.NoAnnotations && (poster != nil || s.DryRun) {
 		if err := s.syncSnapshot(ctx, poster, &stats); err != nil {
-			if cerr := ctx.Err(); cerr != nil {
+			if cerr := ctx.Err(); cerr != nil && !errors.Is(cerr, context.DeadlineExceeded) {
 				return stats, cerr
 			}
 			stats.Errors++
