@@ -230,6 +230,14 @@ The tray reports a local edit copy the user deleted (`EVENT_NODE_DELETED`, scope
 
 Server-requested removals: when a handshake reports `pendingRemovalsCount > 0`, the tray's once-a-minute sweep fetches `GET /api/v1/agent/removals` and handles each one before it detects deletions. The node's row is found by `node_uuid` or `server_node_uuid`; only its local edit copy under `ingest.localEditRoot` is ever touched (paths are resolved through symlinks first, and a symlink or a path resolving outside the root is acked `declined`). A copy whose size and mtime still match `size_bytes`/`mtime_unix` goes to the OS trash (deleted if the trash is unavailable) and is acked `removed`; an edited copy is kept (`kept_modified`); no row or no file is `not_found`. An unchanged copy is only trashed or deleted once its bytes are known to exist elsewhere: `archive_copy_status = DONE` for an offline or online row, `upload_status = DONE` for an upload row. Until then (`PENDING`, `FAILED`, or a row that never had the step) the copy is kept and the removal is not acked, so it stays queued on the server while the drain keeps working on the row; the agent warns once per row per run, naming the pending step. The row is marked `AGENT_REMOVED` first, so the removal is never reported back as a user deletion. An unavailable `localEditRoot` acks nothing, so the removals stay queued. The status page shows the last pass.
 
+## Edit inbox files (`inbox_files`)
+
+Schema v9 adds the `inbox_files` table, separate from `queue_nodes`: one row per file of
+`ingest.editInboxFolder`, keyed by path, with size, mtime, BLAKE3 and a state (`PENDING`, `SENT`,
+`REJECTED`). The `PENDING` row is written before any network call. `SENT` rows are kept so an unchanged
+file is never sent again; a `PENDING` or `REJECTED` row goes when its file leaves the folder. `prune`,
+`queue-drain` and the queue counts do not read this table.
+
 ## Row garbage collection
 
 `Drain` sweeps `queue.db` for rows nothing needs any more, at most once a day per process

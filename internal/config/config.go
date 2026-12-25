@@ -540,6 +540,11 @@ type IngestConfig struct {
 	// local/NVMe scratch). Never sent to the server -- the local copy is not
 	// a server-tracked node.
 	LocalEditRoot string `yaml:"localEditRoot"`
+	// EditInboxFolder is a local folder editors export finished files into;
+	// the tray uploads them to the server's inbox (internal/editinbox) and
+	// never changes the folder. Empty (the default) is off. See
+	// Config.EditInboxProblem for where it may be.
+	EditInboxFolder string `yaml:"editInboxFolder"`
 	// PathTemplate is the relative-path template both ArchiveRoot and
 	// LocalEditRoot derive a destination path from, so the local copy
 	// mirrors the archive subtree by construction. UTC date and time use
@@ -1011,6 +1016,12 @@ func (c Config) Validate() []Problem {
 	checkPlaceholder("ingest.archiveRoot", c.Ingest.ArchiveRoot)
 	checkPlaceholder("ingest.localEditRoot", c.Ingest.LocalEditRoot)
 	checkPlaceholder("ingest.pathTemplate", c.Ingest.PathTemplate)
+	checkPlaceholder("ingest.editInboxFolder", c.Ingest.EditInboxFolder)
+	if !envVarRe.MatchString(c.Ingest.EditInboxFolder) {
+		if msg := c.EditInboxProblem(); msg != "" {
+			problems = append(problems, Problem{Field: "ingest.editInboxFolder", Message: msg})
+		}
+	}
 	for i, root := range c.Ingest.CardRoots {
 		checkPlaceholder(fmt.Sprintf("ingest.cardRoots[%d]", i), root)
 	}

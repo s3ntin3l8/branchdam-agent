@@ -361,6 +361,8 @@ func (a *spyActions) TriggerIngestNoWait(ctx context.Context, cardPath string) I
 	}
 	return a.TriggerIngest(ctx, cardPath)
 }
+func (a *spyActions) OpenInboxPage() error { return nil }
+
 func (a *spyActions) CancelIngest() bool {
 	a.cancelCalls++
 	return a.cancelResult

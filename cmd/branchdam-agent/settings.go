@@ -21,6 +21,7 @@ import (
 	"github.com/s3ntin3l8/branchdam-agent/internal/autostart"
 	"github.com/s3ntin3l8/branchdam-agent/internal/branchdam"
 	"github.com/s3ntin3l8/branchdam-agent/internal/config"
+	"github.com/s3ntin3l8/branchdam-agent/internal/editinbox"
 	"github.com/s3ntin3l8/branchdam-agent/internal/ingest"
 	"github.com/s3ntin3l8/branchdam-agent/internal/prune"
 	"github.com/s3ntin3l8/branchdam-agent/internal/queue"
@@ -100,6 +101,8 @@ type configSettings struct {
 	// onto the fresh client and agent id.
 	deleteDefaults *deleteDefaultHolder
 	deletePrompt   tray.LocalDeletePrompt
+	// editInbox is set once, before the tray serves; nil in tests.
+	editInbox *editinbox.Watcher
 	// serverLocations is the storage-location list of the last successful
 	// handshake (issue #407): Snapshot's ServerLocations, and the allowlist
 	// SetArchiveMapping/SetTier0Location resolve a location id against --
@@ -288,6 +291,7 @@ func (s *configSettings) Snapshot() tray.SettingsView {
 		AgentID:                    cfg.AgentID,
 		ArchiveRoot:                cfg.Ingest.ArchiveRoot,
 		LocalEditRoot:              cfg.Ingest.LocalEditRoot,
+		EditInboxFolder:            cfg.Ingest.EditInboxFolder,
 		NamingTemplate:             cfg.Ingest.PathTemplate,
 		PathMappingEntries:         toPathMappingEntries(cfg.PathMappings),
 		AllowedExtensions:          cfg.Ingest.AllowedExtensions,
@@ -574,6 +578,11 @@ func (s *configSettings) validateStringChange(key, v string) error {
 		cfg.Ingest.ArchiveRoot = v
 	case "ingest.localEditRoot":
 		cfg.Ingest.LocalEditRoot = v
+	case "ingest.editInboxFolder":
+		if err := checkInboxDrive(v); err != nil {
+			return err
+		}
+		cfg.Ingest.EditInboxFolder = v
 	case "ingest.cardRoots":
 		cfg.Ingest.CardRoots = splitCommaPaths(v)
 		if err := rejectCardAsCardRoot(cfg.Ingest.CardRoots); err != nil {
@@ -1301,6 +1310,7 @@ func (s *configSettings) reload() error {
 	registerServerProbe(s.runner, client, serverConfigured(newCfg))
 	registerTelemetry(s.runner, client, newCfg)
 	registerImportReporter(s.runner, client, newCfg)
+	registerEditInbox(s.runner, s.editInbox, client, newCfg, queueStore)
 	s.runner.SetDetectorInterval(time.Duration(newCfg.Ingest.PollIntervalSecs) * time.Second)
 	s.runner.SetDetectorSettle(time.Duration(newCfg.Ingest.EffectiveSettleSecs()) * time.Second)
 	s.runner.SetDetectorRequireDCIM(newCfg.Ingest.RequireDCIM)

@@ -788,6 +788,47 @@ function renderDeletedCopies(holder, copies) {
   );
 }
 
+// renderEditInbox shows the edit inbox folder (status.editInbox): what is
+// waiting, the files the server holds with its reason, and a button to the
+// server's inbox page. Hidden while the folder is not set.
+function renderEditInbox(status) {
+  const inbox = status.editInbox ?? {};
+  byId("sec-edit-inbox").hidden = !inbox.enabled;
+  const body = byId("edit-inbox-body");
+  body.innerHTML = "";
+  if (!inbox.enabled) return;
+  const summary = document.createElement("p");
+  const parts = [`${inbox.waiting ?? 0} waiting to upload`];
+  if (inbox.rejected) parts.push(`${inbox.rejected} refused by the server`);
+  summary.textContent = parts.join(" · ");
+  body.appendChild(summary);
+  if (inbox.message) {
+    const message = document.createElement("p");
+    message.textContent = inbox.message;
+    body.appendChild(message);
+  }
+  for (const item of inbox.held ?? []) {
+    const why = [item.state, item.reason].filter(Boolean).join(": ");
+    body.appendChild(actionButtonRow(item.fileName, escapeHtml(why), []));
+  }
+  body.appendChild(
+    actionButtonRow("Server inbox", "", [
+      {
+        label: "Open inbox page",
+        run: async (statusEl) => {
+          const app = getApp();
+          if (!app) return;
+          try {
+            await app.OpenInbox();
+          } catch (err) {
+            setFieldStatus(statusEl, String(err), "error");
+          }
+        },
+      },
+    ], true),
+  );
+}
+
 // renderQueue shows the offline queue -- an operator-facing name for what
 // AGENTS.md calls "Offline Queue Safety (queue.db)". offline.queueEnabled
 // and offline.queueDbPath are both editable in Settings -> Advanced

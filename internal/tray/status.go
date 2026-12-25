@@ -190,6 +190,7 @@ func (r *Runner) Status(selfUpdate UpdateStatus) Status {
 	}
 
 	scratchUsage := r.scratchUsageSnapshot(scratchDir)
+	inbox := r.EditInboxStatus()
 
 	qs := QueueStatus{PruneEnabled: pruneEnabled, LastDrain: lastDrain, LastPrune: lastPrune}
 	if queueReader != nil {
@@ -235,6 +236,7 @@ func (r *Runner) Status(selfUpdate UpdateStatus) Status {
 		ScratchUsage:            scratchUsage,
 		ServerStorage:           serverStorageOf(lastDrain),
 		QueueStatus:             qs,
+		EditInbox:               inbox,
 		LastIngest:              last,
 		SelfUpdate:              selfUpdate,
 		Paused:                  r.paused.Load(),

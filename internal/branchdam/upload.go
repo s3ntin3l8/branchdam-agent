@@ -114,6 +114,63 @@ func (c *Client) Upload(ctx context.Context, body io.Reader, opts UploadOptions)
 	if err != nil {
 		return nil, err
 	}
+	status, respBody, err := c.streamRaw(ctx, uploadPath, body, opts.SizeBytes, func(h http.Header) {
+		if opts.Filename != "" {
+			h.Set("X-Filename", opts.Filename)
+		}
+		if opts.CameraModel != "" {
+			h.Set("X-Camera-Model", opts.CameraModel)
+		}
+		if opts.CaptureTimestamp > 0 {
+			h.Set("X-Capture-Timestamp", strconv.FormatInt(opts.CaptureTimestamp, 10))
+		}
+		if opts.Blake3Hash != "" {
+			h.Set("X-Blake3-Hash", opts.Blake3Hash)
+		}
+		if opts.SourcePathHash != "" {
+			h.Set("X-Source-Path-Hash", opts.SourcePathHash)
+		}
+		if opts.SourceFolder != "" {
+			h.Set("X-Source-Folder", opts.SourceFolder)
+		}
+		if opts.StorageLocationID > 0 {
+			h.Set("X-Storage-Location-Id", strconv.FormatInt(opts.StorageLocationID, 10))
+		}
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	if status < 200 || status >= 300 {
+		return nil, &HTTPError{StatusCode: status, Body: string(bytes.TrimSpace(respBody))}
+	}
+
+	var out UploadResponse
+	if err := json.Unmarshal(respBody, &out); err != nil {
+		return nil, fmt.Errorf("branchdam: decode upload response: %w", err)
+	}
+	// A 2xx JSON body naming no node is not an upload answer (a proxy's, say),
+	// so nothing says the server has the file. Not ErrUploadHashMismatch: the
+	// drain retries this one rather than failing the row.
+	if out.NodeUUID == "" {
+		return nil, fmt.Errorf("branchdam: upload: HTTP %d response has no nodeUuid", status)
+	}
+	if !strings.EqualFold(out.Status, "DEDUPLICATED") && opts.Blake3Hash != "" && !strings.EqualFold(out.Blake3Hash, opts.Blake3Hash) {
+		reported := out.Blake3Hash
+		if reported == "" {
+			reported = "no hash"
+		}
+		return nil, fmt.Errorf("%w: sent %s, server reports %s for node %s at %s",
+			ErrUploadHashMismatch, opts.Blake3Hash, reported, out.NodeUUID, out.RelativePath)
+	}
+	return &out, nil
+}
+
+// streamRaw sends body to path as one raw application/octet-stream POST on
+// the upload client, with Upload's signing rule, idle watchdog and redirect
+// refusal, and returns the response status and (bounded) body. It is shared
+// by Upload and UploadInbox. sizeBytes <= 0 means unknown.
+func (c *Client) streamRaw(ctx context.Context, path string, body io.Reader, sizeBytes int64, setHeaders func(http.Header)) (int, []byte, error) {
 	if body == nil {
 		body = http.NoBody
 	}
@@ -134,10 +191,10 @@ func (c *Client) Upload(ctx context.Context, body io.Reader, opts UploadOptions)
 	// than that of a large one. The read is bound by ctx and the idle
 	// watchdog like the request itself.
 	var signBody []byte
-	if opts.SizeBytes <= UploadSignMaxBytes {
+	if sizeBytes <= UploadSignMaxBytes {
 		prefix, err := readPrefix(upCtx, body, UploadSignMaxBytes+1, idle, onIdle)
 		if err != nil {
-			return nil, fmt.Errorf("branchdam: read upload body: %w", err)
+			return 0, nil, fmt.Errorf("branchdam: read upload body: %w", err)
 		}
 		if int64(len(prefix)) <= UploadSignMaxBytes {
 			signBody = prefix
@@ -152,14 +209,14 @@ func (c *Client) Upload(ctx context.Context, body io.Reader, opts UploadOptions)
 		// /upload. Logged so a 401 after a server narrows that exemption
 		// can be tied to "only the large files".
 		slog.Debug("branchdam: upload body above the signing cap; sent with the API key only",
-			"filename", opts.Filename, "signMaxBytes", UploadSignMaxBytes)
+			"path", path, "signMaxBytes", UploadSignMaxBytes)
 	}
 	watched := newIdleReader(body, idle, onIdle)
 	defer watched.stop()
 
-	req, err := http.NewRequestWithContext(upCtx, http.MethodPost, c.baseURL+uploadPath, watched)
+	req, err := http.NewRequestWithContext(upCtx, http.MethodPost, c.baseURL+path, watched)
 	if err != nil {
-		return nil, fmt.Errorf("branchdam: build upload request: %w", err)
+		return 0, nil, fmt.Errorf("branchdam: build upload request: %w", err)
 	}
 	// ContentLength 0 with a non-nil Body means "unknown" to the
 	// transport (chunked encoding); an empty signed body is sent as
@@ -169,8 +226,8 @@ func (c *Client) Upload(ctx context.Context, body io.Reader, opts UploadOptions)
 		req.Body = http.NoBody
 	case signBody != nil:
 		req.ContentLength = int64(len(signBody))
-	case opts.SizeBytes > 0:
-		req.ContentLength = opts.SizeBytes
+	case sizeBytes > 0:
+		req.ContentLength = sizeBytes
 	}
 
 	// A large body is streamed and cannot be replayed, so a refused rotated
@@ -180,47 +237,27 @@ func (c *Client) Upload(ctx context.Context, body io.Reader, opts UploadOptions)
 	apiKey := c.currentKey()
 	req.Header.Set("X-API-Key", apiKey)
 	req.Header.Set("Content-Type", "application/octet-stream")
-	if opts.Filename != "" {
-		req.Header.Set("X-Filename", opts.Filename)
-	}
-	if opts.CameraModel != "" {
-		req.Header.Set("X-Camera-Model", opts.CameraModel)
-	}
-	if opts.CaptureTimestamp > 0 {
-		req.Header.Set("X-Capture-Timestamp", strconv.FormatInt(opts.CaptureTimestamp, 10))
-	}
-	if opts.Blake3Hash != "" {
-		req.Header.Set("X-Blake3-Hash", opts.Blake3Hash)
-	}
-	if opts.SourcePathHash != "" {
-		req.Header.Set("X-Source-Path-Hash", opts.SourcePathHash)
-	}
-	if opts.SourceFolder != "" {
-		req.Header.Set("X-Source-Folder", opts.SourceFolder)
-	}
-	if opts.StorageLocationID > 0 {
-		req.Header.Set("X-Storage-Location-Id", strconv.FormatInt(opts.StorageLocationID, 10))
-	}
+	setHeaders(req.Header)
 	if signBody != nil {
 		timestamp, nonce, rerr := newReplayProtectionFields()
 		if rerr != nil {
-			return nil, fmt.Errorf("branchdam: build replay protection fields: %w", rerr)
+			return 0, nil, fmt.Errorf("branchdam: build replay protection fields: %w", rerr)
 		}
 		req.Header.Set("X-Timestamp", timestamp)
 		req.Header.Set("X-Nonce", nonce)
-		req.Header.Set("X-Signature", signRequest(apiKey, http.MethodPost, uploadPath, nonce, timestamp, signBody))
+		req.Header.Set("X-Signature", signRequest(apiKey, http.MethodPost, path, nonce, timestamp, signBody))
 	}
 
 	resp, err := c.uploadClient.Do(req)
 	if err != nil {
 		if cause := context.Cause(upCtx); cause != nil && errors.Is(cause, ErrUploadStalled) {
-			return nil, fmt.Errorf("branchdam: upload: %w", cause)
+			return 0, nil, fmt.Errorf("branchdam: upload: %w", cause)
 		}
-		return nil, fmt.Errorf("branchdam: upload: %w", err)
+		return 0, nil, fmt.Errorf("branchdam: upload: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if err := redirectError(resp); err != nil {
-		return nil, fmt.Errorf("branchdam: upload: %w", err)
+		return 0, nil, fmt.Errorf("branchdam: upload: %w", err)
 	}
 	c.observeAuth(ctx, apiKey, resp.StatusCode)
 	// The body is done (or the server answered early, e.g. a pre-write
@@ -235,34 +272,12 @@ func (c *Client) Upload(ctx context.Context, body io.Reader, opts UploadOptions)
 	respBody, err := io.ReadAll(respWatched)
 	if err != nil {
 		if cause := context.Cause(upCtx); cause != nil && errors.Is(cause, ErrUploadStalled) {
-			return nil, fmt.Errorf("branchdam: read upload response: %w", cause)
+			return 0, nil, fmt.Errorf("branchdam: read upload response: %w", cause)
 		}
-		return nil, fmt.Errorf("branchdam: read upload response: %w", err)
+		return 0, nil, fmt.Errorf("branchdam: read upload response: %w", err)
 	}
 
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, &HTTPError{StatusCode: resp.StatusCode, Body: string(bytes.TrimSpace(respBody))}
-	}
-
-	var out UploadResponse
-	if err := json.Unmarshal(respBody, &out); err != nil {
-		return nil, fmt.Errorf("branchdam: decode upload response: %w", err)
-	}
-	// A 2xx JSON body naming no node is not an upload answer (a proxy's, say),
-	// so nothing says the server has the file. Not ErrUploadHashMismatch: the
-	// drain retries this one rather than failing the row.
-	if out.NodeUUID == "" {
-		return nil, fmt.Errorf("branchdam: upload: HTTP %d response has no nodeUuid", resp.StatusCode)
-	}
-	if !strings.EqualFold(out.Status, "DEDUPLICATED") && opts.Blake3Hash != "" && !strings.EqualFold(out.Blake3Hash, opts.Blake3Hash) {
-		reported := out.Blake3Hash
-		if reported == "" {
-			reported = "no hash"
-		}
-		return nil, fmt.Errorf("%w: sent %s, server reports %s for node %s at %s",
-			ErrUploadHashMismatch, opts.Blake3Hash, reported, out.NodeUUID, out.RelativePath)
-	}
-	return &out, nil
+	return resp.StatusCode, respBody, nil
 }
 
 // maxUploadResponseBytes bounds the upload response read: the JSON is a

@@ -196,7 +196,7 @@ func maybeAutoEject(w io.Writer, prefix string, cfg config.Config, cardPath stri
 	if !cfg.Ingest.AutoEject {
 		return
 	}
-	if !tray.IsCardVolumeRoot(cardPath, cfg.Ingest.CardRoots, cfg.Ingest.ArchiveRoot, cfg.Ingest.LocalEditRoot) {
+	if !tray.IsCardVolumeRoot(cardPath, cfg.Ingest.CardRoots, cfg.Ingest.ArchiveRoot, cfg.Ingest.LocalEditRoot, cfg.Ingest.EditInboxFolder) {
 		_, _ = fmt.Fprintf(w, "%s: auto-eject skipped: %s is not a card volume under ingest.cardRoots (or it holds the archive or local edit root)\n", prefix, cardPath)
 		return
 	}

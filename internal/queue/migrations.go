@@ -171,6 +171,21 @@ UPDATE queue_nodes SET local_copy_state = 'AGENT_REMOVED';
 ALTER TABLE queue_nodes ADD COLUMN local_copy_alt_path TEXT NOT NULL DEFAULT '';
 `,
 	},
+	{
+		// inbox_files: what the edit inbox watcher sent, or still has to
+		// send, per file (inbox.go). A new table an older binary ignores.
+		fromVersion: 8,
+		sql: `
+CREATE TABLE IF NOT EXISTS inbox_files (
+	path TEXT PRIMARY KEY,
+	size_bytes INTEGER NOT NULL,
+	mtime_ns INTEGER NOT NULL,
+	full_hash TEXT NOT NULL,
+	state TEXT NOT NULL,
+	last_error TEXT NOT NULL DEFAULT ''
+);
+`,
+	},
 }
 
 // migrate reads PRAGMA user_version and applies every pending migration to

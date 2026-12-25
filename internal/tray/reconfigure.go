@@ -120,7 +120,7 @@ func (r *Runner) startDetectorLocked() {
 	if listFn == nil {
 		listFn = func() ([]string, error) {
 			r.mu.Lock()
-			destRoots := []string{r.archiveRoot, r.scratchDir}
+			destRoots := []string{r.archiveRoot, r.scratchDir, r.inbox.dir}
 			r.mu.Unlock()
 			kept, _ := selectCardVolumes(detectorRoots, requireDCIM, destRoots...)
 			return kept, nil

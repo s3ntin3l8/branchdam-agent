@@ -116,6 +116,7 @@ Issue #408 moved the last hand-edit-only keys into the window's **Advanced** pan
 
 | Key | Setter | Validation | Takes effect |
 |---|---|---|---|
+| `ingest.editInboxFolder` | `SetString` | Storage panel, **Edit inbox folder**. Empty (off), or an absolute path that does not overlap `ingest.localEditRoot`, `ingest.archiveRoot` or a camera card (`Config.EditInboxProblem`; on Windows also no removable drive with `DCIM`) | live |
 | `ingest.pollIntervalSecs` | `SetInt` | ≥ 0 (0 = default 2 s) | live (detector restarts after any in-flight ingest) |
 | `ingest.settleSecs` | `SetInt` | ≥ 0 (0 disables; absent = default 10 s; mount points skip) | live (detector restarts after any in-flight ingest) |
 | `ingest.preflightTimeoutSecs` | `SetInt` | ≥ -1 (-1 disables the dedup check, 0 = default) | live |

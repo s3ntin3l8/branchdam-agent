@@ -623,6 +623,13 @@ func (a *App) queueRetry(req any) (string, error) {
 	return string(body), nil
 }
 
+// OpenInbox opens the server's inbox page in the browser -- POST
+// /api/actions/open-inbox.
+func (a *App) OpenInbox() error {
+	_, err := a.agentRequest(http.MethodPost, "/api/actions/open-inbox", nil)
+	return err
+}
+
 // AnswerDeletedCopies answers "Also trash on server?" for every pending
 // deleted local copy -- POST /api/actions/deleted-copies-answer. trash true
 // sends scope everywhere (Trash on server), false scope here (Keep on

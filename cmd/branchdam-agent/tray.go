@@ -26,6 +26,7 @@ import (
 	"github.com/s3ntin3l8/branchdam-agent/internal/branchdam"
 	"github.com/s3ntin3l8/branchdam-agent/internal/bundledexiftool"
 	"github.com/s3ntin3l8/branchdam-agent/internal/config"
+	"github.com/s3ntin3l8/branchdam-agent/internal/editinbox"
 	"github.com/s3ntin3l8/branchdam-agent/internal/ingest"
 	"github.com/s3ntin3l8/branchdam-agent/internal/protocolhandler"
 	"github.com/s3ntin3l8/branchdam-agent/internal/queue"
@@ -891,6 +892,20 @@ func runTrayCmd(args []string) int {
 			}
 		}
 	}
+
+	// Edit inbox folder (ingest.editInboxFolder): its own loop, always
+	// running so the setting can be switched on at any time. It holds while
+	// uploads are paused or metered (Runner.UploadGate).
+	inbox := &editinbox.Watcher{Hold: runner.UploadGate, Notify: func(title, message string) {
+		go func() {
+			if dialog != nil {
+				_, _, _ = dialog(context.Background(), "-kind", "notify", "-title", title, "-message", message)
+			}
+		}()
+	}}
+	settings.editInbox = inbox
+	registerEditInbox(runner, inbox, client, cfg, queueStore)
+	go inbox.Run(ctx, editinbox.DefaultInterval)
 
 	// "Re-sort scratch to match server…": wired with or without a queue (a
 	// nil queueStore just means no upload rows to hold back or relocate).

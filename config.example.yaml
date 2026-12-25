@@ -69,6 +69,12 @@ ingest:
   # SAME template, which is what makes the local copy mirror the archive
   # subtree by construction.
   pathTemplate: "{yyyy}/{yyyy}-{mm}-{dd}_{camera_model}/{original_name}"
+  # A local folder your editors export finished files into. The tray uploads
+  # each file (and .dam.json manifests) to the server's inbox once its size
+  # and mtime stop changing, and never deletes, moves or changes anything in
+  # it. Must not overlap localEditRoot, archiveRoot or a camera card. Needs
+  # the offline queue. Empty (the default) is off.
+  # editInboxFolder: "D:\\Photos\\Exports"
   # Parent directories polled for newly mounted removable volumes (used by
   # the tray's card-detection loop, not by a direct `ingest --card <path>`
   # invocation). On Windows every removable drive (SD/CF reader, USB stick)
