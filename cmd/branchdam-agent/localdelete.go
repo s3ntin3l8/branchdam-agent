@@ -93,12 +93,12 @@ func (l *localDeleteReporter) Sweep(ctx context.Context) (tray.LocalDeleteSweep,
 	return tray.LocalDeleteSweep{
 		Sent:     res.Sent,
 		Awaiting: toTrayCopies(res.Awaiting),
-		Ask:      def == branchdam.DeleteDefaultAsk,
+		Ask:      res.Ask,
 	}, err
 }
 
 func (l *localDeleteReporter) Answer(ctx context.Context, trash bool) (int, error) {
-	return localdelete.Answer(ctx, l.client, l.store, l.agentID, trash)
+	return localdelete.Answer(ctx, l.client, l.store, l.agentID, l.editRoot(), trash)
 }
 
 func (l *localDeleteReporter) Pending(ctx context.Context) ([]tray.DeletedCopy, error) {

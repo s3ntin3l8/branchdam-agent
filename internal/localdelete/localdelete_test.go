@@ -81,6 +81,15 @@ func (f *fixture) del(t *testing.T, name string) {
 	}
 }
 
+// keepRootPopulated leaves an untracked file in root, so that deleting every
+// tracked copy does not read as an unmounted volume.
+func keepRootPopulated(t *testing.T, root string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(root, ".keep"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestSweepTrashSendsEverywhereOnce(t *testing.T) {
 	f := newFixture(t, "a.jpg", "b.jpg")
 	f.del(t, "a.jpg")
@@ -102,6 +111,7 @@ func TestSweepTrashSendsEverywhereOnce(t *testing.T) {
 
 func TestSweepIgnoreSendsHere(t *testing.T) {
 	f := newFixture(t, "a.jpg")
+	keepRootPopulated(t, f.root)
 	f.del(t, "a.jpg")
 	p := &fakePoster{}
 	if _, err := Sweep(context.Background(), p, f.store, "agent", f.root, branchdam.DeleteDefaultIgnore); err != nil {
@@ -114,6 +124,7 @@ func TestSweepIgnoreSendsHere(t *testing.T) {
 
 func TestSweepAskSendsNothingUntilAnswered(t *testing.T) {
 	f := newFixture(t, "a.jpg", "b.jpg")
+	keepRootPopulated(t, f.root)
 	f.del(t, "a.jpg")
 	f.del(t, "b.jpg")
 	p := &fakePoster{}
@@ -127,7 +138,7 @@ func TestSweepAskSendsNothingUntilAnswered(t *testing.T) {
 	if res, _ = Sweep(ctx, p, f.store, "agent", f.root, branchdam.DeleteDefaultAsk); len(res.Awaiting) != 2 || len(p.sent) != 0 {
 		t.Fatalf("second ask Sweep = %+v, sent %d", res, len(p.sent))
 	}
-	n, err := Answer(ctx, p, f.store, "agent", true)
+	n, err := Answer(ctx, p, f.store, "agent", f.root, true)
 	if err != nil || n != 2 {
 		t.Fatalf("Answer = %d, %v", n, err)
 	}
@@ -143,13 +154,14 @@ func TestSweepAskSendsNothingUntilAnswered(t *testing.T) {
 
 func TestAnswerKeepSendsHere(t *testing.T) {
 	f := newFixture(t, "a.jpg")
+	keepRootPopulated(t, f.root)
 	f.del(t, "a.jpg")
 	p := &fakePoster{}
 	ctx := context.Background()
 	if _, err := Sweep(ctx, p, f.store, "agent", f.root, branchdam.DeleteDefaultAsk); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Answer(ctx, p, f.store, "agent", false); err != nil {
+	if _, err := Answer(ctx, p, f.store, "agent", f.root, false); err != nil {
 		t.Fatal(err)
 	}
 	if len(p.sent) != 1 || p.sent[0].Scope != "here" {
@@ -159,6 +171,7 @@ func TestAnswerKeepSendsHere(t *testing.T) {
 
 func TestSweepNoDefaultSendsNothing(t *testing.T) {
 	f := newFixture(t, "a.jpg")
+	keepRootPopulated(t, f.root)
 	f.del(t, "a.jpg")
 	p := &fakePoster{}
 	if res, err := Sweep(context.Background(), p, f.store, "agent", f.root, ""); err != nil || len(p.sent) != 0 || res.Sent != 0 {
@@ -168,6 +181,7 @@ func TestSweepNoDefaultSendsNothing(t *testing.T) {
 
 func TestAgentRemovedCopyIsNeverReported(t *testing.T) {
 	f := newFixture(t, "pruned.jpg", "asked.jpg", "user.jpg")
+	keepRootPopulated(t, f.root)
 	ctx := context.Background()
 	// prune and a server-requested removal both mark before deleting.
 	for _, n := range []string{"pruned.jpg", "asked.jpg"} {
@@ -188,6 +202,7 @@ func TestAgentRemovedCopyIsNeverReported(t *testing.T) {
 
 func TestFailedSendIsRetried(t *testing.T) {
 	f := newFixture(t, "a.jpg")
+	keepRootPopulated(t, f.root)
 	f.del(t, "a.jpg")
 	p := &fakePoster{err: errors.New("down")}
 	ctx := context.Background()
@@ -234,6 +249,7 @@ func TestUploadRowReportsServerNodeUUID(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = os.Remove(lp)
+	keepRootPopulated(t, root)
 	p := &fakePoster{}
 	if _, err := Sweep(ctx, p, store, "agent", root, branchdam.DeleteDefaultTrash); err != nil {
 		t.Fatal(err)
@@ -245,6 +261,7 @@ func TestUploadRowReportsServerNodeUUID(t *testing.T) {
 
 func TestSweepNoDefaultSkipsAndLetsGCCollect(t *testing.T) {
 	f := newFixture(t, "a.jpg")
+	keepRootPopulated(t, f.root)
 	f.del(t, "a.jpg")
 	ctx := context.Background()
 	p := &fakePoster{}
@@ -269,6 +286,7 @@ func TestSweepNoDefaultSkipsAndLetsGCCollect(t *testing.T) {
 
 func TestSweepUnknownDefaultKeepsDeletionsPending(t *testing.T) {
 	f := newFixture(t, "a.jpg")
+	keepRootPopulated(t, f.root)
 	f.del(t, "a.jpg")
 	ctx := context.Background()
 	p := &fakePoster{}

@@ -14,6 +14,10 @@ const (
 	// LocalCopyDeleted marks a copy found gone that the agent did not remove,
 	// not yet reported to the server (or waiting on the operator's answer).
 	LocalCopyDeleted = "DELETED"
+	// LocalCopyHeld is LocalCopyDeleted for a copy gone as part of a mass
+	// deletion: it is only reported once the operator answers, under any
+	// delete default.
+	LocalCopyHeld = "DELETED_HELD"
 	// LocalCopyReported marks a deletion the server accepted; it is sent once.
 	LocalCopyReported = "REPORTED"
 	// LocalCopySkipped marks a deletion found while the server sent no
@@ -62,10 +66,26 @@ func (s *Store) LocalCopyCandidates(ctx context.Context) ([]Record, error) {
 	return out, rows.Err()
 }
 
+// deletedSQL matches the states of a deletion not yet reported.
+const deletedSQL = `local_copy_state IN ('` + LocalCopyDeleted + `', '` + LocalCopyHeld + `')`
+
 // DeletedLocalCopies returns the rows found deleted and not yet reported
-// (state DELETED), oldest first.
+// (state DELETED or DELETED_HELD), oldest first.
 func (s *Store) DeletedLocalCopies(ctx context.Context) ([]Record, error) {
-	return s.listRecords(ctx, `WHERE `+reportableSQL+` AND local_copy_state = '`+LocalCopyDeleted+`' ORDER BY id ASC`, "deleted local copies")
+	return s.listRecords(ctx, `WHERE `+reportableSQL+` AND `+deletedSQL+` ORDER BY id ASC`, "deleted local copies")
+}
+
+// HeldLocalCopies returns the node_uuids of the rows in state DELETED_HELD.
+func (s *Store) HeldLocalCopies(ctx context.Context) (map[string]bool, error) {
+	recs, err := s.listRecords(ctx, `WHERE local_copy_state = ?`, "held local copies", LocalCopyHeld)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]bool, len(recs))
+	for _, r := range recs {
+		out[r.NodeUUID] = true
+	}
+	return out, nil
 }
 
 func (s *Store) listRecords(ctx context.Context, where, what string, args ...any) ([]Record, error) {
@@ -122,7 +142,7 @@ func (s *Store) setLocalCopyState(ctx context.Context, nodeUUID, to string, from
 // deletion. Call it BEFORE removing the file: a crash in between then
 // leaves the copy marked, never a removal that looks like the user's.
 func (s *Store) MarkLocalCopyAgentRemoved(ctx context.Context, nodeUUID string) error {
-	_, err := s.setLocalCopyState(ctx, nodeUUID, LocalCopyAgentRemoved, "", LocalCopyDeleted)
+	_, err := s.setLocalCopyState(ctx, nodeUUID, LocalCopyAgentRemoved, "", LocalCopyDeleted, LocalCopyHeld)
 	return err
 }
 
@@ -145,28 +165,43 @@ func (s *Store) MarkLocalCopyDeleted(ctx context.Context, nodeUUID string) (bool
 // re-sort that moved the copy (and its row) after the caller looked is then
 // not mistaken for a deletion.
 func (s *Store) MarkLocalCopyDeletedAt(ctx context.Context, nodeUUID, localPath string) (bool, error) {
-	res, err := s.db.ExecContext(ctx, `UPDATE queue_nodes SET local_copy_state = ? WHERE node_uuid = ? AND local_path = ? AND local_copy_state = ''`, LocalCopyDeleted, nodeUUID, localPath)
+	return s.markGoneAt(ctx, LocalCopyDeleted, nodeUUID, localPath)
+}
+
+// MarkLocalCopyHeldAt is MarkLocalCopyDeletedAt for a mass deletion.
+func (s *Store) MarkLocalCopyHeldAt(ctx context.Context, nodeUUID, localPath string) (bool, error) {
+	return s.markGoneAt(ctx, LocalCopyHeld, nodeUUID, localPath)
+}
+
+func (s *Store) markGoneAt(ctx context.Context, state, nodeUUID, localPath string) (bool, error) {
+	res, err := s.db.ExecContext(ctx, `UPDATE queue_nodes SET local_copy_state = ? WHERE node_uuid = ? AND local_path = ? AND local_copy_state = ''`, state, nodeUUID, localPath)
 	if err != nil {
-		return false, fmt.Errorf("queue: set local copy state %s for %s: %w", LocalCopyDeleted, nodeUUID, err)
+		return false, fmt.Errorf("queue: set local copy state %s for %s: %w", state, nodeUUID, err)
 	}
 	n, err := res.RowsAffected()
 	if err != nil {
-		return false, fmt.Errorf("queue: set local copy state %s for %s: rows affected: %w", LocalCopyDeleted, nodeUUID, err)
+		return false, fmt.Errorf("queue: set local copy state %s for %s: rows affected: %w", state, nodeUUID, err)
 	}
 	return n > 0, nil
+}
+
+// ClearLocalCopyDeleted forgets a found deletion whose file is back.
+func (s *Store) ClearLocalCopyDeleted(ctx context.Context, nodeUUID string) error {
+	_, err := s.setLocalCopyState(ctx, nodeUUID, "", LocalCopyDeleted, LocalCopyHeld)
+	return err
 }
 
 // MarkLocalCopyReported records that the server accepted the deletion, so
 // it is never sent again.
 func (s *Store) MarkLocalCopyReported(ctx context.Context, nodeUUID string) error {
-	_, err := s.setLocalCopyState(ctx, nodeUUID, LocalCopyReported, LocalCopyDeleted)
+	_, err := s.setLocalCopyState(ctx, nodeUUID, LocalCopyReported, LocalCopyDeleted, LocalCopyHeld)
 	return err
 }
 
 // MarkLocalCopySkipped records that a found deletion will not be reported
 // because the server has no delete default, so the row is collectable.
 func (s *Store) MarkLocalCopySkipped(ctx context.Context, nodeUUID string) error {
-	_, err := s.setLocalCopyState(ctx, nodeUUID, LocalCopySkipped, LocalCopyDeleted)
+	_, err := s.setLocalCopyState(ctx, nodeUUID, LocalCopySkipped, LocalCopyDeleted, LocalCopyHeld)
 	return err
 }
 

@@ -25,8 +25,8 @@ type LocalDeleteSweep struct {
 	Sent int
 	// Awaiting are the deletions still unreported after the sweep.
 	Awaiting []DeletedCopy
-	// Ask is true when the device's delete default is "ask": Awaiting then
-	// wait for the operator's answer rather than a retry.
+	// Ask is true when Awaiting wait for the operator's answer rather than a
+	// retry: the delete default is "ask", or a mass deletion is held back.
 	Ask bool
 }
 
