@@ -61,3 +61,21 @@ func TestDrainNodeNotFoundIsCapped(t *testing.T) {
 	}
 	expectPending(1)
 }
+
+// The cap must outlast the server's own retries of a deferred
+// EVENT_NODE_CREATED (agent-api.md: 20 attempts, 5s doubling, capped at 1h),
+// or a healthy rebase fails before the node exists.
+func TestNodeNotFoundCapOutlastsServerEventRetries(t *testing.T) {
+	var server time.Duration
+	for attempt, delay := 1, 5*time.Second; attempt < 20; attempt, delay = attempt+1, min(2*delay, time.Hour) {
+		server += delay
+	}
+	var agent time.Duration
+	start := time.Unix(1_800_000_000, 0)
+	for attempt := 1; attempt < maxNodeNotFound; attempt++ {
+		agent += backoffFor(attempt, start).Sub(start)
+	}
+	if agent <= server {
+		t.Fatalf("NODE_NOT_FOUND cap spans %s, server retries for %s", agent, server)
+	}
+}
