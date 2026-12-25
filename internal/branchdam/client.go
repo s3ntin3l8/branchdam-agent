@@ -9,6 +9,7 @@ import (
 	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -24,6 +25,13 @@ import (
 // is supplied via WithHTTPClient. It bounds every JSON call; Upload uses a
 // separate client without a total timeout (see upload.go).
 const DefaultTimeout = 30 * time.Second
+
+// maxJSONResponseBytes bounds a JSON call's response body. The largest
+// answers (a removals page of 100, a node-status batch of 200) are well
+// under 1 MiB, so only a misbehaving server or proxy reaches it.
+const maxJSONResponseBytes = 16 << 20
+
+var errResponseTooLarge = errors.New("response body is too large")
 
 // Client is the branchDAM agent-server REST client.
 //
@@ -292,10 +300,15 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any) (st
 			continue
 		}
 		if status < 200 || status >= 300 {
+			// A cut error body keeps its status, which callers classify on.
+			respBody = respBody[:min(len(respBody), maxJSONResponseBytes)]
 			return key, &HTTPError{StatusCode: status, Body: string(bytes.TrimSpace(respBody))}
 		}
 		if out == nil || len(respBody) == 0 {
 			return key, nil
+		}
+		if len(respBody) > maxJSONResponseBytes {
+			return key, fmt.Errorf("branchdam: response %s: %w (over %d bytes)", path, errResponseTooLarge, maxJSONResponseBytes)
 		}
 		if err := json.Unmarshal(respBody, out); err != nil {
 			return key, fmt.Errorf("branchdam: decode response %s: %w", path, err)
@@ -305,7 +318,8 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any) (st
 }
 
 // send performs one HTTP round trip authenticated and signed with apiKey
-// and returns the status code and the full response body.
+// and returns the status code and the response body, read up to one byte
+// past maxJSONResponseBytes so that do can tell an oversized one.
 func (c *Client) send(ctx context.Context, method, path, apiKey string, hasBody bool, bodyBytes []byte) (int, []byte, error) {
 	var reqBody io.Reader
 	if hasBody {
@@ -337,7 +351,7 @@ func (c *Client) send(ctx context.Context, method, path, apiKey string, hasBody 
 		return 0, nil, err
 	}
 
-	respBody, err := io.ReadAll(resp.Body)
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, maxJSONResponseBytes+1))
 	if err != nil {
 		return 0, nil, fmt.Errorf("branchdam: read response %s: %w", path, err)
 	}

@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -734,4 +735,36 @@ func TestNodeDeletedPayloadScope(t *testing.T) {
 	if string(b) != `{"nodeUuid":"u","scope":"everywhere"}` {
 		t.Fatalf("got %s", b)
 	}
+}
+
+func TestOversizedResponse(t *testing.T) {
+	respond := func(status int) *Client {
+		_, c := newTestServer(t, func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(status)
+			_, _ = w.Write(bytes.Repeat([]byte(" "), maxJSONResponseBytes+1))
+		})
+		return c
+	}
+
+	t.Run("2xx is reported as too large, not as a decode error", func(t *testing.T) {
+		err := respond(http.StatusOK).get(context.Background(), "/x", &struct{}{})
+		if !errors.Is(err, errResponseTooLarge) {
+			t.Fatalf("err = %v, want errResponseTooLarge", err)
+		}
+	})
+	t.Run("2xx with no body wanted still succeeds", func(t *testing.T) {
+		if err := respond(http.StatusOK).post(context.Background(), "/x", struct{}{}, nil); err != nil {
+			t.Fatalf("err = %v, want nil", err)
+		}
+	})
+	t.Run("non-2xx keeps its status and a cut body", func(t *testing.T) {
+		err := respond(http.StatusBadGateway).get(context.Background(), "/x", &struct{}{})
+		var he *HTTPError
+		if !errors.As(err, &he) || he.StatusCode != http.StatusBadGateway {
+			t.Fatalf("err = %v, want *HTTPError with status 502", err)
+		}
+		if len(he.Body) > maxJSONResponseBytes {
+			t.Errorf("body length = %d, want at most %d", len(he.Body), maxJSONResponseBytes)
+		}
+	})
 }
