@@ -682,9 +682,13 @@ function renderPathMappingField(f, sv) {
   let entries = (f.get(sv) ?? []).map((e) => ({ ws: e.workstationPath, cp: e.containerPath }));
   const status = statusSpan();
 
-  async function commit() {
+  function commit() {
+    return trackUnsaved(wrap, save());
+  }
+
+  async function save() {
     const app = getApp();
-    if (!app) return;
+    if (!app) return true;
     const payload = entries
       .map((e) => ({ workstationPath: e.ws.trim(), containerPath: e.cp.trim() }))
       .filter((e) => e.workstationPath && e.containerPath);
@@ -716,8 +720,10 @@ function renderPathMappingField(f, sv) {
         render();
         setFieldStatus(status, "Saved (adjusted)", "saved");
       }
+      return true;
     } catch (err) {
       setFieldStatus(status, String(err), "error");
+      return false;
     }
   }
 

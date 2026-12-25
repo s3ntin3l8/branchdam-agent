@@ -36,6 +36,8 @@ class Element {
   constructor(tag) { this.tag = tag; this.children = []; this.listeners = {}; this.dataset = {}; this.value = ""; this.id = ""; }
   setAttribute() {}
   appendChild(c) { c.parent = this; this.children.push(c); return c; }
+  append(...cs) { cs.forEach((c) => this.appendChild(c)); }
+  set innerHTML(_) { this.children = []; }
   addEventListener(ev, fn) { (this.listeners[ev] ??= []).push(fn); }
   matches(sel) { return sel.split(", ").includes(this.tag); }
   closest() { for (let el = this; el; el = el.parent) if (el.id.endsWith("-config")) return el; return null; }
@@ -63,12 +65,14 @@ const app = {
   PickDirectory: async () => "/media/card",
   SettingsJSON: async () => JSON.stringify(stored),
   StatusJSON: async () => JSON.stringify({ status: { configRevision: revision } }),
+  SetPathMappings: async (payload) => { if (reject) throw new Error("refused"); revision++; return JSON.stringify({ PathMappingEntries: payload }); },
   SetSetting: async (key, value) => { if (reject) throw new Error("refused"); stored[key] = value; revision++; return JSON.stringify(stored); },
 };
 const getApp = () => app;
 const byId = () => errorEl;
 const inFlightActions = new Set();
 const refreshEnabledByID = () => {};
+let refreshArchivePicker = null;
 const POLL_INTERVAL_MS = 5000;
 
 let renders = 0;
@@ -85,7 +89,7 @@ function renderSettingsForm(sv) {
 `)
 	b.Write(refresh)
 	b.WriteString(extractJSConst(t, src, "pendingSaves"))
-	for _, fn := range []string{"resolveRequiredNote", "fieldNote", "withNote", "setFieldStatus", "savedStatusText", "saveSetting", "renderTextField", "renderFolderListField", "renderChipListField"} {
+	for _, fn := range []string{"resolveRequiredNote", "fieldNote", "withNote", "setFieldStatus", "savedStatusText", "saveSetting", "renderTextField", "renderFolderListField", "renderChipListField", "renderPathMappingField"} {
 		b.WriteString(extractJSFunction(t, src, fn))
 	}
 	for _, fn := range []string{"saveSettingNow", "loadSettings"} {
@@ -171,7 +175,12 @@ const pollAfter = async (ms) => { now += ms; noteConfigRevision({ configRevision
     input.value = value;
     for (const fn of input.listeners.keydown) fn({ key: "Enter", preventDefault() {} });
   };
+  const mappings = form.appendChild(renderPathMappingField(
+    { label: "M", get: (s) => s.m },
+    { m: [{ workstationPath: "/a", containerPath: "/b" }, { workstationPath: "/c", containerPath: "/d" }] },
+  ));
   for (const [editor, edit, retry] of [
+    [mappings, () => fire(button(mappings, "Remove"), "click"), () => fire(button(mappings, "Remove"), "click")],
     [folders, () => fire(button(folders, "Add folder\u2026"), "click"), () => fire(button(folders, "Remove"), "click")],
     [chips, () => enter("jpg"), () => enter("png")],
   ]) {
