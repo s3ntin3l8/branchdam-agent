@@ -284,6 +284,11 @@ go run ./cmd/branchdam-agent queue-drain -config config.yaml -watch
 go run ./cmd/branchdam-agent queue-drain -config config.yaml -retry-failed
 ```
 
+`ingest` has no overall time limit by default, so a large card runs until it is done; Ctrl-C stops
+it, and each server request keeps its own limits. A script that needs a bound can set one with
+`-timeout` (for example `-timeout 2h`). When that limit expires the run is cut off with files
+possibly still only on the card: run it again to finish.
+
 Folder and card imports skip two kinds of file unconditionally, before
 `ingest.allowedExtensions` (an empty list still ingests everything else):
 

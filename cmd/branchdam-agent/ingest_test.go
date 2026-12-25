@@ -758,3 +758,29 @@ func TestPrintInPlaceReport(t *testing.T) {
 		t.Errorf("an in-place report never says safe to eject:\n%s", out)
 	}
 }
+
+func TestIngestContextLimit(t *testing.T) {
+	ctx, cancel := ingestContext(0)
+	defer cancel()
+	if _, ok := ctx.Deadline(); ok {
+		t.Error("ingestContext(0) has a deadline, want no limit")
+	}
+
+	limited, cancelLimited := ingestContext(time.Nanosecond)
+	defer cancelLimited()
+	<-limited.Done()
+
+	var buf bytes.Buffer
+	reportIngestTimeout(&buf, limited, time.Nanosecond)
+	if !strings.Contains(buf.String(), "-timeout limit of 1ns expired") {
+		t.Errorf("expired limit message = %q, want it to name -timeout", buf.String())
+	}
+
+	buf.Reset()
+	reportIngestTimeout(&buf, ctx, 0)
+	cancel()
+	reportIngestTimeout(&buf, ctx, 0)
+	if buf.Len() != 0 {
+		t.Errorf("message without an expired limit: %q", buf.String())
+	}
+}
