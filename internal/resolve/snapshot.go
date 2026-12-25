@@ -283,14 +283,13 @@ func (s *Syncer) syncSnapshot(ctx context.Context, clips []TimelineClip) (Stats,
 	if s.SnapshotClient == nil {
 		return stats, fmt.Errorf("resolve: snapshot client unavailable")
 	}
-	postCtx := ctx
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		s.logger().Warn("resolve-sync: pass timeout reached while resolving clips; posting with the rest unresolved",
 			"unresolved", stats.Unresolved+stats.NoRewrite)
-		var cancel context.CancelFunc
-		postCtx, cancel = context.WithTimeout(context.WithoutCancel(ctx), snapshotPostTimeout)
-		defer cancel()
 	}
+	// The pass deadline may expire before or during the post.
+	postCtx, cancel := branchdam.DetachDeadline(ctx, snapshotPostTimeout)
+	defer cancel()
 	response, err := s.SnapshotClient.PostResolveSnapshot(postCtx, snapshot)
 	if err != nil {
 		return stats, fmt.Errorf("resolve: synchronous snapshot reconciliation: %w", err)

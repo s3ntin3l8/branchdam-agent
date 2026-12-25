@@ -37,9 +37,9 @@ func CatalogKey(catalogPath string) string {
 	return hex.EncodeToString(sum[:16])
 }
 
-// snapshotPostTimeout bounds reading the annotations, and posting a snapshot,
-// after the pass deadline already expired (the partial snapshot still goes out,
-// as complete=false).
+// snapshotPostTimeout bounds reading the annotations, and each snapshot post.
+// Neither is bound by the pass deadline, so a pass that runs out of time still
+// sends what it resolved.
 const snapshotPostTimeout = 30 * time.Second
 
 // ResolvedCache remembers, across passes, which file already resolved to which
@@ -90,10 +90,7 @@ func (c *ResolvedCache) replace(entries map[string]string) {
 func (s *Syncer) syncSnapshot(ctx context.Context, poster SnapshotPoster, stats *Stats) error {
 	// The pass deadline may already have expired during the edge pairs, so
 	// the catalog read gets its own bound.
-	if errors.Is(ctx.Err(), context.Canceled) {
-		return ctx.Err()
-	}
-	readCtx, cancelRead := context.WithTimeout(context.WithoutCancel(ctx), snapshotPostTimeout)
+	readCtx, cancelRead := branchdam.DetachDeadline(ctx, snapshotPostTimeout)
 	defer cancelRead()
 	anns, err := s.Catalog.Annotations(readCtx)
 	if err != nil {
@@ -207,14 +204,6 @@ func (s *Syncer) syncSnapshot(ctx context.Context, poster SnapshotPoster, stats 
 	stats.SnapshotItems = len(items)
 	stats.SnapshotComplete = complete
 
-	// The pass context may have expired; the partial snapshot is still
-	// worth one bounded post.
-	if truncated {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), snapshotPostTimeout)
-		defer cancel()
-	}
-
 	ref := branchdam.CatalogRef{App: branchdam.CatalogAppLuminarNeo, Key: CatalogKey(s.CatalogPath)}
 	if !complete {
 		s.logger().Info("luminar-sync: catalog snapshot is partial, nothing will be removed server-side",
@@ -239,7 +228,10 @@ func (s *Syncer) syncSnapshot(ctx context.Context, poster SnapshotPoster, stats 
 		}
 	}
 	for _, chunk := range chunks {
-		resp, err := poster.PostCatalogSnapshot(ctx, branchdam.CatalogSnapshot{Catalog: ref, Complete: complete, Items: chunk})
+		// The pass deadline may expire before or during any chunk.
+		postCtx, cancelPost := branchdam.DetachDeadline(ctx, snapshotPostTimeout)
+		resp, err := poster.PostCatalogSnapshot(postCtx, branchdam.CatalogSnapshot{Catalog: ref, Complete: complete, Items: chunk})
+		cancelPost()
 		if err != nil {
 			switch {
 			case errors.Is(err, branchdam.ErrCatalogSnapshotUnsupported):

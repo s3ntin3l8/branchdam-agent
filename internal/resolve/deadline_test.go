@@ -83,3 +83,71 @@ func TestSnapshotPostsWhenDeadlineExpiresWhileResolving(t *testing.T) {
 		t.Fatalf("memberships resolved = %v, want all 3 present and only %q resolved", got, paths[0])
 	}
 }
+
+// slowSubmitter takes longer than what is left of the pass, then honours its
+// own context.
+type slowSubmitter struct {
+	fakeSnapshotSubmitter
+	pass context.Context
+}
+
+func (f *slowSubmitter) PostResolveSnapshot(ctx context.Context, s branchdam.ResolveSnapshot) (*branchdam.ResolveSnapshotResponse, error) {
+	<-f.pass.Done()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return f.fakeSnapshotSubmitter.PostResolveSnapshot(ctx, s)
+}
+
+func TestSnapshotPostSurvivesDeadlineExpiringDuringIt(t *testing.T) {
+	db := openOneClipDB(t)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	client := &slowSubmitter{pass: ctx}
+	s := &Syncer{
+		DB: db, AgentID: "agent-a", DatabaseURL: "file:/tmp/resolve.db",
+		UseSnapshot: true, SnapshotClient: client, Index: ctxIndex{ctx: ctx},
+	}
+	if _, err := s.Sync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(client.calls) != 1 {
+		t.Fatalf("posts = %d, want 1", len(client.calls))
+	}
+}
+
+// cancellingIndex cancels the pass from inside a lookup, like a pause.
+type cancellingIndex struct{ cancel context.CancelFunc }
+
+func (i cancellingIndex) Resolve(string) (string, bool, error) {
+	i.cancel()
+	return "", false, context.Canceled
+}
+
+func TestSnapshotNotPostedWhenPassCancelled(t *testing.T) {
+	db := openOneClipDB(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	client := &fakeSnapshotSubmitter{}
+	s := &Syncer{
+		DB: db, AgentID: "agent-a", DatabaseURL: "file:/tmp/resolve.db",
+		UseSnapshot: true, SnapshotClient: client, Index: cancellingIndex{cancel: cancel},
+	}
+	if _, err := s.Sync(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+	if len(client.calls) != 0 {
+		t.Fatalf("posts = %d, want 0", len(client.calls))
+	}
+}
+
+func openOneClipDB(t *testing.T) *DB {
+	t.Helper()
+	db := openTestDBForSyncWithClips(t, []struct {
+		timelineID, timelineName, seqID, trackID, itemID, name, mediaPath, inPoint, start, duration string
+	}{
+		{"tl1", "Master", "seq1", "track1", "item-1", "a", filepath.Join(t.TempDir(), "a.mov"), "0", "0", "10"},
+	})
+	t.Cleanup(func() { _ = db.Close() })
+	return db
+}
