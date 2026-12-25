@@ -79,7 +79,7 @@ func TestMigrationRollsBackWhole(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.applyMigration(currentSchemaVersion, `ALTER TABLE queue_nodes ADD COLUMN scratch TEXT; THIS IS NOT SQL;`); err == nil {
+	if _, err := s.applyMigration(currentSchemaVersion, `ALTER TABLE queue_nodes ADD COLUMN scratch TEXT; THIS IS NOT SQL;`); err == nil {
 		t.Fatal("applyMigration of broken SQL succeeded")
 	}
 	var version int
