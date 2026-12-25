@@ -11,7 +11,8 @@ import (
 
 // blockingGate leaves the first prompt for block open until its context is
 // cancelled, then fails like a killed dialog. Every other prompt is
-// declined.
+// declined, even on a cancelled context: the gate may report a
+// cancellation as (false, nil).
 type blockingGate struct {
 	recordingGate
 	block string
@@ -60,10 +61,12 @@ func TestReconfigureReoffersCardWithInterruptedPrompt(t *testing.T) {
 		t.Fatal("card was never offered")
 	}
 
+	// The queued card is then asked twice: by the cancelled batch, which
+	// this gate answers (false, nil), and by the restarted detector.
 	if !r.Reconfigure(ing, []string{root, extra}, "") {
 		t.Fatal("Reconfigure was deferred; the gate should be free during a prompt")
 	}
-	if !waitFor(t, func() bool { return gate.count(open) == 2 && gate.count(queued) == 1 }) {
+	if !waitFor(t, func() bool { return gate.count(open) == 2 && gate.count(queued) == 2 }) {
 		t.Fatalf("interrupted cards not offered again (asked=%d/%d)", gate.count(open), gate.count(queued))
 	}
 	time.Sleep(50 * time.Millisecond)

@@ -94,11 +94,13 @@ func (r *Runner) triggerIngest(ctx context.Context, cardPath string, isDetection
 
 		if gate != nil {
 			proceed, err := gate.Confirm(ctx, cardPath, volumeName(cardPath))
+			// A detector restart killed the prompt, whether the gate
+			// reports that as an error or a decline: no answer.
+			if ctx.Err() != nil && (err != nil || !proceed) {
+				r.forgetDetected(cardPath)
+				return IngestSummary{CardPath: cardPath, Err: ctx.Err()}
+			}
 			if err != nil {
-				// A detector restart killed the prompt: no answer.
-				if ctx.Err() != nil {
-					r.forgetDetected(cardPath)
-				}
 				return IngestSummary{CardPath: cardPath, Err: err}
 			}
 			if !proceed {
