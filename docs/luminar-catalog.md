@@ -234,8 +234,9 @@ all skipped."
 the first file hashed in a pass may be larger. The tray keeps each file's digest between passes
 (`nodeindex.HashCache`, keyed on path, size and mtime), so later passes continue with the files not
 hashed yet, while `check-content` is still asked every pass. A larger-than-budget file whose hash
-outlasts the pass timeout fails that pass and is then left alone for 24 hours. Each pass logs how
-many files it left unresolved, by reason. This applies to Resolve sync too.
+outlasts the pass timeout fails that pass and is then left alone for 24 hours. Each pass logs the
+files it skipped (hash budget, too slow, unreadable, or a failed `check-content`), counted by reason.
+This applies to Resolve sync too.
 
 ## Why `?mode=ro`, never `?immutable=1`
 
