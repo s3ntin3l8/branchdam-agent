@@ -1287,3 +1287,47 @@ func TestChooseImportModeResponses(t *testing.T) {
 		}
 	}
 }
+
+func TestAgentRequestWithBoundsResponseSize(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		size    int
+		wantErr bool
+	}{
+		{"exactly the limit", maxAgentResponseBytes, false},
+		{"over the limit", maxAgentResponseBytes + 1, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			withTempAgentDir(t)
+			if _, err := sessiontoken.Generate(); err != nil {
+				t.Fatal(err)
+			}
+
+			// A JSON string of exactly tc.size bytes, quotes included.
+			body := `"` + strings.Repeat("a", tc.size-2) + `"`
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = io.WriteString(w, body)
+			}))
+			defer srv.Close()
+			withStatusServerAddr(t, strings.TrimPrefix(srv.URL, "http://"))
+
+			a := newTestApp(t)
+			got, err := a.agentRequestWith(a.client, http.MethodGet, "/api/status", nil)
+			if tc.wantErr {
+				if err == nil || !strings.Contains(err.Error(), "response is too large") {
+					t.Fatalf("err = %v, want a response-too-large error", err)
+				}
+				if got != nil {
+					t.Errorf("got %d bytes alongside the error, want none", len(got))
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("agentRequestWith: %v", err)
+			}
+			if len(got) != tc.size {
+				t.Errorf("got %d bytes, want %d", len(got), tc.size)
+			}
+		})
+	}
+}
