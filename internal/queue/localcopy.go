@@ -158,6 +158,24 @@ func (s *Store) setLocalCopyState(ctx context.Context, nodeUUID, to string, from
 	return n > 0, nil
 }
 
+// RequeueFailedArchiveCopy points a row whose archive copy is FAILED at a fresh
+// local copy and puts that step back to PENDING with no backoff. A deletion
+// noted for the old copy but not yet reported is forgotten. It reports
+// whether it applied: false means the step is no longer FAILED.
+func (s *Store) RequeueFailedArchiveCopy(ctx context.Context, nodeUUID, localPath string) (bool, error) {
+	res, err := s.db.ExecContext(ctx, `UPDATE queue_nodes SET local_path = ?, archive_copy_status = ?, archive_copy_attempts = 0, archive_copy_next_attempt_unix = 0,
+    local_copy_state = CASE WHEN local_copy_state = ? THEN '' ELSE local_copy_state END
+WHERE node_uuid = ? AND archive_copy_status = ?`, localPath, StatusPending, LocalCopyDeleted, nodeUUID, StatusFailed)
+	if err != nil {
+		return false, fmt.Errorf("queue: requeue archive copy for %s: %w", nodeUUID, err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("queue: requeue archive copy for %s: rows affected: %w", nodeUUID, err)
+	}
+	return n > 0, nil
+}
+
 // MarkLocalCopyAgentRemoved records that the agent is about to delete (or
 // has deleted) nodeUUID's local copy, so it is never reported as a user
 // deletion. Call it BEFORE removing the file: a crash in between then
