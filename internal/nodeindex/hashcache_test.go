@@ -171,15 +171,15 @@ func stallOn(t *testing.T, ctx context.Context, size int) {
 	}
 }
 
-// passOver runs one pass over paths, with the given timeout and the first delay
-// of it spent on other work, and reports which paths resolved.
-func passOver(t *testing.T, cache *HashCache, timeout, delay time.Duration, stallSize int, paths ...string) []bool {
+// passOver runs one pass over paths, with the given timeout after spent already
+// went on other work, and reports which paths resolved.
+func passOver(t *testing.T, cache *HashCache, timeout, spent time.Duration, stallSize int, paths ...string) []bool {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	stallOn(t, ctx, stallSize)
 	res := NewContentHashResolver(ctx, &fakeCheckerWithDefault{uuid: "node-live"}, WithHashCache(cache))
-	time.Sleep(delay)
+	res.start = res.start.Add(-spent) // backdated, so no test has to sleep
 	ok := make([]bool, len(paths))
 	for i, p := range paths {
 		// The error past the deadline is the caller's to handle.
@@ -195,7 +195,8 @@ func TestHashCacheParksAWithinBudgetFileThatOutlastsAPass(t *testing.T) {
 	cache := &HashCache{}
 
 	passOver(t, cache, 200*time.Millisecond, 0, 30, slow, after)
-	got := passOver(t, cache, time.Minute, 0, 30, slow, after)
+	// A short timeout: if the slow file were hashed again, it would stall here.
+	got := passOver(t, cache, 2*time.Second, 0, 30, slow, after)
 	if !slices.Equal(got, []bool{false, true}) {
 		t.Fatalf("second pass resolved = %v, want the slow file skipped and the next one resolved", got)
 	}
@@ -219,7 +220,7 @@ func TestHashCacheParksAFileWithAShortShareOnlyWhenCutOffTwice(t *testing.T) {
 	p := writeSized(t, t.TempDir(), "slow.mov", 30)
 	cache := &HashCache{}
 	// Other work takes most of the pass before the file is reached.
-	cutShort := func() { passOver(t, cache, 400*time.Millisecond, 300*time.Millisecond, 30, p) }
+	cutShort := func() { passOver(t, cache, 200*time.Millisecond, time.Minute, 30, p) }
 
 	cutShort()
 	if got := passOver(t, cache, time.Minute, 0, -1, p); !got[0] {
