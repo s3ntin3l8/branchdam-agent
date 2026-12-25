@@ -50,6 +50,37 @@ func TestIngestCardKeepsSidecarOfTrashedMaster(t *testing.T) {
 	noAgentTemps(t, localRoot)
 }
 
+// A sidecar of a trashed master that cannot be staged is reported as failed,
+// not as skipped, so the card is not taken for imported.
+func TestIngestCardReportsUnstageableSidecarOfTrashedMaster(t *testing.T) {
+	dir := t.TempDir()
+	card, localRoot := filepath.Join(dir, "card"), filepath.Join(dir, "local")
+	writeUploadCardFile(t, card, "IMG_0001.JPG", "master bytes", time.Time{})
+	writeUploadCardFile(t, card, "IMG_0001.xmp", "<xmp/>", time.Time{})
+	final := filepath.Join(localRoot, "2026", "IMG_0001.xmp")
+	// A non-empty directory at the sidecar's temp name cannot be cleared.
+	blocker := agentTempName(final)
+	if err := os.MkdirAll(filepath.Join(blocker, "keep"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	up := &recordingUploader{status: "DEDUPLICATED", lifecycle: "TRASHED"}
+	files := ingestOne(t, newUploadEngine(up, localRoot), card)
+	if len(files) != 2 || len(up.calls) != 1 {
+		t.Fatalf("files = %d uploads = %d, want 2 and 1 (the master only)", len(files), len(up.calls))
+	}
+	if sidecar := files[1]; sidecar.Err == nil || sidecar.Skipped || sidecar.LocalPath != "" {
+		t.Errorf("sidecar result = %+v, want a failure", sidecar)
+	}
+	if _, err := os.Lstat(final); !os.IsNotExist(err) {
+		t.Errorf("sidecar local copy: %v, want none", err)
+	}
+	if err := os.RemoveAll(blocker); err != nil {
+		t.Fatal(err)
+	}
+	noAgentTemps(t, localRoot)
+}
+
 // A sidecar deferred on a metered pass is closed as trashed_on_server with
 // its master when a re-insert learns the master is trashed.
 func TestIngestCardClosesQueuedSidecarOfTrashedMaster(t *testing.T) {
