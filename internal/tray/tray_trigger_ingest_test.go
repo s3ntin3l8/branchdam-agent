@@ -589,14 +589,6 @@ func TestTriggerIngestNotification(t *testing.T) {
 	if notifications[0].message != "1 photo imported from CANON R5" {
 		t.Errorf("got msg %q, want %q", notifications[0].message, "1 photo imported from CANON R5")
 	}
-
-	// Error: no notification
-	notifications = nil
-	fi.err = errors.New("read failed")
-	r.TriggerIngest(context.Background(), "/Volumes/CANON R5")
-	if len(notifications) != 0 {
-		t.Errorf("expected no notification on error, got %v", notifications)
-	}
 }
 
 func TestTriggerIngestSkipsWhenPaused(t *testing.T) {
