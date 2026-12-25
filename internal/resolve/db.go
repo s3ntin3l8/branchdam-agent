@@ -124,28 +124,29 @@ func parseURL(databaseURL string) (driver, dsn string, err error) {
 // TimelineClip values. query must select exactly 8 columns in the order
 // DefaultTimelineQuery documents: timeline_name, clip_name, media_file_path,
 // in_point, start_frame, duration, item_id, timeline_id.
-func (d *DB) TimelineClips(ctx context.Context, query string) ([]TimelineClip, error) {
+//
+// A row with an empty media_file_path is left out and counted in skipped. If
+// every row is empty the query fails, since that points to a schema mismatch.
+func (d *DB) TimelineClips(ctx context.Context, query string) (clips []TimelineClip, skipped int, err error) {
 	var rows *sql.Rows
-	var err error
 	if d.conn != nil {
 		rows, err = d.conn.QueryContext(ctx, query)
 	} else {
 		rows, err = d.db.QueryContext(ctx, query)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("resolve: run timeline query: %w", err)
+		return nil, 0, fmt.Errorf("resolve: run timeline query: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 
 	cols, err := rows.Columns()
 	if err != nil {
-		return nil, fmt.Errorf("resolve: read result columns: %w", err)
+		return nil, 0, fmt.Errorf("resolve: read result columns: %w", err)
 	}
 	if len(cols) != 8 {
-		return nil, fmt.Errorf("resolve: timeline query must select exactly 8 columns (timeline_name, clip_name, media_file_path, in_point, start_frame, duration, item_id, timeline_id), got %d: %v", len(cols), cols)
+		return nil, 0, fmt.Errorf("resolve: timeline query must select exactly 8 columns (timeline_name, clip_name, media_file_path, in_point, start_frame, duration, item_id, timeline_id), got %d: %v", len(cols), cols)
 	}
 
-	var out []TimelineClip
 	for rows.Next() {
 		var clip TimelineClip
 		if err := rows.Scan(
@@ -158,17 +159,21 @@ func (d *DB) TimelineClips(ctx context.Context, query string) ([]TimelineClip, e
 			&clip.ItemID,
 			&clip.TimelineID,
 		); err != nil {
-			return nil, fmt.Errorf("resolve: scan timeline row: %w", err)
+			return nil, 0, fmt.Errorf("resolve: scan timeline row: %w", err)
 		}
 		if clip.MediaFilePath == "" {
-			return nil, fmt.Errorf("resolve: timeline query returned empty media_file_path (item_id=%q) — likely a schema mismatch", clip.ItemID)
+			skipped++
+			continue
 		}
-		out = append(out, clip)
+		clips = append(clips, clip)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("resolve: iterate timeline rows: %w", err)
+		return nil, 0, fmt.Errorf("resolve: iterate timeline rows: %w", err)
 	}
-	return out, nil
+	if skipped > 0 && len(clips) == 0 {
+		return nil, 0, fmt.Errorf("resolve: timeline query returned an empty media_file_path in all %d rows — likely a schema mismatch", skipped)
+	}
+	return clips, skipped, nil
 }
 
 // CheckSchema verifies the Resolve 19 relationship-chain tables/columns

@@ -78,6 +78,7 @@ type Stats struct {
 	Emitted       int // edges actually posted (or, in a dry run, that would have been)
 	Unresolved    int // clips whose rewritten path had no node-index entry
 	NoRewrite     int // clips whose Windows path matched no PathRewrite rule
+	NoMediaPath   int // timeline items skipped because their media file path is empty
 	Errors        int // PostEdgeAttached calls that returned an error
 	VirtualNodes  int // virtual project nodes created
 	EdgesAttached int // PROJECT_SIDECAR edges emitted
@@ -266,12 +267,18 @@ func (s *Syncer) Sync(ctx context.Context) (Stats, error) {
 		}
 	}
 
-	clips, err := s.DB.TimelineClips(ctx, query)
+	clips, noMediaPath, err := s.DB.TimelineClips(ctx, query)
 	if err != nil {
 		return Stats{}, fmt.Errorf("resolve: read timeline clips: %w", err)
 	}
+	if noMediaPath > 0 {
+		s.logger().Info("resolve-sync: skipping timeline items with an empty media file path",
+			"count", noMediaPath)
+	}
 	if s.UseSnapshot {
-		return s.syncSnapshot(ctx, clips)
+		stats, err := s.syncSnapshot(ctx, clips)
+		stats.NoMediaPath = noMediaPath
+		return stats, err
 	}
 
 	// Deduplicate repeated uses within one timeline, but retain a membership
@@ -309,7 +316,7 @@ func (s *Syncer) Sync(ctx context.Context) (Stats, error) {
 		}
 	}
 
-	var stats Stats
+	stats := Stats{NoMediaPath: noMediaPath}
 	stats.ClipsFound = len(uniquePaths)
 
 	virtualRoot := s.VirtualRoot
