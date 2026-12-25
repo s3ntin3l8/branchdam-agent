@@ -84,7 +84,7 @@ func TestTriggerIngestFailureNotification(t *testing.T) {
 func TestTriggerIngestOfflineFailureNotification(t *testing.T) {
 	fi := &fakeIngester{offlineErr: errors.New("read error")}
 	r := NewRunner(fi, nil, "")
-	r.SetArchiveProber(func(context.Context, string) bool { return false })
+	r.SetArchiveProber(func(context.Context, string) (bool, ingest.HoldReason) { return false, "" })
 	r.SetQueueDeps(&fakeQueueReader{}, nil, nil)
 	r.watchDirs = []string{"/Volumes"}
 	var notes []string

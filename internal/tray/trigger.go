@@ -160,7 +160,10 @@ func (r *Runner) triggerIngest(ctx context.Context, cardPath string, isDetection
 	}
 
 	summary := IngestSummary{CardPath: cardPath, InPlace: inPlace}
-	reachable := prober == nil || prober(ctx, archiveRoot)
+	reachable, probeHold := true, ingest.HoldReason("")
+	if prober != nil {
+		reachable, probeHold = prober(ctx, archiveRoot)
+	}
 	if !reachable && !uploadMode && !hasQueue {
 		summary.StartedAt = time.Now()
 		summary.Elapsed = 0
@@ -235,8 +238,11 @@ func (r *Runner) triggerIngest(ctx context.Context, cardPath string, isDetection
 		if !reachable {
 			// Upload mode with the server unreachable: hold every upload
 			// back from the start rather than let each one time out.
-			slog.Info("tray: server unreachable, ingesting with uploads queued", "path", agentlog.Sanitize(cardPath))
-			cardCtx = ingest.WithUploadHold(ingestCtx, ingest.HoldUnreachable)
+			if probeHold == "" {
+				probeHold = ingest.HoldUnreachable
+			}
+			slog.Info("tray: server unusable, ingesting with uploads queued", "reason", string(probeHold), "path", agentlog.Sanitize(cardPath))
+			cardCtx = ingest.WithUploadHold(ingestCtx, probeHold)
 		}
 		result, err := ingester.IngestCard(cardCtx, cardPath)
 		summary.Elapsed = time.Since(summary.StartedAt)
@@ -261,6 +267,8 @@ func (r *Runner) triggerIngest(ctx context.Context, cardPath string, isDetection
 				switch f.HoldReason {
 				case ingest.HoldUnreachable:
 					summary.QueuedUnreachable++
+				case ingest.HoldRedirected:
+					summary.QueuedRedirected++
 				case ingest.HoldStorageFull:
 					summary.QueuedStorageFull++
 					summary.StorageFull = true
@@ -270,6 +278,8 @@ func (r *Runner) triggerIngest(ctx context.Context, cardPath string, isDetection
 				switch f.HoldReason {
 				case ingest.HoldUnreachable:
 					summary.DeferredUnreachable++
+				case ingest.HoldRedirected:
+					summary.DeferredRedirected++
 				case ingest.HoldStorageFull:
 					summary.DeferredStorageFull++
 					summary.StorageFull = true
@@ -419,10 +429,13 @@ func queuedClause(s IngestSummary) string {
 	if n := s.QueuedUnreachable; n > 0 {
 		parts = append(parts, fmt.Sprintf("%d queued — server unreachable, uploads automatically", n))
 	}
+	if n := s.QueuedRedirected; n > 0 {
+		parts = append(parts, fmt.Sprintf("%d queued — server redirects, correct server.baseUrl to upload", n))
+	}
 	if n := s.QueuedStorageFull; n > 0 {
 		parts = append(parts, fmt.Sprintf("%d queued — server storage full, uploads automatically once there is room", n))
 	}
-	if n := s.Queued - s.QueuedUnreachable - s.QueuedStorageFull; n > 0 {
+	if n := s.Queued - s.QueuedUnreachable - s.QueuedRedirected - s.QueuedStorageFull; n > 0 {
 		parts = append(parts, fmt.Sprintf("%d queued for upload on an unmetered connection", n))
 	}
 	return strings.Join(parts, ", ")
@@ -438,10 +451,13 @@ func deferredNotice(s IngestSummary, volName string) string {
 	if n := s.DeferredUnreachable; n > 0 {
 		parts = append(parts, fmt.Sprintf("%d file(s) from %s could not be uploaded (server unreachable)", n, volName))
 	}
+	if n := s.DeferredRedirected; n > 0 {
+		parts = append(parts, fmt.Sprintf("%d file(s) from %s could not be uploaded (server redirects -- correct server.baseUrl)", n, volName))
+	}
 	if n := s.DeferredStorageFull; n > 0 {
 		parts = append(parts, fmt.Sprintf("%d file(s) from %s could not be uploaded (server storage full)", n, volName))
 	}
-	if n := s.Deferred - s.DeferredUnreachable - s.DeferredStorageFull; n > 0 {
+	if n := s.Deferred - s.DeferredUnreachable - s.DeferredRedirected - s.DeferredStorageFull; n > 0 {
 		parts = append(parts, fmt.Sprintf("%d file(s) from %s are waiting for an unmetered connection", n, volName))
 	}
 	return strings.Join(parts, "; ") + " -- card not ejected; re-insert it to finish"
@@ -456,8 +472,12 @@ func inPlaceDeferredNotice(s IngestSummary, volName string) string {
 	switch {
 	case s.DeferredUnreachable == s.Deferred:
 		why = "the server being unreachable"
+	case s.DeferredRedirected == s.Deferred:
+		why = "a server redirect (correct server.baseUrl)"
 	case s.DeferredStorageFull == s.Deferred:
 		why = "the server being full"
+	case s.DeferredRedirected > 0:
+		why = "the connection or a server redirect (correct server.baseUrl)"
 	case s.DeferredUnreachable+s.DeferredStorageFull > 0:
 		why = "the connection or the server"
 	}
@@ -688,7 +708,7 @@ func (r *Runner) TriggerServerProbe(ctx context.Context) (result ProbeResult, ra
 	}()
 
 	version, err := probe.Probe(ctx)
-	result = ProbeResult{At: time.Now(), Version: version, Err: err, OK: err == nil}
+	result = ProbeResult{At: time.Now(), Version: version, Err: err, OK: err == nil, Redirected: errors.Is(err, ErrProbeRedirected)}
 
 	r.mu.Lock()
 	r.lastProbe = &result

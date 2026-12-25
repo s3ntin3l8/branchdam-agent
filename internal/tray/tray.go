@@ -94,6 +94,11 @@ type IngestSummary struct {
 	// rest of each count is metered.
 	QueuedUnreachable   int `json:"queuedUnreachable"`
 	DeferredUnreachable int `json:"deferredUnreachable"`
+	// QueuedRedirected and DeferredRedirected are the parts held back
+	// because the server answered with a redirect (ingest.HoldRedirected):
+	// nothing goes until server.baseUrl is corrected.
+	QueuedRedirected   int `json:"queuedRedirected,omitempty"`
+	DeferredRedirected int `json:"deferredRedirected,omitempty"`
 	// QueuedStorageFull and DeferredStorageFull are the parts of Queued
 	// and Deferred held back because the server answered 507
 	// STORAGE_FULL (ingest.HoldStorageFull); StorageFull is set when any
@@ -144,6 +149,9 @@ func groupThousands(n int) string {
 // ingestHeldReason is the parenthetical in a held-file count.
 func ingestHeldReason(s IngestSummary) string {
 	switch {
+	case s.DeferredRedirected > 0:
+		// Named even in a mix: it is the one the operator has to act on.
+		return "server redirects, correct server.baseUrl"
 	case s.Deferred > 0 && s.DeferredUnreachable == s.Deferred:
 		return "server unreachable"
 	case s.Deferred > 0 && s.DeferredStorageFull == s.Deferred:
@@ -765,7 +773,7 @@ type Runner struct {
 	archiveRoot string
 	// archiveProber is the probe function called by TriggerIngest to verify
 	// reachability before attempting an online dual-write ingest pass.
-	archiveProber func(ctx context.Context, archiveRoot string) bool
+	archiveProber ArchiveProber
 	// uploadMode is ingest.uploadStream: a failed probe then runs
 	// IngestCard with an unreachable hold (every upload queued), never
 	// IngestCardOffline.
@@ -1371,12 +1379,17 @@ type pendingReconfig struct {
 	modes      *ArchiveModes
 }
 
+// ArchiveProber reports whether the archive destination is reachable. When
+// it is not, hold is why: upload mode queues the card under it, and "" reads
+// as ingest.HoldUnreachable.
+type ArchiveProber func(ctx context.Context, archiveRoot string) (reachable bool, hold ingest.HoldReason)
+
 // ArchiveModes is the runner's archive-mode flags (SetArchiveRoot,
 // SetArchiveProber, SetUploadMode, SetOfflineFallback) as one value, so a
 // reconfiguration can carry them with its engine and apply both together.
 type ArchiveModes struct {
 	Root            string
-	Prober          func(ctx context.Context, archiveRoot string) bool
+	Prober          ArchiveProber
 	UploadMode      bool
 	OfflineFallback bool
 }

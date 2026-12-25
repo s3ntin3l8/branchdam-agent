@@ -716,7 +716,7 @@ func runTrayCmd(args []string) int {
 	defer runner.CloseIngester()
 	runner.SetConfigIncomplete(configIncomplete, missingFields)
 	runner.SetArchiveRoot(cfg.Ingest.ArchiveRoot)
-	runner.SetArchiveProber(func(pctx context.Context, root string) bool {
+	runner.SetArchiveProber(func(pctx context.Context, root string) (bool, ingest.HoldReason) {
 		return probeArchive(pctx, root, client, cfg.Ingest.EffectiveUploadStream())
 	})
 	runner.SetUploadMode(cfg.Ingest.EffectiveUploadStream())
@@ -1435,16 +1435,16 @@ func wireResolveSyncCallback(runtimePath string) func(entries []tray.SyncMembers
 // probeArchive tests whether the archive destination is reachable before an
 // online ingest pass is attempted. If uploadStream is true, it calls the
 // authenticated branchDAM hello endpoint within a 2-second timeout and
-// reports unreachable on no answer or a 5xx (a 4xx refusal is reachable);
-// otherwise,
-// it verifies that archiveRoot can be stat'd within 2 seconds.
-func probeArchive(ctx context.Context, archiveRoot string, client *branchdam.Client, uploadStream bool) bool {
+// reports unreachable on no answer or a 5xx (a 4xx refusal is reachable),
+// and on a redirect, with ingest.HoldRedirected as the reason. Otherwise it
+// verifies that archiveRoot can be stat'd within 2 seconds.
+func probeArchive(ctx context.Context, archiveRoot string, client *branchdam.Client, uploadStream bool) (bool, ingest.HoldReason) {
 	probeCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 
 	if uploadStream {
 		if client == nil {
-			return false
+			return false, ""
 		}
 		_, err := client.Hello(probeCtx)
 		// A server that answers with a 4xx refusal (a revoked key, 403) is
@@ -1452,12 +1452,16 @@ func probeArchive(ctx context.Context, archiveRoot string, client *branchdam.Cli
 		// refusal, rather than every upload of the card being queued as
 		// "server unreachable" (ingest.HoldUnreachable) and retried by the
 		// drain forever. No answer, or a 5xx, is unreachable.
+		var redirect *branchdam.RedirectError
+		if errors.As(err, &redirect) {
+			return false, ingest.HoldRedirected
+		}
 		var httpErr *branchdam.HTTPError
-		return err == nil || (errors.As(err, &httpErr) && httpErr.StatusCode >= 400 && httpErr.StatusCode < 500)
+		return err == nil || (errors.As(err, &httpErr) && httpErr.StatusCode >= 400 && httpErr.StatusCode < 500), ""
 	}
 
 	if archiveRoot == "" {
-		return false
+		return false, ""
 	}
 
 	statCh := make(chan error, 1)
@@ -1468,8 +1472,8 @@ func probeArchive(ctx context.Context, archiveRoot string, client *branchdam.Cli
 
 	select {
 	case <-probeCtx.Done():
-		return false
+		return false, ""
 	case err := <-statCh:
-		return err == nil
+		return err == nil, ""
 	}
 }

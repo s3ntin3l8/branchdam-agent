@@ -65,8 +65,8 @@ func TestTriggerIngestOfflineFallbackWhenArchiveUnreachable(t *testing.T) {
 	}
 	r := NewRunner(fi, []string{"/media/card"}, "/scratch")
 	r.SetArchiveRoot("/nas/archive")
-	r.SetArchiveProber(func(ctx context.Context, archiveRoot string) bool {
-		return false // simulate NAS unreachable
+	r.SetArchiveProber(func(ctx context.Context, archiveRoot string) (bool, ingest.HoldReason) {
+		return false, "" // simulate NAS unreachable
 	})
 	qr := &fakeQueueReader{counts: QueueCounts{AwaitingUpload: 2}}
 	r.SetQueueDeps(qr, nil, nil)
@@ -102,8 +102,8 @@ func TestTriggerIngestOfflineFallbackUnconfiguredShowsError(t *testing.T) {
 	fi := &fakeIngester{}
 	r := NewRunner(fi, []string{"/media/card"}, "/scratch")
 	r.SetArchiveRoot("/nas/archive")
-	r.SetArchiveProber(func(ctx context.Context, archiveRoot string) bool {
-		return false // simulate NAS unreachable
+	r.SetArchiveProber(func(ctx context.Context, archiveRoot string) (bool, ingest.HoldReason) {
+		return false, "" // simulate NAS unreachable
 	})
 	// Queue is NOT configured (SetQueueDeps not called)
 
@@ -141,7 +141,7 @@ func TestTriggerIngestNoWaitGateHeldNotifiesOnce(t *testing.T) {
 	r := NewRunner(&fakeIngester{}, []string{"/media/card"}, "/scratch")
 	r.SetArchiveRoot("/nas/archive")
 	probed := false
-	r.SetArchiveProber(func(context.Context, string) bool { probed = true; return false })
+	r.SetArchiveProber(func(context.Context, string) (bool, ingest.HoldReason) { probed = true; return false, "" })
 	var msgs []string
 	r.SetErrorNotifier(func(_, message string) { msgs = append(msgs, message) })
 	release, ok := r.TryLockIdle()
@@ -172,8 +172,8 @@ func TestTriggerIngestProberTrueRunsOnline(t *testing.T) {
 	}
 	r := NewRunner(fi, []string{"/media/card"}, "/scratch")
 	r.SetArchiveRoot("/nas/archive")
-	r.SetArchiveProber(func(ctx context.Context, archiveRoot string) bool {
-		return true // simulate NAS reachable
+	r.SetArchiveProber(func(ctx context.Context, archiveRoot string) (bool, ingest.HoldReason) {
+		return true, "" // simulate NAS reachable
 	})
 	qr := &fakeQueueReader{counts: QueueCounts{AwaitingUpload: 1}}
 	r.SetQueueDeps(qr, nil, nil)
@@ -201,8 +201,8 @@ func TestTriggerIngestProberTrueButIngestFails(t *testing.T) {
 	fi := &fakeIngester{err: wantErr}
 	r := NewRunner(fi, []string{"/media/card"}, "/scratch")
 	r.SetArchiveRoot("/nas/archive")
-	r.SetArchiveProber(func(ctx context.Context, archiveRoot string) bool {
-		return true
+	r.SetArchiveProber(func(ctx context.Context, archiveRoot string) (bool, ingest.HoldReason) {
+		return true, ""
 	})
 	r.SetQueueDeps(&fakeQueueReader{}, nil, nil)
 
@@ -239,7 +239,7 @@ func TestTriggerIngestOfflineSummary(t *testing.T) {
 		},
 	}
 	r := NewRunner(fi, []string{"/media/card"}, "/scratch")
-	r.SetArchiveProber(func(context.Context, string) bool { return false })
+	r.SetArchiveProber(func(context.Context, string) (bool, ingest.HoldReason) { return false, "" })
 	r.SetQueueDeps(&fakeQueueReader{}, nil, nil)
 
 	summary := r.TriggerIngest(context.Background(), "/media/card")
@@ -277,7 +277,7 @@ func TestTriggerIngestOfflineFallbackUsesOfflineNotification(t *testing.T) {
 		},
 	}
 	r := NewRunner(fi, []string{"/media/card"}, "/scratch")
-	r.SetArchiveProber(func(context.Context, string) bool { return false })
+	r.SetArchiveProber(func(context.Context, string) (bool, ingest.HoldReason) { return false, "" })
 	r.SetQueueDeps(&fakeQueueReader{}, nil, nil)
 	var notification string
 	r.SetNotifier(func(_, message string) {
@@ -327,10 +327,10 @@ func TestTriggerIngestProbeRunsUnderGate(t *testing.T) {
 	started := make(chan struct{})
 	releaseProbe := make(chan struct{})
 	r := NewRunner(&fakeIngester{}, nil, "")
-	r.SetArchiveProber(func(context.Context, string) bool {
+	r.SetArchiveProber(func(context.Context, string) (bool, ingest.HoldReason) {
 		close(started)
 		<-releaseProbe
-		return true
+		return true, ""
 	})
 
 	done := make(chan IngestSummary, 1)

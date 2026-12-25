@@ -557,6 +557,9 @@ type ingestActionResult struct {
 	// QueuedUnreachable / DeferredUnreachable: see IngestSummary.
 	QueuedUnreachable   int `json:"queuedUnreachable"`
 	DeferredUnreachable int `json:"deferredUnreachable"`
+	// QueuedRedirected / DeferredRedirected: see IngestSummary.
+	QueuedRedirected   int `json:"queuedRedirected,omitempty"`
+	DeferredRedirected int `json:"deferredRedirected,omitempty"`
 	// QueuedStorageFull / DeferredStorageFull / StorageFull: see
 	// IngestSummary.
 	QueuedStorageFull   int    `json:"queuedStorageFull,omitempty"`
@@ -580,6 +583,8 @@ func newIngestActionResult(sum IngestSummary) ingestActionResult {
 		Queued:              sum.Queued,
 		QueuedUnreachable:   sum.QueuedUnreachable,
 		DeferredUnreachable: sum.DeferredUnreachable,
+		QueuedRedirected:    sum.QueuedRedirected,
+		DeferredRedirected:  sum.DeferredRedirected,
 		QueuedStorageFull:   sum.QueuedStorageFull,
 		DeferredStorageFull: sum.DeferredStorageFull,
 		StorageFull:         sum.StorageFull,

@@ -4,15 +4,17 @@ import (
 	"context"
 	"testing"
 	"time"
+
+	"github.com/s3ntin3l8/branchdam-agent/internal/ingest"
 )
 
 // modesNAS is fixed NAS-mode flags (archive root set, no upload mode, no
 // offline fallback) with the caller's archive prober.
-func modesNAS(prober func(context.Context, string) bool) ArchiveModes {
+func modesNAS(prober ArchiveProber) ArchiveModes {
 	return ArchiveModes{Root: "/nas", Prober: prober, UploadMode: false, OfflineFallback: false}
 }
 
-func modesUpload(prober func(context.Context, string) bool) ArchiveModes {
+func modesUpload(prober ArchiveProber) ArchiveModes {
 	return ArchiveModes{Root: "", Prober: prober, UploadMode: true, OfflineFallback: true}
 }
 
@@ -28,12 +30,12 @@ func applyModesNow(r *Runner, m ArchiveModes) {
 // engine in upload mode, never the old engine with new flags (or the
 // reverse).
 func TestReconfigureWithModesAppliesFlagsAndEngineTogether(t *testing.T) {
-	unreachable := func(context.Context, string) bool { return false }
+	unreachable := func(context.Context, string) (bool, ingest.HoldReason) { return false, "" }
 	started := make(chan struct{})
 	release := make(chan struct{})
 	old := &blockingIngester{started: started, release: release}
 	r := NewRunner(old, []string{"/card"}, "")
-	applyModesNow(r, modesNAS(func(context.Context, string) bool { return true }))
+	applyModesNow(r, modesNAS(func(context.Context, string) (bool, ingest.HoldReason) { return true, "" }))
 
 	done := make(chan struct{})
 	go func() {
@@ -80,10 +82,10 @@ func TestModeSaveDuringProbeKeepsOneConfig(t *testing.T) {
 	releaseProbe := make(chan struct{})
 	old := &fakeIngester{}
 	r := NewRunner(old, []string{"/card"}, "")
-	applyModesNow(r, modesNAS(func(context.Context, string) bool {
+	applyModesNow(r, modesNAS(func(context.Context, string) (bool, ingest.HoldReason) {
 		close(probing)
 		<-releaseProbe
-		return true
+		return true, ""
 	}))
 
 	done := make(chan IngestSummary)
@@ -91,7 +93,7 @@ func TestModeSaveDuringProbeKeepsOneConfig(t *testing.T) {
 	<-probing
 
 	newEngine := &fakeIngester{}
-	if r.ReconfigureWithModes(newEngine, []string{"/card"}, "", modesUpload(func(context.Context, string) bool { return true })) {
+	if r.ReconfigureWithModes(newEngine, []string{"/card"}, "", modesUpload(func(context.Context, string) (bool, ingest.HoldReason) { return true, "" })) {
 		t.Fatal("engine swapped while the probe held the gate")
 	}
 	close(releaseProbe)
@@ -124,7 +126,7 @@ func TestNewerPendingModesSupersedeOlderWhole(t *testing.T) {
 	release := make(chan struct{})
 	old := &blockingIngester{started: started, release: release}
 	r := NewRunner(old, []string{"/card"}, "")
-	applyModesNow(r, modesNAS(func(context.Context, string) bool { return true }))
+	applyModesNow(r, modesNAS(func(context.Context, string) (bool, ingest.HoldReason) { return true, "" }))
 
 	done := make(chan struct{})
 	go func() {
@@ -135,11 +137,11 @@ func TestNewerPendingModesSupersedeOlderWhole(t *testing.T) {
 
 	engineA := &fakeIngester{}
 	engineB := &fakeIngester{}
-	unreachable := func(context.Context, string) bool { return false }
+	unreachable := func(context.Context, string) (bool, ingest.HoldReason) { return false, "" }
 	// A is upload mode with an unreachable server: its flags would send the
 	// ingest down the offline path.
 	r.ReconfigureWithModes(engineA, []string{"/card"}, "", modesUpload(unreachable))
-	r.ReconfigureWithModes(engineB, []string{"/card"}, "", modesNAS(func(context.Context, string) bool { return true }))
+	r.ReconfigureWithModes(engineB, []string{"/card"}, "", modesNAS(func(context.Context, string) (bool, ingest.HoldReason) { return true, "" }))
 
 	close(release)
 	<-done

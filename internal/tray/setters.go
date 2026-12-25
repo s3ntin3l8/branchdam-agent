@@ -1,7 +1,6 @@
 package tray
 
 import (
-	"context"
 	"time"
 
 	"github.com/s3ntin3l8/branchdam-agent/internal/eject"
@@ -66,7 +65,7 @@ func (r *Runner) SetArchiveRoot(root string) {
 
 // SetArchiveProber sets a custom reachability prober called before IngestCard.
 // If nil, no probe is performed and IngestCard is called directly.
-func (r *Runner) SetArchiveProber(prober func(ctx context.Context, archiveRoot string) bool) {
+func (r *Runner) SetArchiveProber(prober ArchiveProber) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.archiveProber = prober
@@ -74,7 +73,8 @@ func (r *Runner) SetArchiveProber(prober func(ctx context.Context, archiveRoot s
 
 // SetUploadMode records whether ingest.uploadStream is on. In upload mode
 // a failed archive probe means the server is unreachable: TriggerIngest
-// then runs IngestCard under ingest.WithUploadHold(HoldUnreachable), so the
+// then runs IngestCard under ingest.WithUploadHold with the prober's reason
+// (HoldUnreachable or HoldRedirected), so the
 // card is read once into verified local copies whose uploads are queued,
 // and IngestCardOffline is never called.
 func (r *Runner) SetUploadMode(on bool) {

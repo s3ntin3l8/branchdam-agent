@@ -231,7 +231,7 @@ func TestDirectUploadQueueOutageIngestsWithUploadHold(t *testing.T) {
 	ing := &holdRecordingIngester{}
 	runner := tray.NewRunner(ing, nil, cfg.Ingest.LocalEditRoot)
 	runner.SetConfigIncomplete(false, nil)
-	runner.SetArchiveProber(func(context.Context, string) bool { return false })
+	runner.SetArchiveProber(func(context.Context, string) (bool, ingest.HoldReason) { return false, "" })
 	runner.SetUploadMode(cfg.Ingest.EffectiveUploadStream())
 	runner.SetOfflineFallback(offlineFallback(cfg))
 

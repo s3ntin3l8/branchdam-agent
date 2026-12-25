@@ -470,6 +470,11 @@ uploads automatically"). Two ways in:
   `ErrUploadHashMismatch` (and the server's 400 `CHECKSUM_MISMATCH`), every fatal classification,
   401/403, 429, and other 4xx and 5xx statuses.
 
+A redirect (`branchdam.RedirectError`) is held the same way, from either entry, under its own
+reason, `ingest.HoldRedirected`: the file, the summaries and the tray tooltip say the server
+redirects and `server.baseUrl` needs correcting. It is never waited out; queued rows stay pending
+and are sent once the URL is corrected.
+
 Sidecars follow their master exactly as for a metered deferral: a sidecar of a held master is held
 too, and its row links to the master's (`MasterNodeUUID`). Queued files are success -- the summary
 is OK and the card may be ejected. The window's last-ingest summary and the tray notification show

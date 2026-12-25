@@ -24,6 +24,11 @@ const (
 	// (branchdam.IsTransportError) used up the pass's retry budget, which
 	// latches the rest of the pass. Cancel or pause during a wait does not.
 	HoldUnreachable HoldReason = "unreachable"
+	// HoldRedirected: the server answered with a redirect
+	// (*branchdam.RedirectError), at the tray's card-insert probe or on an
+	// upload, which latches the rest of the pass. Waiting does not clear
+	// it: the queued uploads go once server.baseUrl is corrected.
+	HoldRedirected HoldReason = "redirected"
 	// HoldStorageFull: the server answered an upload with 507 STORAGE_FULL.
 	// The verified local copy is kept and queued without counting a retry,
 	// and the pass latches so the rest of the card is held at once.
@@ -40,6 +45,9 @@ func deferredReason(r HoldReason) string {
 	if r == HoldUnreachable {
 		return "upload skipped: server unreachable -- re-insert card to retry"
 	}
+	if r == HoldRedirected {
+		return "upload skipped: server redirects -- correct server.baseUrl, then re-insert card to retry"
+	}
 	return "upload skipped on metered connection -- re-insert card to retry"
 }
 
@@ -52,6 +60,9 @@ func queuedReason(r HoldReason) string {
 	if r == HoldUnreachable {
 		return "server unreachable -- queued, uploads automatically"
 	}
+	if r == HoldRedirected {
+		return "server redirects -- queued, correct server.baseUrl to upload"
+	}
 	return "metered connection -- queued, uploads automatically on an unmetered connection"
 }
 
@@ -59,7 +70,7 @@ type uploadHoldKey struct{}
 
 // WithUploadHold returns a ctx under which an upload-mode IngestCard holds
 // every upload back for reason, as the metered gate does: the tray passes
-// HoldUnreachable when its server probe failed at card insert, so the card
+// HoldUnreachable, or HoldRedirected, when its server probe failed at card insert, so the card
 // is read once into verified local copies that are queued instead of each
 // upload waiting for a timeout. It has no effect outside upload mode.
 func WithUploadHold(ctx context.Context, reason HoldReason) context.Context {
@@ -113,6 +124,10 @@ func heldAfterUploadError(err error) bool {
 func holdReasonAfterUploadError(err error) HoldReason {
 	if branchdam.IsStorageFull(err) {
 		return HoldStorageFull
+	}
+	var redirect *branchdam.RedirectError
+	if errors.As(err, &redirect) {
+		return HoldRedirected
 	}
 	return HoldUnreachable
 }
