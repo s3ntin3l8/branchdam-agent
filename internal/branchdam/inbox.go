@@ -85,10 +85,19 @@ func (c *Client) UploadInbox(ctx context.Context, body io.Reader, opts InboxUplo
 	if err := json.Unmarshal(respBody, &out); err != nil {
 		return nil, fmt.Errorf("branchdam: decode inbox upload response: %w", err)
 	}
-	// As in Upload: DEDUPLICATED may report another hash.
-	if !strings.EqualFold(out.Status, "DEDUPLICATED") && opts.Blake3Hash != "" && out.Blake3Hash != "" && !strings.EqualFold(out.Blake3Hash, opts.Blake3Hash) {
+	// As in Upload: a 2xx body naming no item state is not an inbox answer, and
+	// the file must not be remembered as sent.
+	if out.State == "" {
+		return nil, fmt.Errorf("branchdam: inbox upload: HTTP %d response has no state", status)
+	}
+	// DEDUPLICATED may report another hash.
+	if !strings.EqualFold(out.Status, "DEDUPLICATED") && opts.Blake3Hash != "" && !strings.EqualFold(out.Blake3Hash, opts.Blake3Hash) {
+		reported := out.Blake3Hash
+		if reported == "" {
+			reported = "no hash"
+		}
 		return nil, fmt.Errorf("%w: sent %s, server reports %s for inbox item %d",
-			ErrUploadHashMismatch, opts.Blake3Hash, out.Blake3Hash, out.ItemID)
+			ErrUploadHashMismatch, opts.Blake3Hash, reported, out.ItemID)
 	}
 	return &out, nil
 }

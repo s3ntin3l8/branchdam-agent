@@ -65,7 +65,7 @@ func (f *fakeServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		f.uploads = append(f.uploads, r.Header.Get("X-Filename")+"="+string(body))
 		w.WriteHeader(http.StatusCreated)
-		_, _ = io.WriteString(w, `{"status":"RECEIVED","itemId":1,"state":"WAITING"}`)
+		_, _ = io.WriteString(w, `{"status":"RECEIVED","itemId":1,"state":"WAITING","blake3Hash":"`+r.Header.Get("X-Blake3-Hash")+`"}`)
 	default:
 		_, _ = io.WriteString(w, `{"items":[{"itemId":2,"fileName":"held.jpg","state":"HELD","reason":"no_match"},{"itemId":3,"fileName":"ok.jpg","state":"FILED"}]}`)
 	}

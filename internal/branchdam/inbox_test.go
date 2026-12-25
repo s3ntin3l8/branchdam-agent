@@ -15,13 +15,30 @@ func TestUploadInboxHashMismatch(t *testing.T) {
 	for status, wantErr := range map[string]bool{"RECEIVED": true, "DEDUPLICATED": false} {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(http.StatusCreated)
-			_, _ = w.Write([]byte(`{"status":"` + status + `","blake3Hash":"bbbb"}`))
+			_, _ = w.Write([]byte(`{"status":"` + status + `","state":"WAITING","blake3Hash":"bbbb"}`))
 		}))
 		_, err := New(srv.URL, "0123456789012345678901234567890123456789").UploadInbox(
 			context.Background(), bytes.NewReader([]byte("x")),
 			InboxUploadOptions{Filename: "a.jpg", MtimeUnix: 1, Blake3Hash: "aaaa", SizeBytes: 1})
 		if errors.Is(err, ErrUploadHashMismatch) != wantErr {
 			t.Errorf("%s: err = %v, want mismatch=%v", status, err, wantErr)
+		}
+		srv.Close()
+	}
+}
+
+// TestUploadInboxRequiresStateAndHash: a 2xx JSON body that is not an inbox
+// answer (a proxy's, say) is an error, so the file is sent again.
+func TestUploadInboxRequiresStateAndHash(t *testing.T) {
+	for _, body := range []string{`{}`, `{"status":"RECEIVED","state":"WAITING"}`} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte(body))
+		}))
+		_, err := New(srv.URL, "0123456789012345678901234567890123456789").UploadInbox(
+			context.Background(), bytes.NewReader([]byte("x")),
+			InboxUploadOptions{Filename: "a.jpg", MtimeUnix: 1, Blake3Hash: "aaaa", SizeBytes: 1})
+		if err == nil {
+			t.Errorf("%s: accepted", body)
 		}
 		srv.Close()
 	}
