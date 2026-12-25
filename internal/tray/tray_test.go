@@ -214,7 +214,7 @@ func usageKeys(m map[string]json.RawMessage) []string {
 func detectorRunningIntervalFor(r *Runner) (time.Duration, chan struct{}) {
 	r.detectorMu.Lock()
 	defer r.detectorMu.Unlock()
-	return r.detectorRunningInterval, r.detectorDone
+	return r.detectorLive.interval, r.detectorDone
 }
 
 // ctxBlockingIngester blocks its first IngestCard until release closes or
@@ -249,7 +249,7 @@ func (b *ctxBlockingIngester) IngestCardOffline(_ context.Context, _ string) (in
 func detectorRunningRequireDCIMFor(r *Runner) (bool, chan struct{}) {
 	r.detectorMu.Lock()
 	defer r.detectorMu.Unlock()
-	return r.detectorRunningRequireDCIM, r.detectorDone
+	return r.detectorLive.requireDCIM, r.detectorDone
 }
 
 // closeCountingIngester counts IngestCard and Close calls.
