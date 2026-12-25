@@ -6,8 +6,10 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/s3ntin3l8/branchdam-agent/internal/branchdam"
 )
@@ -29,12 +31,22 @@ func TestLogSkipsReportsEachReasonOnce(t *testing.T) {
 	asked := writeSized(t, dir, "b.mov", 60)
 	over1 := writeSized(t, dir, "c.mov", 60)
 	over2 := writeSized(t, dir, "d.mov", 60)
+	tooSlow := writeSized(t, dir, "e.mov", 200)
+
+	// An earlier pass left this one alone: it outlasted the deadline.
+	info, err := os.Lstat(tooSlow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cache := &HashCache{}
+	cache.put(contentCacheKey{path: tooSlow, size: info.Size(), mtimeUnix: info.ModTime().UnixNano()},
+		hashEntry{retryAfter: time.Now().Add(time.Hour)})
 
 	orig := fullHash
 	t.Cleanup(func() { fullHash = orig })
 	fullHash = func(io.Reader) (string, error) { return "", errors.New("bad sector") }
 
-	res := NewContentHashResolver(context.Background(), errChecker{}, WithHashBudget(100))
+	res := NewContentHashResolver(context.Background(), errChecker{}, WithHashBudget(100), WithHashCache(cache))
 	resolve := func(p string) {
 		t.Helper()
 		if _, ok, err := res.Resolve(p); err != nil || ok {
@@ -47,6 +59,7 @@ func TestLogSkipsReportsEachReasonOnce(t *testing.T) {
 	resolve(over2)
 	resolve(over1)
 	resolve(over1) // a repeated path is counted once
+	resolve(tooSlow)
 
 	logs.Reset()
 	res.LogSkips()
@@ -69,6 +82,7 @@ func TestLogSkipsReportsEachReasonOnce(t *testing.T) {
 		{skipUnreadable, 1, unreadable},
 		{skipCheckFailed, 1, asked},
 		{skipBudget, 2, over1},
+		{skipTooSlow, 1, tooSlow},
 	}
 	if len(lines) != len(want) {
 		t.Fatalf("log lines = %d, want %d:\n%s", len(lines), len(want), logs.String())
