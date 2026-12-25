@@ -229,6 +229,14 @@ queue and index file only. A pair with either endpoint unresolved is skipped, no
 candidate counts) in its summary line, so "0 edge(s) posted" is distinguishable from "N pairs found,
 all skipped."
 
+**Content-hash budget.** One pass hashes at most `nodeindex.DefaultHashBudget` (2 GiB), except that
+the first file hashed in a pass may be larger. The tray keeps each file's digest between passes
+(`nodeindex.HashCache`, keyed on path, size and mtime), so later passes continue with the files not
+hashed yet, while `check-content` is still asked every pass. A larger-than-budget file whose hash
+outlasts the pass timeout fails that pass and is then left alone for 24 hours. Each pass logs the
+files it skipped (hash budget, too slow, unreadable, or a failed `check-content`), counted by reason.
+This applies to Resolve sync too.
+
 ## Why `?mode=ro`, never `?immutable=1`
 
 The verified catalog uses `delete` journal mode, but reading must also work on a WAL catalog.

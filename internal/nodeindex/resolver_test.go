@@ -231,31 +231,6 @@ func TestChainFallsBackToLegacyJSON(t *testing.T) {
 	}
 }
 
-func TestContentHashResolverFirstFileExceedsBudget(t *testing.T) {
-	dir := t.TempDir()
-	big := filepath.Join(dir, "big.mov")
-	small := filepath.Join(dir, "small.mov")
-	if err := os.WriteFile(big, make([]byte, 200), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(small, make([]byte, 20), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	checker := &fakeCheckerWithDefault{uuid: "node-live"}
-	res := NewContentHashResolver(context.Background(), checker, WithHashBudget(100))
-
-	if uuid, ok, err := res.Resolve(big); err != nil || ok || uuid != "" {
-		t.Fatalf("first over-budget file Resolve = (%q, %v, %v), want (\"\", false, nil)", uuid, ok, err)
-	}
-	if uuid, ok, err := res.Resolve(small); err != nil || !ok || uuid != "node-live" {
-		t.Fatalf("within-budget file after skipped oversized file Resolve = (%q, %v, %v), want (\"node-live\", true, nil)", uuid, ok, err)
-	}
-	if got := checker.calls.Load(); got != 1 {
-		t.Fatalf("CheckContent calls = %d, want 1", got)
-	}
-}
-
 type failingChecker struct {
 	calls atomic.Int32
 }

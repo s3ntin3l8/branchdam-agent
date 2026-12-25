@@ -465,6 +465,9 @@ type luminarSyncer struct {
 	// resolved carries catalog-snapshot resolutions between passes, so a
 	// pass cut short by the hash budget or the timeout resumes next time.
 	resolved *luminar.ResolvedCache
+	// hashes carries file digests between passes, so each pass spends its
+	// hash budget on files not hashed yet.
+	hashes nodeindex.HashCache
 }
 
 func (s *luminarSyncer) Sync(ctx context.Context) (tray.SyncSummary, error) {
@@ -477,7 +480,7 @@ func (s *luminarSyncer) Sync(ctx context.Context) (tray.SyncSummary, error) {
 	}
 	defer func() { _ = catalog.Close() }()
 
-	fastIdx, _, contentIdx, closeResolver, err := buildNodeResolver(ctx, s.queueDBPath, s.nodeIndexPath, s.checker)
+	fastIdx, _, contentIdx, closeResolver, err := buildNodeResolver(ctx, s.queueDBPath, s.nodeIndexPath, s.checker, nodeindex.WithHashCache(&s.hashes))
 	if err != nil {
 		return tray.SyncSummary{DryRun: s.dryRun}, err
 	}
@@ -577,8 +580,11 @@ func applePhotosSummary(st applephotos.Stats, dryRun bool) tray.SyncSummary {
 //   - fastIndex: queue.db followed by optional JSON FileIndex
 //   - fileIdx: the loaded JSON FileIndex alone (so Resolve can fall back to it
 //     on rewritten server paths before paying content-hash I/O)
-//   - contentIdx: optional ContentHashResolver (nil when checker is nil)
-func buildNodeResolver(ctx context.Context, queueDBPath, nodeIndexPath string, checker nodeindex.ContentChecker) (fastIndex nodeindex.Resolver, fileIdx nodeindex.Resolver, contentIdx nodeindex.Resolver, closeFn func(), err error) {
+//   - contentIdx: optional ContentHashResolver (nil when checker is nil),
+//     configured by hashOpts
+//
+// closeFn ends the pass: it also logs what contentIdx skipped.
+func buildNodeResolver(ctx context.Context, queueDBPath, nodeIndexPath string, checker nodeindex.ContentChecker, hashOpts ...nodeindex.ContentHashOption) (fastIndex nodeindex.Resolver, fileIdx nodeindex.Resolver, contentIdx nodeindex.Resolver, closeFn func(), err error) {
 	var qStore *queue.Store
 	closeFn = func() {
 		if qStore != nil {
@@ -601,7 +607,13 @@ func buildNodeResolver(ctx context.Context, queueDBPath, nodeIndexPath string, c
 		chain = append(chain, idx)
 	}
 	if checker != nil {
-		contentIdx = nodeindex.NewContentHashResolver(ctx, checker)
+		hashIdx := nodeindex.NewContentHashResolver(ctx, checker, hashOpts...)
+		contentIdx = hashIdx
+		closeQueue := closeFn
+		closeFn = func() {
+			hashIdx.LogSkips()
+			closeQueue()
+		}
 	}
 	return chain, fileIdx, contentIdx, closeFn, nil
 }
@@ -662,6 +674,8 @@ type resolveDBSyncer struct {
 	onSaveMemberships func(entries []tray.SyncMembershipEntry) error
 	previousScopeID   string
 	onSaveScope       func(scopeID string) error
+	// hashes: see luminarSyncer.hashes.
+	hashes nodeindex.HashCache
 }
 
 func (s *resolveDBSyncer) Sync(ctx context.Context) (tray.SyncSummary, error) {
@@ -698,7 +712,7 @@ func (s *resolveDBSyncer) Sync(ctx context.Context) (tray.SyncSummary, error) {
 	}
 	defer func() { _ = db.Close() }()
 
-	fastIdx, fileIdx, contentIdx, closeResolver, err := buildNodeResolver(ctx, s.queueDBPath, s.nodeIndexPath, s.checker)
+	fastIdx, fileIdx, contentIdx, closeResolver, err := buildNodeResolver(ctx, s.queueDBPath, s.nodeIndexPath, s.checker, nodeindex.WithHashCache(&s.hashes))
 	if err != nil {
 		return tray.SyncSummary{DryRun: s.dryRun}, err
 	}
