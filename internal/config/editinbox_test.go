@@ -67,3 +67,19 @@ func TestEditInboxProblemRemovableCard(t *testing.T) {
 		t.Error("a fixed drive with a DCIM folder was refused")
 	}
 }
+
+func TestHoldsDCIM(t *testing.T) {
+	card := t.TempDir()
+	if err := os.Mkdir(filepath.Join(card, "DCIM"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if !holdsDCIM(card) {
+		t.Error("a volume with a DCIM folder is a card")
+	}
+	if holdsDCIM(t.TempDir()) {
+		t.Error("a volume without a DCIM folder is not a card")
+	}
+	if !holdsDCIM(filepath.Join(t.TempDir(), "a..b")) {
+		t.Error(`a path containing ".." must fail closed`)
+	}
+}

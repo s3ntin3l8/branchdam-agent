@@ -44,21 +44,30 @@ func (c Config) EditInboxProblem() string {
 			continue
 		}
 		volume := filepath.Join(root, strings.Split(rel, string(filepath.Separator))[0])
-		if st, err := os.Stat(filepath.Join(volume, "DCIM")); err == nil && st.IsDir() {
+		if holdsDCIM(volume) {
 			return "must not be on a camera card"
 		}
 	}
 	// On Windows a card mounts as its own drive, under no cardRoots folder.
 	for _, form := range resolvedForms(dir) {
 		root := driveRoot(form)
-		if !isRemovableDrive(root) {
-			continue
-		}
-		if st, err := os.Stat(filepath.Join(root, "DCIM")); err == nil && st.IsDir() {
+		if isRemovableDrive(root) && holdsDCIM(root) {
 			return "must not be on a camera card"
 		}
 	}
 	return ""
+}
+
+// holdsDCIM reports whether volume has a DCIM folder, the mark of a camera
+// card. A path containing ".." is not looked up and counts as a card: it
+// comes from the settings, and the check fails closed.
+func holdsDCIM(volume string) bool {
+	dcim := filepath.Join(volume, "DCIM")
+	if strings.Contains(dcim, "..") {
+		return true
+	}
+	st, err := os.Stat(dcim)
+	return err == nil && st.IsDir()
 }
 
 // driveRoot and isRemovableDrive are indirected so a test can script a
