@@ -25,6 +25,9 @@ type ContentChecker interface {
 	CheckContent(ctx context.Context, q branchdam.ContentCheckQuery) (branchdam.ContentCheckResult, error)
 }
 
+// fullHash is a variable so a test can inject a read failure.
+var fullHash = hashing.FullHash
+
 type contentCacheKey struct {
 	path      string
 	size      int64
@@ -126,7 +129,7 @@ func (r *ContentHashResolver) Resolve(path string) (string, bool, error) {
 		return r.unreadable(key, fmt.Errorf("nodeindex: open %q: %w", path, err))
 	}
 	var read int64
-	hash, hashErr := hashing.FullHash(ctxReader{ctx: r.ctx, r: f, n: &read})
+	hash, hashErr := fullHash(ctxReader{ctx: r.ctx, r: f, n: &read})
 	_ = f.Close()
 	if hashErr != nil {
 		// A failed read still spent its I/O, so it counts against the budget.
@@ -165,7 +168,7 @@ func (r *ContentHashResolver) charge(n int64) {
 // pass. A done context is still returned as an error. r.mu must be held.
 func (r *ContentHashResolver) unreadable(key contentCacheKey, err error) (string, bool, error) {
 	if ctxErr := r.ctx.Err(); ctxErr != nil {
-		return "", false, fmt.Errorf("nodeindex: hash %q: %w", key.path, ctxErr)
+		return "", false, fmt.Errorf("nodeindex: read %q: %w", key.path, ctxErr)
 	}
 	slog.Warn("nodeindex: cannot read file; treating as unresolved", "path", key.path, "err", err)
 	r.cache[key] = contentCacheEntry{}

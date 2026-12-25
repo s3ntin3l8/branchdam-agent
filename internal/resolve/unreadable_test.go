@@ -8,6 +8,7 @@ import (
 
 	"github.com/s3ntin3l8/branchdam-agent/internal/branchdam"
 	"github.com/s3ntin3l8/branchdam-agent/internal/nodeindex"
+	"github.com/s3ntin3l8/branchdam-agent/internal/testutil/denyread"
 )
 
 type knowsEverything struct{}
@@ -25,13 +26,7 @@ func TestSnapshotContinuesPastAnUnreadableClip(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := os.Chmod(locked, 0); err != nil {
-		t.Fatal(err)
-	}
-	if f, err := os.Open(locked); err == nil {
-		_ = f.Close()
-		t.Skip("cannot make a file unreadable here")
-	}
+	denyread.File(t, locked)
 	db := openTestDBForSyncWithClips(t, []struct {
 		timelineID, timelineName, seqID, trackID, itemID, name, mediaPath, inPoint, start, duration string
 	}{
