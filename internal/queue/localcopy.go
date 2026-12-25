@@ -117,11 +117,11 @@ func (s *Store) setLocalCopyState(ctx context.Context, nodeUUID, to string, from
 	return n > 0, nil
 }
 
-// RequeueArchiveCopy points a row whose archive copy is FAILED at a fresh
+// RequeueFailedArchiveCopy points a row whose archive copy is FAILED at a fresh
 // local copy and puts that step back to PENDING with no backoff. A deletion
 // noted for the old copy but not yet reported is forgotten. It reports
 // whether it applied: false means the step is no longer FAILED.
-func (s *Store) RequeueArchiveCopy(ctx context.Context, nodeUUID, localPath string) (bool, error) {
+func (s *Store) RequeueFailedArchiveCopy(ctx context.Context, nodeUUID, localPath string) (bool, error) {
 	res, err := s.db.ExecContext(ctx, `UPDATE queue_nodes SET local_path = ?, archive_copy_status = ?, archive_copy_attempts = 0, archive_copy_next_attempt_unix = 0,
     local_copy_state = CASE WHEN local_copy_state = ? THEN '' ELSE local_copy_state END
 WHERE node_uuid = ? AND archive_copy_status = ?`, localPath, StatusPending, LocalCopyDeleted, nodeUUID, StatusFailed)

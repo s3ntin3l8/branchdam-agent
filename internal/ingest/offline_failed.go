@@ -79,7 +79,7 @@ func (e *Engine) replaceLocalCopy(ctx context.Context, srcPath string, srcInfo o
 	if err != nil {
 		return "", VerifyResult{}, err
 	}
-	requeued, err := e.Queue.RequeueArchiveCopy(ctx, rec.NodeUUID, localPath)
+	requeued, err := e.Queue.RequeueFailedArchiveCopy(ctx, rec.NodeUUID, localPath)
 	if err == nil && !requeued {
 		err = errors.New("the queue row changed while the file was being copied; ingest the card again")
 	}
