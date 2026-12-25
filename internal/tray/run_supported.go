@@ -247,15 +247,12 @@ func Run(
 			// Watch dirs can change out from under this menu now that
 			// Reconfigure exists (issue #31's settings menu) -- re-render
 			// on every tick rather than only at startup.
-			if st.ConfigIncomplete {
-				watchItem.SetTitle("Watch directories: not configured")
-				ingestNow.Disable()
-			} else if len(st.WatchDirs) == 0 {
-				watchItem.SetTitle("Watch directories: none configured")
-				ingestNow.Disable()
-			} else {
-				watchItem.SetTitle(fmt.Sprintf("Watching %d director%s", len(st.WatchDirs), plural(len(st.WatchDirs))))
+			watchTitle, canIngest := watchMenuState(st.ConfigIncomplete, len(st.WatchDirs), removableDriveDetection)
+			watchItem.SetTitle(watchTitle)
+			if canIngest {
 				ingestNow.Enable()
+			} else {
+				ingestNow.Disable()
 			}
 
 			qs := st.QueueStatus
@@ -848,13 +845,6 @@ func summarize(st Status) string {
 	}
 	return fmt.Sprintf("last ingest %s ago: %d ok%s%s, %d skipped, %d failed%s",
 		time.Since(li.StartedAt).Round(time.Second), li.Submitted, queued, trashed, li.Skipped, li.Failed, ingestHeldClause(*li))
-}
-
-func plural(n int) string {
-	if n == 1 {
-		return "y"
-	}
-	return "ies"
 }
 
 // uiBinaryName is cmd/branchdam-agent-ui's built binary's platform-specific

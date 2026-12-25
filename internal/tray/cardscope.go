@@ -1,6 +1,7 @@
 package tray
 
 import (
+	"fmt"
 	"log/slog"
 	"path/filepath"
 	"runtime"
@@ -179,4 +180,27 @@ func volumeName(path string) string {
 // "overlaps" there only ever excludes more volumes, never fewer.
 func caseInsensitivePaths() bool {
 	return runtime.GOOS == "darwin" || runtime.GOOS == "windows"
+}
+
+// watchMenuState decides the "Watch directories" menu row and whether
+// "Ingest now" is clickable. No watch directories is not a dead end where
+// removable drives are detected without cardRoots (Windows).
+func watchMenuState(configIncomplete bool, watchDirs int, removableDrives bool) (title string, canIngest bool) {
+	switch {
+	case configIncomplete:
+		return "Watch directories: not configured", false
+	case watchDirs > 0:
+		return fmt.Sprintf("Watching %d director%s", watchDirs, plural(watchDirs)), true
+	case removableDrives:
+		return "Watching removable drives", true
+	default:
+		return "Watch directories: none configured", false
+	}
+}
+
+func plural(n int) string {
+	if n == 1 {
+		return "y"
+	}
+	return "ies"
 }
