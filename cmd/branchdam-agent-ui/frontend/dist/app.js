@@ -45,6 +45,7 @@ function renderPanels(status, settings, view) {
   renderServer(status);
   renderIngest(status);
   renderQueue(status, view.settings);
+  renderEditInbox(status);
   renderIntegrations(status);
   renderHooks(status);
   renderSelfUpdate(status, view.settings);

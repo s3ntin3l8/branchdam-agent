@@ -35,7 +35,7 @@ import (
 // currentSchemaVersion is the latest schema version Open/migrate must bring
 // a queue.db to. Bump this and add a migration entry to the migrations
 // slice whenever the schema changes in a backward-incompatible way.
-const currentSchemaVersion = 8
+const currentSchemaVersion = 9
 
 // Status values for the three independent per-step columns.
 const (

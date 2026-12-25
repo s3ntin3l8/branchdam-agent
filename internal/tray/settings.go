@@ -27,6 +27,8 @@ type SettingsView struct {
 	AgentID       string
 	ArchiveRoot   string
 	LocalEditRoot string
+	// EditInboxFolder is ingest.editInboxFolder ("" = off).
+	EditInboxFolder string
 	// NamingTemplate is overwritten by the branchDAM server's handshake
 	// response on every tray startup/reload whenever the server returns a
 	// non-empty value (cmd/branchdam-agent/settings.go's resolveServerConfig)

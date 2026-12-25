@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/s3ntin3l8/branchdam-agent/internal/agentlog"
+	"github.com/s3ntin3l8/branchdam-agent/internal/editinbox"
 	"github.com/s3ntin3l8/branchdam-agent/internal/eject"
 	"github.com/s3ntin3l8/branchdam-agent/internal/ingest"
 	"github.com/s3ntin3l8/branchdam-agent/internal/netgate"
@@ -419,8 +420,10 @@ type Status struct {
 	// of assets the server trashed everywhere.
 	LastRemoval *RemovalSummary `json:"lastRemoval,omitempty"`
 	QueueStatus QueueStatus     `json:"queueStatus"`
-	LastIngest  *IngestSummary  `json:"lastIngest,omitempty"`
-	SelfUpdate  UpdateStatus    `json:"selfUpdate"`
+	// EditInbox is the edit inbox folder's state (Enabled false when off).
+	EditInbox  editinbox.Status `json:"editInbox"`
+	LastIngest *IngestSummary   `json:"lastIngest,omitempty"`
+	SelfUpdate UpdateStatus     `json:"selfUpdate"`
 	// Paused reflects Runner.Paused() (issue #83) -- manual ingest pause.
 	Paused bool `json:"paused"`
 	// Busy and BusyCard reflect Runner.Busy() -- shown on the status page
@@ -531,6 +534,9 @@ type Status struct {
 // the most recent ingest run. It has no UI imports -- run_supported.go
 // wraps one in the actual systray.Run(...) call.
 type Runner struct {
+	// inbox is the edit inbox wiring (editinbox.go), guarded by mu.
+	inbox editInboxState
+
 	// gate is held for the ENTIRE duration of an IngestCard call. It
 	// serializes the tray's two ingest paths (a menu click and the
 	// card-detection watch loop) -- nothing did before this field
@@ -948,7 +954,7 @@ func (r *Runner) offerCardsHeldDuringPause() {
 	go func() {
 		r.mu.Lock()
 		cardRoots := append([]string(nil), r.watchDirs...)
-		destRoots := []string{r.archiveRoot, r.scratchDir}
+		destRoots := []string{r.archiveRoot, r.scratchDir, r.inbox.dir}
 		r.mu.Unlock()
 		r.detectorMu.Lock()
 		requireDCIM := r.detectorRequireDCIM
@@ -1048,7 +1054,7 @@ func (r *Runner) chooseInPlace() InPlaceChooser {
 func (r *Runner) IngestNowVolumes() []string {
 	r.mu.Lock()
 	cardRoots := append([]string(nil), r.watchDirs...)
-	destRoots := []string{r.archiveRoot, r.scratchDir}
+	destRoots := []string{r.archiveRoot, r.scratchDir, r.inbox.dir}
 	r.mu.Unlock()
 	r.detectorMu.Lock()
 	requireDCIM := r.detectorRequireDCIM

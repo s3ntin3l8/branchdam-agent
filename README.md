@@ -401,6 +401,21 @@ offline queue (on by default) and the same `ingest.localEditRoot` used by `-offl
 `queue-drain` above. Only files ingested via `ingest -offline` are ever candidates; a plain
 online `ingest` run has nothing for this to check against.
 
+### Edit inbox folder
+
+Set `ingest.editInboxFolder` (Settings window -> Storage -> **Edit inbox folder**) to the folder your
+editors export finished files into. While the tray runs, it uploads each file there, subfolders included,
+to the server's inbox, which files edits next to their originals and films under `finals/`. This covers
+`.dam.json` manifests; hidden and temporary files are skipped.
+
+- A file is sent once its size and mtime are the same in two checks, 10 seconds apart. Saving it again
+  sends the new content; an unchanged file is never sent twice (remembered in `queue.db`).
+- While the server is unreachable, paused or on a held metered link, files wait and are sent later,
+  also after a restart.
+- Nothing in the folder is ever deleted, moved or changed.
+- Files the server holds are listed with the reason in the branchDAM window, and both the window and the
+  tray menu open the server's inbox page, where you choose the original.
+
 ### 6a. Re-sort local scratch copies to match the server's paths
 
 In upload mode a local copy under `ingest.localEditRoot` takes its folder from the server's

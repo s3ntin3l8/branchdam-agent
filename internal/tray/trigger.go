@@ -331,7 +331,7 @@ func (r *Runner) triggerIngest(ctx context.Context, cardPath string, isDetection
 	ejectFn := r.ejectFn
 	isMountPointFn := r.isMountPointFn
 	cardRoots := append([]string(nil), r.watchDirs...)
-	destRoots := []string{r.archiveRoot, r.scratchDir}
+	destRoots := []string{r.archiveRoot, r.scratchDir, r.inbox.dir}
 	r.mu.Unlock()
 
 	volName := volumeName(cardPath)

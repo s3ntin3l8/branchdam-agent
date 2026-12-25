@@ -91,6 +91,13 @@ const STORAGE_NAMING_FIELDS = [
     note: "Fast local drive that holds the editable copy of every card. In NAS mode it stays local; in upload mode this is the copy the agent sends to the server.",
   },
   {
+    key: "ingest.editInboxFolder",
+    label: "Edit inbox folder",
+    get: (sv) => sv.EditInboxFolder,
+    browseDir: true,
+    note: "Finished edits and films saved here are uploaded to the server's inbox. The agent never changes this folder. Empty turns it off. It must not overlap the working copy folder, the archive folder or a card.",
+  },
+  {
     key: "ingest.archiveRoot",
     label: "Archive folder",
     get: (sv) => sv.ArchiveRoot,

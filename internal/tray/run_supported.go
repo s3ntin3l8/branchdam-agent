@@ -20,12 +20,14 @@ import (
 	"errors"
 	"fmt"
 	"image/color"
+	"log/slog"
 	"os"
 	"runtime"
 	"time"
 
 	"fyne.io/systray"
 
+	"github.com/s3ntin3l8/branchdam-agent/internal/editinbox"
 	"github.com/s3ntin3l8/branchdam-agent/internal/uiproc"
 )
 
@@ -185,6 +187,17 @@ func Run(
 			}
 		}()
 
+		// Shown only while ingest.editInboxFolder is set.
+		inboxItem := systray.AddMenuItem("Edit inbox", "Open the server's inbox page")
+		inboxItem.Hide()
+		go func() {
+			for range inboxItem.ClickedCh {
+				if err := r.OpenInboxPage(); err != nil {
+					slog.Warn("tray: open inbox page", "err", err)
+				}
+			}
+		}()
+
 		sm := newSettingsMenu(settings, menuActionCh)
 		restartNowItem := sm.parent.AddSubMenuItem("Restart now", "Apply a change that needs a restart (status address)")
 		restartNowItem.Hide()
@@ -274,6 +287,13 @@ func Run(
 				pruneNow.Enable()
 			} else {
 				pruneNow.Disable()
+			}
+
+			if st.EditInbox.Enabled {
+				inboxItem.SetTitle(editInboxMenuTitle(st.EditInbox))
+				inboxItem.Show()
+			} else {
+				inboxItem.Hide()
 			}
 
 			if r.ResortAvailable() {
@@ -899,4 +919,18 @@ func launchUIBinary() error {
 // clear error instead of silently doing nothing.
 func resolveUIBinaryPath(execPath string) (string, error) {
 	return uiproc.ResolveUIBinaryPath(execPath)
+}
+
+// editInboxMenuTitle is the tray menu's edit inbox line.
+func editInboxMenuTitle(s editinbox.Status) string {
+	switch {
+	case len(s.Held) == 1:
+		h := s.Held[0]
+		return fmt.Sprintf("Edit inbox: %s held (%s) — open inbox page", h.FileName, h.Reason)
+	case len(s.Held) > 1:
+		return fmt.Sprintf("Edit inbox: %d files held — open inbox page", len(s.Held))
+	case s.Message != "":
+		return s.Message
+	}
+	return fmt.Sprintf("Edit inbox: %d waiting — open inbox page", s.Waiting)
 }
