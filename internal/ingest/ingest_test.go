@@ -79,6 +79,9 @@ func (f *fakeUploaderClient) Upload(_ context.Context, r io.Reader, opts branchd
 
 func newTestEngine(t *testing.T, client nodeCreator, archiveRoot, localRoot string) *Engine {
 	t.Helper()
+	// The archive is a mounted share: Engine never creates its root.
+	// A test may have put a file there on purpose; leave that in place.
+	_ = os.MkdirAll(archiveRoot, 0o755)
 	return &Engine{
 		Client:  client,
 		AgentID: "test-agent",
@@ -1326,6 +1329,9 @@ func TestIngestCardModeFromLoadedConfig(t *testing.T) {
 				"  localEditRoot: " + strconv.Quote(filepath.Join(dir, "local")) + "\n" +
 				"  pathTemplate: \"{original_name}\"\n"
 			if tc.withArchive {
+				if err := os.Mkdir(archiveRoot, 0o755); err != nil {
+					t.Fatal(err)
+				}
 				yml += "  archiveRoot: " + strconv.Quote(archiveRoot) + "\n" +
 					"pathMappings:\n" +
 					"  - workstationPath: " + strconv.Quote(archiveRoot) + "\n" +

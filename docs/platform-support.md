@@ -377,8 +377,11 @@ without it every panel renders simultaneously and clicking a nav item does nothi
 `loadSettings()`, and `render(view)` never touches them. `loadSettings()` runs at startup and again
 when `status.configRevision` (bumped on every config apply) differs from the revision the form was
 loaded at -- e.g. after a `branchdam://` pairing handled by the tray -- via `noteConfigRevision`
-in `poll()`, which skips while a settings action is in flight or within 15 seconds of the
-operator's last interaction with a settings field, so it can never overwrite an edit in progress. Every settings container's `id` ends
+in `poll()`, which skips while a settings action or save is in flight, within 15 seconds of the
+operator's last interaction with a settings field, while a field has focus or holds an unsaved
+value, or while a list editor's last save was refused, so it can never overwrite an edit in
+progress. The window's own saves advance the loaded revision without a re-render. This logic lives
+in `app-settings-refresh.js`. Every settings container's `id` ends
 `-config` for exactly this reason -- `TestStatusPollNeverRebuildsSettingsContainers`
 (`cmd/branchdam-agent-ui/app_status_test.go`) mechanically asserts `render(view)`'s own function body
 never mentions a `-config` id or calls `renderSettingsForm`. Breaking this would silently wipe out

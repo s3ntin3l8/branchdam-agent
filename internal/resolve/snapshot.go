@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"time"
 
 	"github.com/s3ntin3l8/branchdam-agent/internal/branchdam"
 	"github.com/s3ntin3l8/branchdam-agent/internal/nodeindex"
@@ -52,6 +53,10 @@ type resolvedSnapshotMembership struct {
 	placements     []snapshotPlacement
 }
 
+// snapshotPostTimeout bounds posting a snapshot after the pass deadline
+// already expired.
+const snapshotPostTimeout = 30 * time.Second
+
 // ScopeID is a credential-free, stable hash of the database identity used
 // for virtual timeline UUIDs. The raw local path or server host is never
 // sent as the server-side ownership key.
@@ -60,7 +65,10 @@ func ScopeID(databaseURL string) string {
 	return hex.EncodeToString(h[:])
 }
 
-// syncSnapshot submits a complete database read. No baseline is advanced on
+// syncSnapshot submits a complete database read. When the pass deadline
+// expires while paths are being resolved, the rest stay in the snapshot as
+// unresolved members (an absent member would detach its edge) and the
+// snapshot is still posted. No baseline is advanced on
 // transport failure or a server-side rollback; the next pass retries the
 // same authoritative snapshot.
 func (s *Syncer) syncSnapshot(ctx context.Context, clips []TimelineClip) (Stats, error) {
@@ -136,6 +144,18 @@ func (s *Syncer) syncSnapshot(ctx context.Context, clips []TimelineClip) (Stats,
 		return keys[i].path < keys[j].path
 	})
 	resolved := make(map[resolvedSnapshotKey]*resolvedSnapshotMembership)
+	// lookup treats a lookup cut short by the pass deadline as a miss.
+	// A cancelled pass is still an error.
+	lookup := func(r nodeindex.Resolver, path string) (string, bool, error) {
+		nodeUUID, found, err := r.Resolve(path)
+		if err == nil {
+			return nodeUUID, found, nil
+		}
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return "", false, nil
+		}
+		return "", false, err
+	}
 	for _, key := range keys {
 		member := branchdam.ResolveSnapshotMembership{TimelineID: key.timelineID, MediaFilePath: key.path}
 		// Resolve's original path is a workstation-native path only on
@@ -153,7 +173,7 @@ func (s *Syncer) syncSnapshot(ctx context.Context, clips []TimelineClip) (Stats,
 		var found bool
 		if s.Index != nil {
 			var err error
-			nodeUUID, found, err = s.Index.Resolve(key.path)
+			nodeUUID, found, err = lookup(s.Index, key.path)
 			if err != nil {
 				return stats, fmt.Errorf("resolve: node index lookup %q: %w", key.path, err)
 			}
@@ -169,7 +189,7 @@ func (s *Syncer) syncSnapshot(ctx context.Context, clips []TimelineClip) (Stats,
 			}
 			if fallback != nil {
 				var err error
-				nodeUUID, found, err = fallback.Resolve(rewritten)
+				nodeUUID, found, err = lookup(fallback, rewritten)
 				if err != nil {
 					return stats, fmt.Errorf("resolve: node index lookup %q: %w", rewritten, err)
 				}
@@ -177,7 +197,7 @@ func (s *Syncer) syncSnapshot(ctx context.Context, clips []TimelineClip) (Stats,
 		}
 		if !found && s.ContentIndex != nil {
 			var err error
-			nodeUUID, found, err = s.ContentIndex.Resolve(key.path)
+			nodeUUID, found, err = lookup(s.ContentIndex, key.path)
 			if err != nil {
 				return stats, fmt.Errorf("resolve: content hash lookup %q: %w", key.path, err)
 			}
@@ -263,7 +283,14 @@ func (s *Syncer) syncSnapshot(ctx context.Context, clips []TimelineClip) (Stats,
 	if s.SnapshotClient == nil {
 		return stats, fmt.Errorf("resolve: snapshot client unavailable")
 	}
-	response, err := s.SnapshotClient.PostResolveSnapshot(ctx, snapshot)
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		s.logger().Warn("resolve-sync: pass timeout reached while resolving clips; posting with the rest unresolved",
+			"unresolved", stats.Unresolved+stats.NoRewrite)
+	}
+	// The pass deadline may expire before or during the post.
+	postCtx, cancel := branchdam.DetachDeadline(ctx, snapshotPostTimeout)
+	defer cancel()
+	response, err := s.SnapshotClient.PostResolveSnapshot(postCtx, snapshot)
 	if err != nil {
 		return stats, fmt.Errorf("resolve: synchronous snapshot reconciliation: %w", err)
 	}

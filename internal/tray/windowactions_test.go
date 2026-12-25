@@ -53,6 +53,9 @@ func newCancelTestEngine(t *testing.T, client *gatedNodeClient) (*ingest.Engine,
 		}
 	}
 	archive := filepath.Join(dir, "archive")
+	if err := os.Mkdir(archive, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	n := 0
 	return &ingest.Engine{
 		Client:  client,
@@ -662,6 +665,9 @@ func newBatchTestEngine(t *testing.T, client *batchGatedNodeClient, cardCount in
 		}
 	}
 	archive := filepath.Join(dir, "archive")
+	if err := os.Mkdir(archive, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	local := filepath.Join(dir, "local")
 	var n atomic.Int64
 	return &ingest.Engine{

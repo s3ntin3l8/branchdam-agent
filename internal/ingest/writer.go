@@ -77,6 +77,15 @@ func DualWrite(srcPath, archivePath, localPath string, opts ...WriteOption) (res
 	}
 	size := info.Size()
 
+	o := applyWriteOptions(opts)
+	createArchive := createExclusive
+	if o.archive != nil {
+		if err := o.archive.check(archivePath); err != nil {
+			return WriteResult{}, fmt.Errorf("ingest: create archive dest %s: %w", archivePath, err)
+		}
+		createArchive = o.archive.createExclusive
+	}
+
 	// Refuse an occupied destination now, not after copying the whole file.
 	for _, p := range []string{archivePath, localPath} {
 		if _, err := os.Lstat(p); err == nil {
@@ -88,7 +97,7 @@ func DualWrite(srcPath, archivePath, localPath string, opts ...WriteOption) (res
 
 	archiveTmp := agentTempName(archivePath)
 	_ = os.Remove(archiveTmp) // leftover from a killed attempt: never renamed, so never complete
-	archiveFile, err := createExclusive(archiveTmp)
+	archiveFile, err := createArchive(archiveTmp)
 	if err != nil {
 		return WriteResult{}, fmt.Errorf("ingest: create archive temp dest %s: %w", archiveTmp, err)
 	}
@@ -108,7 +117,6 @@ func DualWrite(srcPath, archivePath, localPath string, opts ...WriteOption) (res
 	fastHasher := hashing.NewStreamingFastHasher(size)
 
 	writers := []io.Writer{archiveFile, localFile, fullHasher, fastHasher}
-	o := applyWriteOptions(opts)
 	if o.onBytes != nil {
 		writers = append(writers, &progressWriter{onBytes: o.onBytes})
 	}
@@ -161,6 +169,12 @@ func createExclusive(path string) (*os.File, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return nil, fmt.Errorf("mkdir %s: %w", filepath.Dir(path), err)
 	}
+	return openExclusive(path)
+}
+
+// openExclusive opens path for writing, refusing to overwrite an existing
+// file. It creates no folders.
+func openExclusive(path string) (*os.File, error) {
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644) //nolint:gosec // destination under an operator-configured archive/edit root
 	if err != nil {
 		return nil, err

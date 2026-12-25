@@ -298,6 +298,7 @@ function renderArchiveLocationPicker(f, sv) {
       if (ok) {
         savedFolder = input.value;
         savedLocation = "custom";
+        markSaved(input, savedFolder);
       } else {
         input.value = savedFolder;
       }
@@ -310,11 +311,12 @@ function renderArchiveLocationPicker(f, sv) {
     }
     setFieldStatus(statusEl, "Saving…");
     try {
-      const sv2 = JSON.parse(await app.SetArchiveMapping(input.value, Number(select.value)));
+      const sv2 = JSON.parse(await ownSave(() => app.SetArchiveMapping(input.value, Number(select.value))));
       refreshEnabledByID(sv2);
       // Show the folder as the agent stored it (cleaned).
       input.value = sv2.ArchiveRoot ?? input.value;
       savedFolder = input.value;
+      markSaved(input, savedFolder);
       savedLocation = select.value;
       const saved = savedStatusText("pathMappings", sv2);
       setFieldStatus(statusEl, saved, saved === "Saved" ? "saved" : "pending");
@@ -406,7 +408,7 @@ function renderTier0LocationField(f, sv) {
     if (!app) return;
     setFieldStatus(status, "Saving…");
     try {
-      const sv2 = JSON.parse(await app.SetTier0Location(Number(select.value)));
+      const sv2 = JSON.parse(await ownSave(() => app.SetTier0Location(Number(select.value))));
       refreshEnabledByID(sv2);
       lastGood = select.value;
       const saved = savedStatusText(f.key, sv2);

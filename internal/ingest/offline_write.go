@@ -217,6 +217,14 @@ func renameNoClobber(tmpPath, finalPath string) error {
 // call Verify directly.
 func CopyToArchive(localPath, archivePath, wantFullHash string, opts ...WriteOption) error {
 	o := applyWriteOptions(opts)
+	createTemp := createExclusive
+	if o.archive != nil {
+		if err := o.archive.check(archivePath); err != nil {
+			return err
+		}
+		createTemp = o.archive.createExclusive
+	}
+
 	if existing, err := os.Lstat(archivePath); err == nil {
 		// Only a regular file can be "already done". Anything else at the
 		// final name -- a directory, a device, or a symlink, even one that
@@ -261,7 +269,7 @@ func CopyToArchive(localPath, archivePath, wantFullHash string, opts ...WriteOpt
 		return fmt.Errorf("ingest: stat local copy %s: %w", localPath, err)
 	}
 
-	dst, err := createExclusive(tmpPath)
+	dst, err := createTemp(tmpPath)
 	if err != nil {
 		return fmt.Errorf("ingest: create archive temp dest %s: %w", tmpPath, err)
 	}

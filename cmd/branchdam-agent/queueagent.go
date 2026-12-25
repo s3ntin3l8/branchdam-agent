@@ -103,6 +103,9 @@ type queueDrainer struct {
 	client  *branchdam.Client
 	store   *queue.Store
 	agentID string
+	// archiveRoot is ingest.archiveRoot: queued archive copies are written
+	// only while it is available (ingest.WithArchiveRoot).
+	archiveRoot string
 	// uploadCtx is the tray's own lifetime, which bounds archive copies and
 	// queued uploads instead of the 2-minute pass deadline (ingest.WithUploadContext). Nil
 	// -- a test, or a caller that never set it -- falls back to the pass's
@@ -130,7 +133,7 @@ type queueDrainer struct {
 }
 
 func (d *queueDrainer) Drain(ctx context.Context) (tray.DrainSummary, error) {
-	opts := []ingest.DrainOption{ingest.WithResumableUploadMinBytes(d.resumableMinBytes), ingest.WithPreflightTimeoutSecs(d.preflightTimeoutSecs)}
+	opts := []ingest.DrainOption{ingest.WithResumableUploadMinBytes(d.resumableMinBytes), ingest.WithPreflightTimeoutSecs(d.preflightTimeoutSecs), ingest.WithArchiveRoot(d.archiveRoot)}
 	if d.uploadCtx != nil {
 		opts = append(opts, ingest.WithUploadContext(d.uploadCtx))
 	}

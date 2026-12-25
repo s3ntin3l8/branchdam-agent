@@ -268,6 +268,9 @@ func TestArchiveMappingOnlineNASIngestRegistersAtServerLocation(t *testing.T) {
 	}
 
 	archive := filepath.Join(dir, "nas", "archive")
+	if err := os.MkdirAll(archive, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	if err := s.SetArchiveMapping(archive, 3); err != nil {
 		t.Fatalf("SetArchiveMapping: %v", err)
 	}
