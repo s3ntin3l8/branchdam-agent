@@ -18,11 +18,16 @@ import (
 	"fmt"
 	"net/url"
 	"path"
+	"time"
 
 	_ "modernc.org/sqlite" // registers the "sqlite" database/sql driver
 
 	"github.com/s3ntin3l8/branchdam-agent/internal/sqliteuri"
 )
+
+// busyTimeout is how long SQLite retries a locked catalog. It is well inside a
+// pass timeout; the wait itself does not observe context cancellation.
+const busyTimeout = 5 * time.Second
 
 // Catalog is a read-only handle on a Luminar Neo catalog file.
 type Catalog struct {
@@ -38,6 +43,9 @@ type Catalog struct {
 // any write at the VFS layer, it does not rely on the caller only issuing
 // SELECTs.
 //
+// A lock held by another connection (Luminar committing) is waited out for up
+// to busyTimeout instead of failing with SQLITE_BUSY at once.
+//
 // A relative path is accepted, but callers should pass an absolute path -- it
 // is resolved against the process's current working directory, not the
 // catalog's own location, which is rarely what's intended for a path a user
@@ -45,7 +53,10 @@ type Catalog struct {
 func Open(ctx context.Context, path string) (*Catalog, error) {
 	// The path is escaped, so a '?', '#' or '%' in it stays part of the
 	// filename: it cannot add a parameter such as immutable=1.
-	dsn, err := sqliteuri.File(path, url.Values{"mode": {"ro"}})
+	dsn, err := sqliteuri.File(path, url.Values{
+		"mode":    {"ro"},
+		"_pragma": {fmt.Sprintf("busy_timeout(%d)", busyTimeout.Milliseconds())},
+	})
 	if err != nil {
 		return nil, fmt.Errorf("luminar: open %s: %w", path, err)
 	}
