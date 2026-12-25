@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 )
@@ -49,14 +50,23 @@ func matchesAutoImportPath(entries []string, volumePath, volumeName string) bool
 	})
 }
 
+// sameLabel follows internal/tray's caseInsensitivePaths rule.
+func sameLabel(a, b string) bool {
+	if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
+		return strings.EqualFold(a, b)
+	}
+	return a == b
+}
+
 // matchesAutoImportVolume reports whether an entry names the volume itself:
 // by its serial (id) or by the label looked up for it. Either may be empty.
+// Labels compare without case on Windows and macOS, as their filesystems do.
 func matchesAutoImportVolume(entries []string, label, id string) bool {
 	return slices.ContainsFunc(entries, func(p string) bool {
 		if rest, ok := strings.CutPrefix(p, volumeIDPrefix); ok {
 			serial, _, _ := strings.Cut(rest, " ")
 			return id != "" && strings.EqualFold(serial, id)
 		}
-		return label != "" && p == label && !filepath.IsAbs(p)
+		return label != "" && sameLabel(p, label) && !filepath.IsAbs(p)
 	})
 }

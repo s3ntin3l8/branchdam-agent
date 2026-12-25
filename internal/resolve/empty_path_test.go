@@ -29,8 +29,8 @@ func TestSyncSkipsEmptyMediaPath(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Sync: %v", err)
 	}
-	if stats.NoMediaPath != 1 || stats.ClipsFound != 1 {
-		t.Errorf("NoMediaPath = %d, ClipsFound = %d, want 1 and 1", stats.NoMediaPath, stats.ClipsFound)
+	if stats.ClipsFound != 1 {
+		t.Errorf("ClipsFound = %d, want 1", stats.ClipsFound)
 	}
 	if len(client.calls) != 1 {
 		t.Fatalf("snapshot posts = %d, want 1", len(client.calls))

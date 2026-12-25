@@ -13,6 +13,12 @@ edges while retaining the virtual timeline node and audit rows. A database
 query failure is reported as an error and is never submitted as an empty
 snapshot.
 
+A timeline item whose `MediaFilePath` is an empty string (not null) passes that
+query filter and is skipped on its own: the rest of the project still syncs, and
+the pass logs an info line with the number of items skipped. If every returned
+row has an empty path, the pass fails as a likely schema mismatch and posts no
+snapshot.
+
 Set `integrations.resolvedb.enabled: true` and keep `dryRun: true` for the first
 pass. Workstation clip paths are resolved automatically from `queue.db` and
 BLAKE3 content hashing; `integrations.nodeIndexPath` and `pathRewrites` are

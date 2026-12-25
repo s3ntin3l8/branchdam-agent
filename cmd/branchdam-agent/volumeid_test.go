@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"runtime"
 	"slices"
 	"testing"
 
@@ -49,6 +50,13 @@ func TestTrayIngestGateMatchesVolume(t *testing.T) {
 				t.Errorf("prompted=%v proceed=%v, want prompted=%v", prompted, proceed, tc.prompts)
 			}
 		})
+	}
+}
+
+func TestMatchesAutoImportVolumeLabelCase(t *testing.T) {
+	want := runtime.GOOS == "windows" || runtime.GOOS == "darwin"
+	if got := matchesAutoImportVolume([]string{"eos_digital"}, "EOS_DIGITAL", ""); got != want {
+		t.Errorf("label differing in case matched = %v on %s, want %v", got, runtime.GOOS, want)
 	}
 }
 

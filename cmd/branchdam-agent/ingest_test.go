@@ -781,6 +781,12 @@ func TestIngestContextLimit(t *testing.T) {
 		t.Error("ingestContext(0) has a deadline, want no limit")
 	}
 
+	negative, cancelNegative := ingestContext(-time.Second)
+	defer cancelNegative()
+	if _, ok := negative.Deadline(); ok {
+		t.Error("ingestContext(-1s) has a deadline, want no limit")
+	}
+
 	limited, cancelLimited := ingestContext(time.Nanosecond)
 	defer cancelLimited()
 	<-limited.Done()

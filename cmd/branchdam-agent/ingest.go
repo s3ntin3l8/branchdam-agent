@@ -30,7 +30,7 @@ func runIngestCmd(args []string) int {
 	fs := flag.NewFlagSet("ingest", flag.ContinueOnError)
 	configPath := fs.String("config", "", "path to config file (default: ./config.yaml if present, else the per-user config directory)")
 	cardPath := fs.String("card", "", "path to the card's root directory (a mounted volume, or a fixture directory)")
-	timeout := fs.Duration("timeout", 0, "overall time limit for the whole ingest run, e.g. 2h (0 = no limit)")
+	timeout := fs.Duration("timeout", 0, "overall time limit for the whole ingest run, e.g. 2h (0 or less = no limit)")
 	offline := fs.Bool("offline", false, "offline mode (issue #4): write the local copy only, queue the archive copy and EVENT_NODE_CREATED in queue.db for a later `queue-drain` -- see offline.* in config and docs/offline-queue.md")
 	upload := fs.Bool("upload", false, "direct HTTP streaming upload to POST /api/v1/agent/upload instead of local archiveRoot dual-write")
 	inPlace := fs.Bool("in-place", false, "upload the files from where they are, without a local copy: nothing is written under ingest.localEditRoot and nothing is queued, so files that cannot be sent now are reported not uploaded -- run the import again. Upload mode only: refused with -offline or in NAS mode")

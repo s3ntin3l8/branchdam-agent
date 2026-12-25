@@ -818,15 +818,18 @@ type Runner struct {
 
 	// detectorMu guards detectorCancel, detectorDone, and detectorBaseCtx
 	// (issue #78) across ReconfigureDetector / Reconfigure / StopDetector calls.
+	// It does not guard the detector settings on its own: detectorInterval,
+	// detectorSettle and detectorRequireDCIM are written holding both
+	// detectorMu and mu, and may be read holding either.
 	detectorMu       sync.Mutex
 	detectorCancel   context.CancelFunc
 	detectorDone     chan struct{}
 	detectorBaseCtx  context.Context
 	detectorInterval time.Duration
 	// detectorSettle is how long a detected non-mount-point folder must
-	// stop changing before it is offered for ingest (0 disables). Guarded
-	// by detectorMu; picked up on the next applied Reconfigure, same as
-	// detectorInterval.
+	// stop changing before it is offered for ingest (0 disables). Written
+	// holding detectorMu and mu, read holding either; picked up on the next applied
+	// Reconfigure, same as detectorInterval.
 	detectorSettle time.Duration
 	// detectorLive is the running detector and the settings it was built
 	// with (guarded by mu, not detectorMu, so a Reconfigure holding the
