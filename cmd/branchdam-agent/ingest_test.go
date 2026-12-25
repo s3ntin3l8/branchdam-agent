@@ -713,13 +713,13 @@ func TestRunIngestInPlaceUploadsWithoutLocalCopy(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"ok": true, "serverVersion": "0.12.0", "serverTimeUnix": 1756470000, "namingTemplate": "{yyyy}/{original_name}"}`))
 	})
-	mux.HandleFunc("/api/v1/agent/upload", func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("/api/v1/agent/upload", func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		uploads++
 		mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusCreated)
-		_, _ = w.Write([]byte(`{"nodeUuid": "n1", "status": "UPLOADED", "bytesWritten": 12, "relativePath": "2026/PXL_0001.jpg"}`))
+		_, _ = fmt.Fprintf(w, `{"nodeUuid": "n1", "status": "UPLOADED", "bytesWritten": 12, "blake3Hash": %q, "relativePath": "2026/PXL_0001.jpg"}`, r.Header.Get("X-Blake3-Hash"))
 	})
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
