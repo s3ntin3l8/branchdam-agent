@@ -10,7 +10,8 @@ import (
 // TestStem's cases mirror branchDAM's internal/naming/naming_test.go
 // (TestStem), originally transcribed from commit c570690 and updated to
 // match commit 4d8dc945 (branchdam#863) for the _edit_N and macOS " N"
-// suffix cases.
+// suffix cases. The Pixel ".RAW-NN" cases come from branchDAM's
+// TestPixelRawBurstStem at dbff3de2/c0eba8cd.
 func TestStem(t *testing.T) {
 	cases := map[string]string{
 		"DSC01234.ARW":        "dsc01234",

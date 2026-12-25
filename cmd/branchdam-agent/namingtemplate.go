@@ -67,6 +67,23 @@ func storedNamingTemplate(baseURL string) string {
 	return st.NamingTemplate
 }
 
+// syncNamingTemplate applies the outcome of a startup, reload or headless
+// ingest handshake to cfg: a successful one is remembered and, if it named
+// a template, used; a failed one falls back to the server's last template.
+func syncNamingTemplate(cfg *config.Config, hs *branchdam.HandshakeResponse, err error, warnPrefix string) {
+	if err != nil {
+		slog.Warn("could not sync naming template from server handshake"+warnPrefix+"; using the server's last template, or the config value", "err", err)
+		if stored := storedNamingTemplate(cfg.Server.BaseURL); stored != "" {
+			cfg.Ingest.PathTemplate = stored
+		}
+		return
+	}
+	rememberNamingTemplate(cfg.Server.BaseURL, hs.NamingTemplate)
+	if hs.NamingTemplate != "" {
+		cfg.Ingest.PathTemplate = hs.NamingTemplate
+	}
+}
+
 // SetServerClient records the client runTrayCmd built the startup engine
 // with, so applyServerTemplate can build its replacement. reload keeps it
 // current.

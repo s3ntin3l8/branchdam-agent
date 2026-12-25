@@ -356,6 +356,9 @@ two separate top-level groups:
 | Behavior | Behavior | *(none)* |
 | Self-update | Update settings | Update status |
 
+> **Superseded:** the offline queue settings are now editable in the Settings window's Advanced
+> panel (issue #408); see [`tray-settings-inventory.md`](tray-settings-inventory.md).
+
 Two groupings worth explaining: the offline queue has no form field anywhere (config-file only),
 and its backlog counts are ingest-pipeline state, not server reachability, so it joins Storage &
 ingest rather than Server. Hooks folds into the Integrations panel but keeps its own `<h2>Render hooks</h2>`
@@ -1183,7 +1186,9 @@ to say "verified."
    offline, then let the tray's own drain/prune timers run (or use "Drain queue now"/"Prune now")
    -- confirm the Wails window's queue counts update and a card ingest started while a drain/prune
    pass is in flight is never blocked or corrupted.
-7. Integrations menu (slimmed by issue #211): open the top-level "Luminar Neo" item (a sibling of
+7. Integrations menu (**superseded:** the tray menu was removed in v1.9.0 -- run these checks from
+   the window's Integrations section; see
+   [`tray-settings-inventory.md`](tray-settings-inventory.md)) (slimmed by issue #211): open the top-level "Luminar Neo" item (a sibling of
    Settings, not nested under it) -- confirm it shows only the read-only status line, "Sync
    timeout" (30s/1m/5m/10m), and "Sync now" (Enabled/Dry run/Catalog path/Sync every/Path rewrites
    moved to the Wails window's own per-integration block -- covered by item 13/15 instead). Set
@@ -1203,7 +1208,9 @@ to say "verified."
    override -- confirm it installs into
    `%APPDATA%\Blackmagic Design\DaVinci Resolve\Support\Fusion\Scripts\Utility\`, and opening the
    script from Resolve's own Workspace ▸ Scripts ▸ Utility menu actually runs it.
-10. DaVinci Resolve hook menu (issue #68): open the top-level "DaVinci Resolve" item (a sibling of
+10. DaVinci Resolve hook menu (**superseded:** the tray menu was removed in v1.9.0 -- run these
+    checks with "Install"/"Reveal" under Render hooks in the window; see
+    [`tray-settings-inventory.md`](tray-settings-inventory.md)) (issue #68): open the top-level "DaVinci Resolve" item (a sibling of
     the Integrations menu's own items) -- confirm the disabled status line matches whatever item 9
     just installed, click "Install / update render hook" and confirm the status line updates to
     "installed and up to date" without a tray restart (state is cached and refreshed only by this
@@ -1311,7 +1318,7 @@ to say "verified."
    rewritten back to the rolled-back version, not left at the version being rolled back FROM, and
    (same as item 6 above) that `codesign --verify --strict` still passes afterward.
 8. Tray-driven queue: same as Windows item 6.
-9. Integrations menu: same as Windows item 7 -- confirm the `-kind file` picker renders correctly
+9. Integrations menu (**superseded**, see Windows item 7): same as Windows item 7 -- confirm the `-kind file` picker renders correctly
    via `osascript`, including when the tray is launched by launchd rather than from Finder.
 10. Timer-driven sync: same as Windows item 8.
 11. Resolve hook install, admin-rights path (headless): `branchdam-agent resolve-hook -install` with
@@ -1323,7 +1330,7 @@ to say "verified."
     without `sudo` and confirming it fails with a permissions error (not a silent no-op), then with
     `sudo` and confirming it succeeds. Confirm Resolve picks up the script from whichever location it
     ends up in via Workspace ▸ Scripts ▸ Utility.
-12. DaVinci Resolve hook menu: same as Windows item 10 -- additionally confirm "Reveal Scripts
+12. DaVinci Resolve hook menu (**superseded**, see Windows item 10): same as Windows item 10 -- additionally confirm "Reveal Scripts
     folder" opens the per-user path via `osascript`/Finder, including when the tray is launched by
     launchd rather than from Finder.
 13. Native app UI status window: same as Windows item 11 -- additionally confirm the window has no

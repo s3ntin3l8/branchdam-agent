@@ -114,10 +114,9 @@ func runIngestCmd(args []string) int {
 	defer func() { reportIngestTimeout(os.Stderr, ctx, *timeout) }()
 
 	// Synchronize naming template from server handshake if available
-	if hs, err := client.Handshake(ctx, branchdam.HandshakeRequest{AgentID: cfg.AgentID}); err == nil && hs.NamingTemplate != "" {
-		cfg.Ingest.PathTemplate = hs.NamingTemplate
-		engine.Ingest.PathTemplate = hs.NamingTemplate
-	}
+	hs, hsErr := client.Handshake(ctx, branchdam.HandshakeRequest{AgentID: cfg.AgentID})
+	syncNamingTemplate(&cfg, hs, hsErr, " (headless ingest)")
+	engine.Ingest.PathTemplate = cfg.Ingest.PathTemplate
 
 	if *offline {
 		return runIngestOffline(ctx, engine, cfg, *cardPath)
