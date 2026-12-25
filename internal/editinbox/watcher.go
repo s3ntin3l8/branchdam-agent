@@ -58,8 +58,9 @@ type Config struct {
 	AgentID string
 	Client  Client // nil until the server is configured
 	Store   Store  // nil without the offline queue
-	// Problem, when set, is why Dir must not be used.
-	Problem string
+	// Problem, when set, says why Dir must not be used, or "". It is asked
+	// on every pass: a camera card can mount at Dir after Configure.
+	Problem func() string
 }
 
 // HeldItem is a file the server holds instead of filing it.
@@ -181,13 +182,17 @@ func (w *Watcher) Pass(ctx context.Context) {
 	if cfg.Dir != w.seenDir {
 		w.seenDir, w.seen, w.listedAt, w.noInbox = cfg.Dir, nil, time.Time{}, false
 	}
-	switch {
-	case cfg.Dir == "":
+	if cfg.Dir == "" {
 		return
-	case cfg.Problem != "":
-		w.setMessage(cfg.Dir, "Edit inbox folder "+cfg.Problem+".")
-		return
-	case cfg.Store == nil:
+	}
+	if cfg.Problem != nil {
+		if problem := cfg.Problem(); problem != "" {
+			w.seen = nil // files must prove stable again afterwards
+			w.setMessage(cfg.Dir, "Edit inbox folder "+problem+".")
+			return
+		}
+	}
+	if cfg.Store == nil {
 		w.setMessage(cfg.Dir, "The edit inbox needs the offline queue (offline.queueEnabled).")
 		return
 	}
@@ -213,9 +218,9 @@ func (w *Watcher) Pass(ctx context.Context) {
 	case len(pending) > 0:
 		w.send(ctx, cfg, pending, rejected)
 	default:
-		if !w.noInbox {
-			w.setMessage(cfg.Dir, "")
-		}
+		// Nothing waits, so there is nothing to say. noInbox stays set:
+		// the notification is shown once.
+		w.setMessage(cfg.Dir, "")
 		w.refreshHeld(ctx, cfg, false)
 	}
 }

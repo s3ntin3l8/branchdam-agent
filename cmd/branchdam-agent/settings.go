@@ -579,9 +579,6 @@ func (s *configSettings) validateStringChange(key, v string) error {
 	case "ingest.localEditRoot":
 		cfg.Ingest.LocalEditRoot = v
 	case "ingest.editInboxFolder":
-		if err := checkInboxDrive(v); err != nil {
-			return err
-		}
 		cfg.Ingest.EditInboxFolder = v
 	case "ingest.cardRoots":
 		cfg.Ingest.CardRoots = splitCommaPaths(v)

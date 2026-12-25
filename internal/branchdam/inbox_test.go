@@ -4,11 +4,28 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
 	"testing"
 )
+
+func TestUploadInboxHashMismatch(t *testing.T) {
+	for status, wantErr := range map[string]bool{"RECEIVED": true, "DEDUPLICATED": false} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{"status":"` + status + `","blake3Hash":"bbbb"}`))
+		}))
+		_, err := New(srv.URL, "0123456789012345678901234567890123456789").UploadInbox(
+			context.Background(), bytes.NewReader([]byte("x")),
+			InboxUploadOptions{Filename: "a.jpg", MtimeUnix: 1, Blake3Hash: "aaaa", SizeBytes: 1})
+		if errors.Is(err, ErrUploadHashMismatch) != wantErr {
+			t.Errorf("%s: err = %v, want mismatch=%v", status, err, wantErr)
+		}
+		srv.Close()
+	}
+}
 
 // TestContractInboxUploadHeaders: UploadInbox sends exactly the server
 // fixture's headers.

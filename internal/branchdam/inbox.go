@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"strings"
 )
 
 const inboxPath = "/api/v1/agent/inbox"
@@ -83,6 +84,11 @@ func (c *Client) UploadInbox(ctx context.Context, body io.Reader, opts InboxUplo
 	var out InboxUploadResponse
 	if err := json.Unmarshal(respBody, &out); err != nil {
 		return nil, fmt.Errorf("branchdam: decode inbox upload response: %w", err)
+	}
+	// As in Upload: DEDUPLICATED may report another hash.
+	if !strings.EqualFold(out.Status, "DEDUPLICATED") && opts.Blake3Hash != "" && out.Blake3Hash != "" && !strings.EqualFold(out.Blake3Hash, opts.Blake3Hash) {
+		return nil, fmt.Errorf("%w: sent %s, server reports %s for inbox item %d",
+			ErrUploadHashMismatch, opts.Blake3Hash, out.Blake3Hash, out.ItemID)
 	}
 	return &out, nil
 }

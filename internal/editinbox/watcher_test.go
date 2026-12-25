@@ -307,6 +307,45 @@ func TestServerWithoutInboxGivesOneMessage(t *testing.T) {
 	}
 }
 
+// A card that mounts at the folder after Configure stops the uploads.
+func TestProblemIsAskedOnEveryPass(t *testing.T) {
+	h := newHarness(t)
+	h.stop()
+	var card atomic.Bool
+	card.Store(true)
+	h.cfg.Problem = func() string {
+		if card.Load() {
+			return "must not be on a camera card"
+		}
+		return ""
+	}
+	h.start()
+	h.write("a.jpg", "a")
+	h.wait("problem", func() bool { return h.w.Snapshot().Message != "" })
+	idle()
+	if got := h.server.sent(); len(got) != 0 {
+		t.Fatalf("sent from a card: %v", got)
+	}
+	card.Store(false)
+	h.waitSent(1)
+}
+
+func TestNoInboxMessageClearsWhenNothingWaits(t *testing.T) {
+	h := newHarness(t)
+	h.server.set(func() { h.server.noInbox = true })
+	h.write("a.jpg", "a")
+	h.wait("message", func() bool { return h.w.Snapshot().Message == NoInboxMessage })
+	if err := os.Remove(filepath.Join(h.dir, "a.jpg")); err != nil {
+		t.Fatal(err)
+	}
+	h.wait("message cleared", func() bool { return h.w.Snapshot().Message == "" })
+	h.write("b.jpg", "b")
+	h.wait("message again", func() bool { return h.w.Snapshot().Message == NoInboxMessage })
+	if n := h.server.notify.Load(); n != 1 {
+		t.Errorf("notified %d times, want 1", n)
+	}
+}
+
 func TestHeldSendsNothing(t *testing.T) {
 	h := newHarness(t)
 	h.stop()

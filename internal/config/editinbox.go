@@ -10,8 +10,9 @@ import (
 // EditInboxProblem says why ingest.editInboxFolder cannot be used, or ""
 // when it can (or is unset). The folder must be absolute and must not
 // overlap the local edit root, the archive root or a camera card: it may
-// not contain a card mount folder, and may not sit on a volume under one
-// that has a DCIM folder.
+// not contain a card mount folder, may not sit on a volume under one that
+// has a DCIM folder, and (on Windows) may not sit on a removable drive that
+// has one. It reads the disk, so the answer changes as cards come and go.
 func (c Config) EditInboxProblem() string {
 	dir := c.Ingest.EditInboxFolder
 	if dir == "" {
@@ -47,8 +48,27 @@ func (c Config) EditInboxProblem() string {
 			return "must not be on a camera card"
 		}
 	}
+	// On Windows a card mounts as its own drive, under no cardRoots folder.
+	for _, form := range resolvedForms(dir) {
+		root := driveRoot(form)
+		if !isRemovableDrive(root) {
+			continue
+		}
+		if st, err := os.Stat(filepath.Join(root, "DCIM")); err == nil && st.IsDir() {
+			return "must not be on a camera card"
+		}
+	}
 	return ""
 }
+
+// driveRoot and isRemovableDrive are indirected so a test can script a
+// removable drive on any OS.
+var (
+	driveRoot = func(p string) string {
+		return filepath.VolumeName(p) + string(filepath.Separator)
+	}
+	isRemovableDrive = removableDrive
+)
 
 // pathWithin reports whether child is parent or lies beneath it, comparing
 // symlink-resolved forms where they resolve.
