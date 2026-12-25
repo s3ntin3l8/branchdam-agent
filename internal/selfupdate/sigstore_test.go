@@ -754,3 +754,23 @@ func signLeafAtRef(t *testing.T, ca *x509.Certificate, caPriv *ecdsa.PrivateKey,
 	}
 	return cert, leafPriv
 }
+
+// TestSigstorePreflightOversizedAttestation asserts that a .sig past the
+// size limit fails the download instead of being cached cut short.
+func TestSigstorePreflightOversizedAttestation(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write(make([]byte, maxAttestationBytes+1))
+	}))
+	defer srv.Close()
+
+	cache := newAttestCache()
+	err := sigstorePreflight(context.Background(), []assetAttestation{
+		{Name: "big.tar.gz", URL: srv.URL + "/big.tar.gz"},
+	}, cache)
+	if !errors.Is(err, ErrSigstoreAttestationDownload) || !strings.Contains(err.Error(), "too large") {
+		t.Errorf("err = %v, want a too-large ErrSigstoreAttestationDownload", err)
+	}
+	if _, _, ok := cache.lookup("big.tar.gz"); ok {
+		t.Error("an oversized attestation was cached")
+	}
+}

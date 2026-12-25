@@ -384,6 +384,9 @@ type assetAttestation struct {
 // quickly. ctx cancellation still wins.
 var fetchClient = &http.Client{Timeout: 30 * time.Second}
 
+// maxAttestationBytes bounds a .sig or .cert download; both are a few KB.
+const maxAttestationBytes = 64 << 10
+
 // fetchAttestation GETs url with ctx. Returns the body, nil on
 // 2xx; nil + nil on 404 (caller treats 404 as "missing"); non-nil
 // error on any other non-2xx or transport failure.
@@ -408,7 +411,14 @@ func fetchAttestation(ctx context.Context, url string) ([]byte, error) {
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
-	return io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxAttestationBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(body) > maxAttestationBytes {
+		return nil, fmt.Errorf("response body is too large (over %d bytes)", maxAttestationBytes)
+	}
+	return body, nil
 }
 
 // sigstorePreflight fetches the .sig and .cert for every named asset,
