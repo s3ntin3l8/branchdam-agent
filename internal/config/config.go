@@ -599,8 +599,9 @@ type IngestConfig struct {
 	// or Windows installer, then searches PATH and the standard Homebrew
 	// locations for "exiftool" (see ingest.ResolveExiftool).
 	ExiftoolPath string `yaml:"exiftoolPath"`
-	// AutoImportPaths is the allowlist of volume paths or labels that bypass
-	// the card-detection confirmation dialog (issue #79). When a newly mounted
+	// AutoImportPaths is the allowlist of volume paths, labels or
+	// "volume:XXXX-XXXX" serials (Windows) that bypass the card-detection
+	// confirmation dialog (issue #79). When a newly mounted
 	// volume matches an entry here, it is ingested immediately without prompting.
 	AutoImportPaths []string `yaml:"autoImportPaths"`
 	// PreflightTimeoutSecs is the per-request HTTP timeout for the content

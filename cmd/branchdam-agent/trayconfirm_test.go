@@ -201,8 +201,8 @@ func TestTrayIngestGateForwardsLabelsAndVolumeInfo(t *testing.T) {
 	dialog := &fakeDialogRunner{exitCode: dialogExitOK}
 	s := newConfigSettings(path, cfg, runner)
 	gate := newTrayIngestGate(dialog.Run, s)
-	gate.lookup = func(_ context.Context, _ string) (string, string) {
-		return "CANON R5", "32 GB"
+	gate.lookup = func(_ context.Context, _ string) (string, string, string) {
+		return "CANON R5", "32 GB", ""
 	}
 
 	proceed, err := gate.Confirm(context.Background(), "/Volumes/CANON_R5", "CANON_R5")

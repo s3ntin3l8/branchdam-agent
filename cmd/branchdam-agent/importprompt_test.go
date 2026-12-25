@@ -39,7 +39,7 @@ func newPromptGate(t *testing.T, edit func(*config.Config)) (*trayIngestGate, *f
 	}
 	dialog := &fakeDialogRunner{exitCode: dialogExitOK}
 	gate := newTrayIngestGate(dialog.Run, newConfigSettings(path, cfg, runner))
-	gate.lookup = func(context.Context, string) (string, string) { return "EOS_DIGITAL", "64 GB" }
+	gate.lookup = func(context.Context, string) (string, string, string) { return "EOS_DIGITAL", "64 GB", "" }
 	return gate, dialog
 }
 
