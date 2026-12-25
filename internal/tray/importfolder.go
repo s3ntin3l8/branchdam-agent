@@ -62,8 +62,13 @@ func handleImportFolder(ctx context.Context, r *Runner, pickDir func(ctx context
 	}
 
 	// Paused while the picker or the in-place question was open.
-	if sum := r.TriggerIngest(ctx, path); errors.Is(sum.Err, ErrPaused) && notify != nil {
+	sum := r.TriggerIngest(ctx, path)
+	if errors.Is(sum.Err, ErrPaused) && notify != nil {
 		notify(ctx, pausedNotice(path))
+	}
+	// Quit was requested while the picker or the question was open.
+	if errors.Is(sum.Err, ErrQuitting) && notify != nil {
+		notify(ctx, quittingNotice(path))
 	}
 	return true
 }

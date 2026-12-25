@@ -510,15 +510,26 @@ func Run(
 		// ticker observes that a window apply no longer owns the binary.
 		var quitRequested bool
 		ctxDone := ctx.Done()
+		// deferQuit reports whether Quit has to wait, and shows that it
+		// does. SetQuitting comes before the gate check: an ingest that
+		// takes the gate afterwards sees the flag and starts nothing.
+		deferQuit := func() bool {
+			r.SetQuitting()
+			if !trayQuitBlocked(up.Status(), applying, rollingBack, r.GateHeld()) {
+				return false
+			}
+			// A re-sort plan can hold the gate for a long time; Quit
+			// stops it so the deferred quit can complete.
+			r.cancelResortPlan()
+			quitRequested = true
+			quitItem.SetTitle("Quitting after this import...")
+			return true
+		}
 
 		for {
 			select {
 			case <-ctxDone:
-				if trayQuitBlocked(up.Status(), applying, rollingBack, r.GateHeld()) {
-					// A re-sort plan can hold the gate for a long time;
-					// Quit stops it so the deferred quit can complete.
-					r.cancelResortPlan()
-					quitRequested = true
+				if deferQuit() {
 					// A closed context channel is permanently ready. Disable
 					// this case while the protected operation finishes so the
 					// ticker can observe completion without a hot loop.
@@ -528,11 +539,7 @@ func Run(
 				systray.Quit()
 				return
 			case <-quitItem.ClickedCh:
-				if trayQuitBlocked(up.Status(), applying, rollingBack, r.GateHeld()) {
-					// A re-sort plan can hold the gate for a long time;
-					// Quit stops it so the deferred quit can complete.
-					r.cancelResortPlan()
-					quitRequested = true
+				if deferQuit() {
 					continue
 				}
 				systray.Quit()

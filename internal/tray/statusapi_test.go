@@ -369,6 +369,8 @@ func (a *spyActions) CancelIngest() bool {
 	return a.cancelResult
 }
 func (a *spyActions) Busy() (string, time.Time, bool) { return "", time.Time{}, a.busy }
+func (a *spyActions) Quitting() bool                  { return false }
+
 func (a *spyActions) GateHeld() bool {
 	if a.gateHeldFn != nil {
 		return a.gateHeldFn()

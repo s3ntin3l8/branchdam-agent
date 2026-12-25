@@ -190,3 +190,78 @@ func TestIngestStartStopsWhenPausedMidBatch(t *testing.T) {
 		t.Errorf("notifications = %q, want exactly one for /media/b", notes)
 	}
 }
+
+// quittingIngester requests Quit while it is importing.
+type quittingIngester struct {
+	*fakeIngester
+	r *Runner
+}
+
+func (q *quittingIngester) IngestCard(ctx context.Context, cardRoot string) (ingest.CardResult, error) {
+	q.r.SetQuitting()
+	return q.fakeIngester.IngestCard(ctx, cardRoot)
+}
+
+// TestQuittingStartsNothingNew: after Quit is requested during the first
+// volume, neither the rest of the batch nor a detected card is imported.
+func TestQuittingStartsNothingNew(t *testing.T) {
+	fi := &fakeIngester{}
+	ing := &quittingIngester{fakeIngester: fi}
+	r := NewRunner(ing, nil, "")
+	ing.r = r
+	var notes []string
+	r.SetErrorNotifier(func(_, msg string) { notes = append(notes, msg) })
+
+	r.ingestNowVolumes(context.Background(), []string{"/media/a", "/media/b", "/media/c"})
+	if len(fi.calls) != 1 || fi.calls[0] != "/media/a" {
+		t.Fatalf("ingest calls = %v, want only /media/a", fi.calls)
+	}
+	if len(notes) != 1 || notes[0] != quittingNotice("/media/b") {
+		t.Errorf("notifications = %q, want exactly one for /media/b", notes)
+	}
+
+	r.ingestNowVolumes(context.Background(), []string{"/media/d"})
+	if sum := r.TriggerDetectedIngest(context.Background(), "/media/e"); sum.Err != nil {
+		t.Errorf("detected Err = %v, want none", sum.Err)
+	}
+	if len(fi.calls) != 1 {
+		t.Errorf("ingest calls = %v, want nothing new", fi.calls)
+	}
+}
+
+// TestQuittingWhileWaitingForGate: an ingest queued behind the running one
+// does not start once Quit is requested.
+func TestQuittingWhileWaitingForGate(t *testing.T) {
+	fi := &fakeIngester{}
+	r := NewRunner(fi, nil, "")
+	r.lockGate()
+	waiting := make(chan struct{})
+	r.SetIngestGate(signalGate{waiting})
+	done := make(chan IngestSummary, 1)
+	go func() { done <- r.TriggerDetectedIngest(context.Background(), "/two") }()
+	<-waiting
+	time.Sleep(50 * time.Millisecond)
+	r.SetQuitting()
+	r.unlockGate()
+	<-done
+	if len(fi.calls) != 0 {
+		t.Errorf("started %v while quitting", fi.calls)
+	}
+}
+
+// TestIngestStartRefusedWhileQuitting: the window's batch is refused up front.
+func TestIngestStartRefusedWhileQuitting(t *testing.T) {
+	fi := &fakeIngester{}
+	r := NewRunner(fi, nil, "")
+	r.SetQuitting()
+	s := &StatusServer{Addr: "127.0.0.1:38080", Token: "tok", Actions: twoVolumes{r, []string{"/media/a"}}}
+	mux := http.NewServeMux()
+	s.registerAPIRoutes(mux)
+	code, got := postIngestStart(t, mux, "")
+	if code != http.StatusOK || got.Started || got.Err != ErrQuitting.Error() {
+		t.Errorf("ingest-start = %d %+v, want refused with ErrQuitting", code, got)
+	}
+	if len(fi.calls) != 0 {
+		t.Errorf("ingest calls = %v, want none", fi.calls)
+	}
+}

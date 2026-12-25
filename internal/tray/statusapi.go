@@ -53,6 +53,7 @@ type ActionRunner interface {
 	RevealHook(id HookID) error
 	Paused() bool
 	SetPaused(v bool)
+	Quitting() bool
 	CancelIngest() bool
 	Busy() (cardPath string, since time.Time, busy bool)
 	GateHeld() bool
@@ -1135,6 +1136,10 @@ func (s *StatusServer) handleActionIngestStart(w http.ResponseWriter, r *http.Re
 	refuse := func(err error) {
 		s.writeJSON(w, http.StatusOK, ingestStartResult{Err: err.Error()})
 	}
+	if s.Actions.Quitting() {
+		refuse(ErrQuitting)
+		return
+	}
 	if s.Actions.Paused() {
 		refuse(ErrPaused)
 		return
@@ -1228,9 +1233,9 @@ func (s *StatusServer) handleActionIngestStart(w http.ResponseWriter, r *http.Re
 				log.Printf("tray: ingest-start: batch stopped, %d of %d volumes not ingested: %v", len(paths)-i, len(paths), ErrGateBusy)
 				return
 			}
-			// Paused between volumes: the rest of the batch is refused
-			// too, and TriggerIngestNoWait has already notified.
-			if sum.Canceled || errors.Is(sum.Err, ErrPaused) {
+			// Paused or quitting between volumes: the rest of the batch is
+			// refused too, and TriggerIngestNoWait has already notified.
+			if sum.Canceled || errors.Is(sum.Err, ErrPaused) || errors.Is(sum.Err, ErrQuitting) {
 				return
 			}
 		}
