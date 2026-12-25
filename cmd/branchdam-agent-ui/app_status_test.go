@@ -170,7 +170,7 @@ func TestStatusPollRefreshesSettingsOnlyThroughGuardedRevisionCheck(t *testing.T
 	}
 
 	nStart := strings.Index(body, "function noteConfigRevision(status) {")
-	nEnd := strings.Index(body[nStart:], "\nloadSettings();")
+	nEnd := strings.Index(body[nStart:], "\n}\n")
 	if nStart == -1 || nEnd == -1 {
 		t.Fatal("app.js: could not extract noteConfigRevision")
 	}
