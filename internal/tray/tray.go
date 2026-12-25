@@ -468,6 +468,9 @@ type Status struct {
 	// HandshakeOK on purpose: a never-drained install is neither
 	// "reachable" nor "unreachable", it's "unknown".
 	HasDrained bool `json:"hasDrained"`
+	// AccountNotice is AccountDisabledMessage while the server refuses this
+	// device because its owner's account is disabled, else empty.
+	AccountNotice string `json:"accountNotice,omitempty"`
 	// InFlightDrain reports whether a drain pass is currently running.
 	InFlightDrain bool `json:"inFlightDrain"`
 	// InFlightPrune reports whether a prune pass is currently running.
@@ -578,6 +581,9 @@ type Runner struct {
 	// deliberately not gated on ConfigIncomplete the way TriggerDrain/
 	// TriggerPrune are.
 	probeMu sync.Mutex
+
+	// accountDisabled -- see noteAccountState (account.go).
+	accountDisabled atomic.Bool
 
 	// telemetry is the POST /api/v1/agent/telemetry wiring -- see
 	// telemetry.go.

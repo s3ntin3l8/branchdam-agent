@@ -185,6 +185,13 @@ rejects permanently (a 4xx it will never accept) stays `PENDING` and is retried 
 such a row is found by its growing `node_created_attempts` and the server's reason in
 `node_created_last_error`.
 
+A disabled account is none of the above. While the person who paired the device is disabled,
+branchDAM answers every agent route with `403` `ACCOUNT_DISABLED`. A drain pass stops at that answer
+(normally at its handshake, so it sends one request): no archive copy, no attempt counted, no backoff,
+no row failed. Each later pass handshakes again and drains as usual once an admin re-enables the
+account. Nothing needs re-pairing. The tray shows "Your branchDAM account is disabled. Ask an admin
+to re-enable it." meanwhile.
+
 What the operator does depends on which step failed:
 
 - **`rebase` FAILED** -- read `rebase_last_error`, fix the server-side cause (e.g. un-archive the
@@ -637,7 +644,8 @@ the upload's `blake3` metadata.
   agent clears the URL and creates a fresh upload, once per attempt.
 - **Cap.** A device may hold at most 8 partial uploads (`429` beyond that, handled as a transient
   error). The agent therefore DELETEs every upload it gives up on: one the server rejects for good
-  (`400`/`403`/`413`, which also fails the row), an online one no queue row could take, and a
+  (`400`/`403`/`413`, which also fails the row; `403` `ACCOUNT_DISABLED` is the exception, see
+  the disabled-account paragraph above), an online one no queue row could take, and a
   queued one whose local copy changed or vanished (the row fails, as for a single-request upload).
 - **Lost completions.** The final `PATCH` makes the server ingest the file before it answers. If
   that answer is lost, a retried `PATCH` (or a `HEAD` showing every byte held) completes without the

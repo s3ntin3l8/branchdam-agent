@@ -122,6 +122,8 @@ func pairFailureSummary(goos string, err error) string {
 	const pointer = "\nSee the agent log for details."
 	var httpErr *branchdam.HTTPError
 	switch {
+	case errors.Is(err, branchdam.ErrAccountDisabled):
+		return "Pairing failed: account disabled.\n" + AccountDisabledMessage
 	case errors.As(err, &httpErr) && (httpErr.StatusCode == 401 || httpErr.StatusCode == 403):
 		return "Pairing failed: the server rejected the key." + pointer
 	case errors.As(err, &httpErr):

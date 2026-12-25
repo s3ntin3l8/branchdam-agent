@@ -827,6 +827,9 @@ func summarize(st Status) string {
 	if st.ConfigIncomplete {
 		return "not configured"
 	}
+	if st.AccountNotice != "" && !st.Busy {
+		return st.AccountNotice
+	}
 	if st.Paused {
 		return "ingest paused by user"
 	}

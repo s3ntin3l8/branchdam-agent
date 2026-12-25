@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/s3ntin3l8/branchdam-agent/internal/agentlog"
+	"github.com/s3ntin3l8/branchdam-agent/internal/branchdam"
 	"github.com/s3ntin3l8/branchdam-agent/internal/eject"
 	"github.com/s3ntin3l8/branchdam-agent/internal/ingest"
 )
@@ -593,6 +594,7 @@ func (r *Runner) TriggerDrain(ctx context.Context) (summary DrainSummary, ran bo
 	}
 	r.lastDrain = &summary
 	r.mu.Unlock()
+	r.noteAccountState(summary.AccountDisabled, summary.HandshakeOK)
 
 	// Cross-session persistence hook (issue #149): on every
 	// successful drain pass, ask the registered callback to write
@@ -732,6 +734,11 @@ func (r *Runner) TriggerServerProbe(ctx context.Context) (result ProbeResult, ra
 	}()
 
 	version, err := probe.Probe(ctx)
+	disabled := errors.Is(err, branchdam.ErrAccountDisabled)
+	r.noteAccountState(disabled, err == nil)
+	if disabled {
+		err = accountDisabledError{}
+	}
 	result = ProbeResult{At: time.Now(), Version: version, Err: err, OK: err == nil, Redirected: errors.Is(err, ErrProbeRedirected)}
 
 	r.mu.Lock()

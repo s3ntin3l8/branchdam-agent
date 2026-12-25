@@ -195,6 +195,7 @@ function renderServer(status) {
     rows.push(["Status", raw(pill("unreachable", "bad"))]);
     if (probe.err) rows.push(["Error", raw(pill(probe.err, "bad"))]);
   }
+  if (status.accountNotice) rows.push(["Account", raw(pill(status.accountNotice, "bad"))]);
   const lastHandshake = fmtTime(status.lastHandshakeAt);
   if (lastHandshake) rows.push(["Last successful handshake", lastHandshake]);
   if (status.paused) rows.push(["Paused", raw(pill("yes — resume from Storage & ingest or the tray menu", "warn"))]);

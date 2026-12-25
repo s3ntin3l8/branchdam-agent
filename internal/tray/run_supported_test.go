@@ -149,3 +149,18 @@ func TestResolveUIBinaryPathMissingSibling(t *testing.T) {
 		t.Error("expected an error when the UI binary sibling doesn't exist")
 	}
 }
+
+func TestSummarizeAccountNotice(t *testing.T) {
+	st := Status{AccountNotice: AccountDisabledMessage}
+	if got := summarize(st); got != AccountDisabledMessage {
+		t.Errorf("summarize() = %q, want the notice", got)
+	}
+	// Ingest progress wins over the notice, in the menu and the tooltip.
+	st.Busy, st.BusyCard = true, "CARD"
+	if got := summarize(st); got == AccountDisabledMessage {
+		t.Errorf("summarize() = %q while busy", got)
+	}
+	if got := TrayTooltip(st); got == AccountDisabledMessage {
+		t.Errorf("TrayTooltip() = %q while busy", got)
+	}
+}

@@ -272,6 +272,8 @@ func TestPairFailureSummaryLeadsWithShortCauseAndHint(t *testing.T) {
 		branchdam.ErrPairingHelloFailed, syscall.EHOSTUNREACH)
 	rejected := fmt.Errorf("%w: rejected: %w", branchdam.ErrPairingHelloFailed, &branchdam.HTTPError{StatusCode: 401})
 	gateway := fmt.Errorf("%w: replied: %w", branchdam.ErrPairingHelloFailed, &branchdam.HTTPError{StatusCode: 502})
+	disabled := fmt.Errorf("%w: disabled: %w", branchdam.ErrPairingHelloFailed,
+		&branchdam.HTTPError{StatusCode: 403, Body: `{"code":"ACCOUNT_DISABLED"}`})
 	for _, tc := range []struct {
 		name, goos string
 		err        error
@@ -280,6 +282,7 @@ func TestPairFailureSummaryLeadsWithShortCauseAndHint(t *testing.T) {
 		{"local network (darwin)", "darwin", longDial, "branchDAM Agent in System Settings > Privacy & Security > Local Network"},
 		{"unreachable elsewhere", "linux", longDial, "could not reach the server"},
 		{"401 is a key problem", "linux", rejected, "rejected the key"},
+		{"disabled account is not a key problem", "linux", disabled, AccountDisabledMessage},
 		{"502 is not a key problem", "linux", gateway, "HTTP 502"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

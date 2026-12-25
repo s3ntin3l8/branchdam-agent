@@ -117,6 +117,11 @@ type DrainStats struct {
 	// phase stopped). Neither counts a retry against any row; the next pass
 	// whose handshake shows room sends them.
 	StorageFull bool
+	// AccountDisabled is set when the server refused the device because its
+	// owner's account is disabled (branchdam.ErrAccountDisabled). The pass
+	// stops there: no attempt is counted and no backoff set against any row,
+	// and the next pass whose handshake is accepted drains as usual.
+	AccountDisabled bool
 }
 
 // archiveCopyVanished reports whether r's archive copy is provably gone: the
@@ -157,8 +162,22 @@ func Drain(ctx context.Context, client drainClient, store *queue.Store, agentID 
 	drainOpts := applyDrainOptions(opts)
 	var stats DrainStats
 
+	// stopDisabled ends a pass the server refuses for a disabled account.
+	stopDisabled := func() (DrainStats, error) {
+		stats.AccountDisabled = true
+		left, err := store.Pending(ctx)
+		if err != nil {
+			return stats, fmt.Errorf("ingest: drain: pending count: %w", err)
+		}
+		stats.Remaining = len(left)
+		return stats, nil
+	}
+
 	if hs, err := client.Handshake(ctx, branchdam.HandshakeRequest{AgentID: agentID}); err != nil {
 		stats.HandshakeErr = err
+		if errors.Is(err, branchdam.ErrAccountDisabled) {
+			return stopDisabled()
+		}
 	} else {
 		stats.HandshakeOK = hs.OK
 		stats.ServerVersion = hs.ServerVersion
@@ -214,6 +233,9 @@ func Drain(ctx context.Context, client drainClient, store *queue.Store, agentID 
 			eventUUID = r.NodeUUID
 		}
 		resp, err := client.PostNodeCreatedWithUUID(ctx, agentID, payload, eventUUID)
+		if errors.Is(err, branchdam.ErrAccountDisabled) {
+			return stopDisabled()
+		}
 		if err != nil {
 			_ = store.MarkNodeCreatedAttempt(ctx, r.NodeUUID, err.Error(), backoffFor(r.NodeCreatedAttempts+1, nowT))
 			continue
@@ -336,6 +358,9 @@ func Drain(ctx context.Context, client drainClient, store *queue.Store, agentID 
 			FastHash:   &fastHash,
 			FullHash:   &fullHash,
 		})
+		if errors.Is(err, branchdam.ErrAccountDisabled) {
+			return stopDisabled()
+		}
 		if err != nil {
 			var httpErr *branchdam.HTTPError
 			if errors.As(err, &httpErr) && httpErr.Classification() == branchdam.ClassificationFatal {

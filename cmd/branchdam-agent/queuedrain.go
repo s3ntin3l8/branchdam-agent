@@ -15,6 +15,7 @@ import (
 	"github.com/s3ntin3l8/branchdam-agent/internal/ingest"
 	"github.com/s3ntin3l8/branchdam-agent/internal/netgate"
 	"github.com/s3ntin3l8/branchdam-agent/internal/queue"
+	"github.com/s3ntin3l8/branchdam-agent/internal/tray"
 )
 
 // runQueueDrainCmd implements `branchdam-agent queue-drain`: the reconnect
@@ -125,9 +126,12 @@ func runDrainPass(w io.Writer, client *branchdam.Client, store *queue.Store, age
 		return 1
 	}
 
-	if stats.HandshakeErr != nil {
+	switch {
+	case stats.AccountDisabled:
+		_, _ = fmt.Fprintf(w, "%s Queued work is held until then.\n", tray.AccountDisabledMessage)
+	case stats.HandshakeErr != nil:
 		_, _ = fmt.Fprintf(w, "handshake: unreachable (%v) -- log-only, continuing (plan contract gap 2: not a resume mechanism)\n", stats.HandshakeErr)
-	} else {
+	default:
 		_, _ = fmt.Fprintf(w, "handshake: ok, server version %s\n", stats.ServerVersion)
 	}
 	_, _ = fmt.Fprintf(w, "node_created submitted: %d, archive copies done: %d, archive copies permanently failed: %d, rebases done: %d, rebases permanently failed: %d, still pending: %d\n",

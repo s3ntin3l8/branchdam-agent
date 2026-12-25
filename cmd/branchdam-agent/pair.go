@@ -14,6 +14,7 @@ import (
 
 	"github.com/s3ntin3l8/branchdam-agent/internal/branchdam"
 	"github.com/s3ntin3l8/branchdam-agent/internal/config"
+	"github.com/s3ntin3l8/branchdam-agent/internal/tray"
 )
 
 // runPairCmd implements `branchdam-agent pair <branchdam-url>`: paste a
@@ -102,8 +103,9 @@ func runPairCmd(args []string) int {
 }
 
 // helloFailure words a failed validation Hello() by what actually happened.
-// Only a 401/403 from the server means the key was rejected (the same split
-// HTTPError.Retryable uses); any other status (a proxy's 502, a 404 from the
+// A 403 ACCOUNT_DISABLED accepted the key but refuses the disabled owner, so it
+// says that instead. Any other 401/403 means the key was rejected; any other
+// status (a proxy's 502, a 404 from the
 // wrong path, a 503 for a server-side key misconfiguration) is reported as the
 // bare status without claiming the operator's key is at fault -- or fine --
 // and a dial/DNS/
@@ -112,6 +114,9 @@ func runPairCmd(args []string) int {
 // ErrPairingHelloFailed (callers classify on it) and preserve err via %w (the
 // loopback endpoint's 400/500 mapping uses errors.As for *HTTPError).
 func helloFailure(server string, err error) error {
+	if errors.Is(err, branchdam.ErrAccountDisabled) {
+		return fmt.Errorf("%w: %s (%w)", branchdam.ErrPairingHelloFailed, tray.AccountDisabledMessage, err)
+	}
 	var httpErr *branchdam.HTTPError
 	if errors.As(err, &httpErr) {
 		if httpErr.StatusCode == http.StatusUnauthorized || httpErr.StatusCode == http.StatusForbidden {

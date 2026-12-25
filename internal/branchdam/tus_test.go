@@ -60,6 +60,11 @@ func newTusServer(t *testing.T) (*tusServer, *httptest.Server) {
 
 func (ts *tusServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ts.hits.Add(1)
+	// A HEAD 403 makes the client ask /hello why: an ordinary signed agent
+	// request, not a tus one, so none of the checks below apply to it.
+	if r.URL.Path == "/api/v1/agent/hello" && ts.override != nil && ts.override(w, r) {
+		return
+	}
 	if r.Header.Get("Tus-Resumable") != "1.0.0" {
 		ts.t.Errorf("%s %s without Tus-Resumable: 1.0.0", r.Method, r.URL.Path)
 	}
