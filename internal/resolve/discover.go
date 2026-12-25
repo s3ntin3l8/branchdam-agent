@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	"github.com/s3ntin3l8/branchdam-agent/internal/sqliteuri"
 )
 
 // CandidateDatabaseURLs returns file: URLs for DaVinci Resolve's local
@@ -37,7 +39,10 @@ func CandidateDatabaseURLs(goos, home, appData string) []string {
 			return nil
 		}
 		dbPath := filepath.Join(home, "Library", "Application Support", "Blackmagic Design", "DaVinci Resolve", "Support", "Manager", "Cache", "sqlite", "DaVinciResolveDatabase.db")
-		return []string{"file:" + dbPath + "?mode=ro"}
+		// Only what SQLite reads as URI syntax is escaped: this string is
+		// also the input of ScopeID and VirtualNodeUUID, so it must not
+		// change for a path that already opened.
+		return []string{"file:" + sqliteuri.EscapePath(dbPath) + "?mode=ro"}
 	default:
 		// Linux and other Unix-like systems. The tray doesn't run on
 		// all of these, but the package must compile and be testable
@@ -47,7 +52,8 @@ func CandidateDatabaseURLs(goos, home, appData string) []string {
 			return nil
 		}
 		dbPath := filepath.Join(home, ".local", "share", "DaVinciResolve", "Support", "Manager", "Cache", "sqlite", "DaVinciResolveDatabase.db")
-		return []string{"file:" + dbPath + "?mode=ro"}
+		// See the darwin case.
+		return []string{"file:" + sqliteuri.EscapePath(dbPath) + "?mode=ro"}
 	}
 }
 

@@ -105,6 +105,34 @@ func TestCandidateDatabaseURLsUnsupported(t *testing.T) {
 	}
 }
 
+// A home directory holding '%', '#' or spaces must still open, and the URL
+// must keep its old form (it feeds ScopeID) for everything SQLite does not
+// read as URI syntax.
+func TestCandidateDatabaseURLsOpenEscapedHome(t *testing.T) {
+	home := filepath.Join(t.TempDir(), "O'Brien %20 #1")
+	urls := CandidateDatabaseURLs("linux", home, "")
+	dir := filepath.Join(home, ".local", "share", "DaVinciResolve", "Support", "Manager", "Cache", "sqlite")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	plain := filepath.Join(t.TempDir(), "plain.db")
+	db, err := openTestDB(plain)
+	if err != nil {
+		t.Fatalf("create test db: %v", err)
+	}
+	_ = db.Close()
+	if err := os.Rename(plain, filepath.Join(dir, "DaVinciResolveDatabase.db")); err != nil {
+		t.Fatal(err)
+	}
+	got, err := DiscoverDatabaseURL(context.Background(), urls)
+	if err != nil || got != urls[0] {
+		t.Fatalf("DiscoverDatabaseURL = %q, %v; want %q", got, err, urls[0])
+	}
+	if !strings.Contains(got, "O'Brien %2520 %231") {
+		t.Errorf("unexpected escaping in %q", got)
+	}
+}
+
 func TestDiscoverDatabaseURLFound(t *testing.T) {
 	// Create a temp SQLite database.
 	tmpDir := t.TempDir()

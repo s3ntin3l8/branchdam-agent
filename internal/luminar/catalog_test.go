@@ -3,7 +3,9 @@ package luminar
 import (
 	"context"
 	"database/sql"
+	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	_ "modernc.org/sqlite"
@@ -251,15 +253,40 @@ func TestDumpSchema(t *testing.T) {
 	}
 }
 
-func TestOpenRejectsPathWithQueryOrFragmentCharacters(t *testing.T) {
+func TestOpenPathWithURICharacters(t *testing.T) {
 	ctx := context.Background()
-	for _, bad := range []string{
-		"/tmp/catalog.db?immutable=1",
-		"/tmp/catalog.db#frag",
-	} {
-		if _, err := Open(ctx, bad); err == nil {
-			t.Errorf("Open(%q): expected an error, got nil -- a '?'/'#' in the path can be misinterpreted as DSN query parameters", bad)
-		}
+	names := []string{"My%20Catalog", "a#b c", "100%"}
+	if runtime.GOOS != "windows" { // '?' is not a legal Windows filename character
+		names = append(names, "what?", "c?immutable=1")
+	}
+	for _, name := range names {
+		t.Run(name, func(t *testing.T) {
+			// The fixture helper concatenates its DSN, and t.TempDir embeds
+			// the subtest name, so build it in a plainly named directory.
+			fixtureDir, err := os.MkdirTemp("", "fixture")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = os.RemoveAll(fixtureDir) }()
+			plain := createFixtureCatalog(t, fixtureDir)
+			dir := filepath.Join(t.TempDir(), name)
+			if err := os.Mkdir(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(dir, name+".db")
+			if err := os.Rename(plain, path); err != nil {
+				t.Fatal(err)
+			}
+			cat, err := Open(ctx, path)
+			if err != nil {
+				t.Fatalf("Open(%q): %v", path, err)
+			}
+			defer func() { _ = cat.Close() }()
+			objs, err := cat.DumpSchema(ctx)
+			if err != nil || len(objs) == 0 {
+				t.Fatalf("DumpSchema = %v, %v; want the fixture's tables", objs, err)
+			}
+		})
 	}
 }
 
