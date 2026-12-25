@@ -1198,8 +1198,8 @@ func TestAutoEjectSkippedOnIngestErrors(t *testing.T) {
 	if ejected {
 		t.Error("expected card NOT to be ejected when ingest has errors")
 	}
-	if notifMsg != "" {
-		t.Errorf("expected no notification on failed ingest, got %q", notifMsg)
+	if want := "1 file from CARD was not imported -- keep the card"; notifMsg != want {
+		t.Errorf("notification = %q, want %q", notifMsg, want)
 	}
 }
 

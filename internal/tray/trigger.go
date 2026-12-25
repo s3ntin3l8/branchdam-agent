@@ -100,7 +100,15 @@ func (r *Runner) triggerIngest(ctx context.Context, cardPath string, isDetection
 				r.forgetDetected(cardPath)
 				return IngestSummary{CardPath: cardPath, Err: ctx.Err()}
 			}
+			// The prompt failed or timed out: the card is not offered
+			// again until it is re-inserted, so say it was not imported.
 			if err != nil {
+				r.mu.Lock()
+				notifier := r.notifier
+				r.mu.Unlock()
+				if notifier != nil {
+					notifier("branchDAM Agent", promptUnansweredNotice(volumeName(cardPath)))
+				}
 				return IngestSummary{CardPath: cardPath, Err: err}
 			}
 			if !proceed {
@@ -321,6 +329,15 @@ func (r *Runner) triggerIngest(ctx context.Context, cardPath string, isDetection
 		isMountPointFn = eject.IsMountPoint
 	}
 
+	// A user cancel or a shutdown (ctx) is not a failure to report. A
+	// full server was already reported above, when the run was refused.
+	var noRoom *ingest.InsufficientServerSpaceError
+	failed := summary.Err != nil || summary.Failed > 0
+	if failed && !summary.Canceled && ctx.Err() == nil && !errors.As(summary.Err, &noRoom) && notifier != nil {
+		keepCard := !summary.InPlace && (isDetection || isOnCardVolume(cardPath, cardRoots, destRoots...))
+		notifier("branchDAM Agent", failedNotice(summary, volName, keepCard))
+	}
+
 	if summary.Deferred > 0 && notifier != nil {
 		notifier("branchDAM Agent", deferredNotice(summary, volName))
 	}
@@ -369,6 +386,29 @@ func (r *Runner) triggerIngest(ctx context.Context, cardPath string, isDetection
 	}
 
 	return summary
+}
+
+// promptUnansweredNotice is the notification for a detected card whose
+// import prompt ended without an answer.
+func promptUnansweredNotice(volName string) string {
+	return fmt.Sprintf("%s was not imported: the import prompt closed without an answer -- use Ingest now", volName)
+}
+
+// failedNotice is the notification for a run that failed, wholly or for some
+// of its files. keepCard is false for an import that has no card behind it.
+func failedNotice(s IngestSummary, volName string, keepCard bool) string {
+	advice := "run the import again"
+	if keepCard {
+		advice = "keep the card"
+	}
+	switch s.Failed {
+	case 0:
+		return fmt.Sprintf("Import of %s failed -- %s", volName, advice)
+	case 1:
+		return fmt.Sprintf("1 file from %s was not imported -- %s", volName, advice)
+	default:
+		return fmt.Sprintf("%d files from %s were not imported -- %s", s.Failed, volName, advice)
+	}
 }
 
 // queuedClause is the notification wording for uploads recorded in queue.db

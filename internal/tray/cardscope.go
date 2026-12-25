@@ -99,6 +99,19 @@ func IsCardVolumeRoot(path string, cardRoots []string, destRoots ...string) bool
 	return isCardVolumeRoot(path, cardRoots, destRoots...)
 }
 
+// isOnCardVolume reports whether path is a card volume root or a folder on
+// one, so a manual import of CARD/DCIM still counts as coming from a card.
+func isOnCardVolume(path string, cardRoots []string, destRoots ...string) bool {
+	for p := filepath.Clean(path); ; p = filepath.Dir(p) {
+		if isCardVolumeRoot(p, cardRoots, destRoots...) {
+			return true
+		}
+		if filepath.Dir(p) == p {
+			return false
+		}
+	}
+}
+
 // overlapsAny reports whether path equals, contains, or is contained in any
 // non-empty entry of roots. Both sides are compared as written and with
 // symlinks resolved (when resolvable), so an archiveRoot configured through
