@@ -271,7 +271,8 @@ func Drain(ctx context.Context, client drainClient, store *queue.Store, agentID 
 		if r.ArchiveCopyStatus != queue.StatusPending {
 			continue
 		}
-		if r.ArchiveCopyNextAttemptUnix > nowT.Unix() {
+		// now(), not nowT: a backoff can expire while earlier copies run.
+		if r.ArchiveCopyNextAttemptUnix > now().Unix() {
 			continue
 		}
 		copyOpts := []WriteOption{WithContext(copyCtx)}

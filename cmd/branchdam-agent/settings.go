@@ -39,8 +39,8 @@ type configSettings struct {
 	runner *tray.Runner
 
 	// lifetime is the tray process's own context (nil in tests): the drainer
-	// reload() builds bounds queued uploads with it, not with a pass
-	// deadline.
+	// reload() builds bounds queued uploads and archive copies with it,
+	// not with a pass deadline.
 	lifetime context.Context //nolint:containedctx // the process lifetime, handed to the drainer
 
 	// resolveInstaller is the DaVinci Resolve render-hook installer
@@ -1075,16 +1075,9 @@ func resolveServerConfig(ctx context.Context, cfg *config.Config, configPath str
 		client = newServerClient(*cfg, configPath)
 
 		hsCtx, hsCancel := context.WithTimeout(ctx, hsTimeout)
-		if hs, err := client.Handshake(hsCtx, branchdam.HandshakeRequest{AgentID: cfg.AgentID}); err != nil {
-			slog.Warn("could not sync naming template from server handshake"+warnPrefix+"; using the server's last template, or the config value", "err", err)
-			if stored := storedNamingTemplate(cfg.Server.BaseURL); stored != "" {
-				cfg.Ingest.PathTemplate = stored
-			}
-		} else {
-			rememberNamingTemplate(cfg.Server.BaseURL, hs.NamingTemplate)
-			if hs.NamingTemplate != "" {
-				cfg.Ingest.PathTemplate = hs.NamingTemplate
-			}
+		hs, err := client.Handshake(hsCtx, branchdam.HandshakeRequest{AgentID: cfg.AgentID})
+		syncNamingTemplate(cfg, hs, err, warnPrefix)
+		if err == nil {
 			locations = handshakeLocations{known: true, list: hs.StorageLocations}
 		}
 		hsCancel()

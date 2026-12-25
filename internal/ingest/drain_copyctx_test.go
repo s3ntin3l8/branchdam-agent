@@ -84,3 +84,28 @@ func TestDrainCancelledArchiveCopyIsNotAnAttempt(t *testing.T) {
 		}
 	}
 }
+
+// TestDrainCopiesARowWhoseBackoffExpiredDuringThePass: a row that is not yet
+// due when the pass starts is still copied if an earlier copy outlasts its
+// backoff.
+func TestDrainCopiesARowWhoseBackoffExpiredDuringThePass(t *testing.T) {
+	dir := t.TempDir()
+	store := openStoreT(t)
+	seedMediaRow(t, store, dir, "uuid-a", []byte("first"))
+	seedMediaRow(t, store, dir, "uuid-b", []byte("second"))
+
+	clock := time.Unix(1_800_000_000, 0)
+	if err := store.MarkArchiveCopyAttempt(context.Background(), "uuid-b", "earlier failure", clock.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	// The first copy takes longer than uuid-b's backoff.
+	hookArchiveVerify(t, func() { clock = clock.Add(2 * time.Minute) })
+
+	stats, err := Drain(context.Background(), &fakeDrainClient{}, store, "agent-1", func() time.Time { return clock })
+	if err != nil {
+		t.Fatalf("Drain: %v", err)
+	}
+	if stats.ArchiveCopiesDone != 2 {
+		t.Fatalf("ArchiveCopiesDone = %d, want 2", stats.ArchiveCopiesDone)
+	}
+}

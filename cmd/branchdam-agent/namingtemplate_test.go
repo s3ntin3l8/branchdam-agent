@@ -115,3 +115,47 @@ func loadTestConfig(t *testing.T, path string) config.Config {
 	}
 	return cfg
 }
+
+// TestRunIngestKeepsTheServersNamingTemplate: a headless ingest records the
+// template its handshake got and uses it again when the handshake fails.
+func TestRunIngestKeepsTheServersNamingTemplate(t *testing.T) {
+	const tpl = "{yyyy}/headless/{original_name}"
+	var up atomic.Bool
+	up.Store(true)
+	srv := templateServer(t, &up, tpl)
+
+	dir := t.TempDir()
+	local, archive := filepath.Join(dir, "local"), filepath.Join(dir, "archive")
+	if err := os.MkdirAll(archive, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cfgPath := filepath.Join(dir, "config.yaml")
+	cfgYAML := "agentId: test-agent\nserver:\n  baseUrl: " + srv.URL + "\n  apiKey: test-key\n" +
+		"ingest:\n  uploadStream: false\n  localEditRoot: " + yamlQuote(local) + "\n  archiveRoot: " + yamlQuote(archive) + "\n" +
+		"pathMappings:\n  - workstationPath: " + yamlQuote(archive) + "\n    containerPath: /storage/archive\n" +
+		"offline:\n  queueDbPath: " + yamlQuote(filepath.Join(dir, "queue.db")) + "\n  tier0ContainerRoot: /storage/staging\n"
+	if err := os.WriteFile(cfgPath, []byte(cfgYAML), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// An empty card: only the handshake matters for what is stored.
+	if code := runIngestCmd([]string{"-config", cfgPath, "-card", t.TempDir()}); code != 0 {
+		t.Fatalf("ingest exit code %d", code)
+	}
+	if got := storedNamingTemplate(srv.URL); got != tpl {
+		t.Fatalf("stored template = %q, want %q", got, tpl)
+	}
+
+	up.Store(false)
+	card := t.TempDir()
+	if err := os.WriteFile(filepath.Join(card, "IMG_0001.JPG"), []byte("frame"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Offline ingest: the handshake is the only call that needs the server.
+	if code := runIngestCmd([]string{"-config", cfgPath, "-card", card, "-offline"}); code != 0 {
+		t.Fatalf("offline ingest exit code %d", code)
+	}
+	year := time.Now().Format("2006")
+	if _, err := os.Stat(filepath.Join(local, year, "headless", "IMG_0001.JPG")); err != nil {
+		t.Errorf("ingest with the handshake failing did not use the stored template: %v", err)
+	}
+}

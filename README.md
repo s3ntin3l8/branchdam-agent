@@ -359,7 +359,7 @@ doc comment and [`docs/luminar-catalog.md`](docs/luminar-catalog.md).
 
 **Config fallback.** `-catalog` and `-node-index` fall back to `integrations.luminar.catalogPath`
 and `integrations.nodeIndexPath` in config when the flag isn't passed at all, so a config the tray
-also uses (once wired up) works for the CLI too -- an explicit flag always wins. `-dry-run` gets
+also uses works for the CLI too -- an explicit flag always wins. `-dry-run` gets
 **no** config fallback, deliberately: `integrations.luminar.dryRun` defaults to `true` even when
 `config.yaml` has no `integrations:` block at all, so falling back would silently turn every
 already-scripted `luminar-sync -catalog X -node-index Y` invocation (cron, CI, ...) into a no-op
@@ -505,8 +505,9 @@ and skip this wait. Tip: moving a finished folder into the watched folder on the
 (a rename) preserves its old timestamps and is seen as complete as soon as the settle interval
 passes.
 
-**Offline queue.** Unless `offline.queueEnabled: false`, the tray opens `queue.db` itself (next to
-`config.yaml`, or at `offline.queueDbPath`) and runs drain and prune passes on their own background
+**Offline queue.** Unless `offline.queueEnabled: false`, the tray opens `queue.db` itself (in the
+agent's config directory, `os.UserConfigDir()/branchdam-agent`, next to the default `config.yaml`,
+or at `offline.queueDbPath`) and runs drain and prune passes on their own background
 timers (`offline.drainIntervalSecs`, default 5s;
 `prune.intervalMinutes`, default 30, only when `prune.enabled: true`) -- no separate
 `queue-drain -watch`/`prune -watch` process is needed while the tray is running (see

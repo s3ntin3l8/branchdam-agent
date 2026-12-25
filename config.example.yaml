@@ -99,12 +99,14 @@ ingest:
   # drain). Set to -1 to disable the check entirely.
   # preflightTimeoutSecs: 5
   # Defer upload-stream bytes and queue drain HTTP calls when on a metered
-  # or hotspot connection (e.g. cellular, tethered). A held-back upload keeps
-  # its verified local copy and is queued, then sent automatically once the
-  # link is unmetered, so the card can be ejected. Only with the queue off
-  # (offline.queueEnabled: false), or if writing to it fails, do you have to
-  # re-insert the card (see docs/offline-queue.md, "Upload mode on a metered
-  # connection"). Default false.
+  # or hotspot connection (e.g. cellular, tethered). A held-back upload of a
+  # copied (card) file keeps its verified local copy and is queued, then sent
+  # automatically once the link is unmetered, so the card can be ejected. Only
+  # with the queue off (offline.queueEnabled: false), or if writing to it
+  # fails, do you have to re-insert the card (see docs/offline-queue.md,
+  # "Upload mode on a metered connection"). An in-place import (`ingest
+  # -in-place`, or "Upload in place" under "Import from folder...") is never
+  # queued: run it again. Default false.
   # pauseUploadOnMetered: false
   # Automatically unmount and eject the camera card volume after a successful
   # verified ingest. Only a card volume directly under one of cardRoots that
@@ -149,7 +151,8 @@ offline:
   # Where queue.db is created/opened. Must be on writable, persistent local
   # storage -- this file is the entire crash-safety guarantee (see
   # docs/offline-queue.md). Empty or unset means queue.db in the agent's
-  # config directory, next to config.yaml (%AppData%\\branchdam-agent on
+  # config directory, next to the default config.yaml -- not next to a
+  # ./config.yaml or -config file elsewhere (%AppData%\\branchdam-agent on
   # Windows, ~/Library/Application Support/branchdam-agent on macOS,
   # ~/.config/branchdam-agent on Linux). Most installs should leave it unset.
   # queueDbPath: "/path/to/queue.db"
