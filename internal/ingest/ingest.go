@@ -370,7 +370,7 @@ func (e *Engine) IngestCard(ctx context.Context, cardRoot string) (CardResult, e
 		rt.startFile(path, 3)
 		switch {
 		case upload == nil:
-			fr, self = e.ingestFile(ctx, path, master, stemSuffix, frames, &dedup, rt)
+			fr, self = e.ingestFile(ctx, path, master, byName, stemSuffix, frames, &dedup, rt)
 		case isSidecarExt(cardFileExt(path)):
 			fr = e.uploadSidecar(ctx, path, upload, master, byName, rt)
 		default:
@@ -415,9 +415,10 @@ func (e *Engine) IngestCard(ctx context.Context, cardRoot string) (CardResult, e
 // copies already in place does not take that as proof of registration
 // (confirmRegistered).
 //
-// master is the file a sidecar or paired AAC belongs to, if any. self is
-// what this file hands its dependents, nil for a sidecar or an unreadable source.
-func (e *Engine) ingestFile(ctx context.Context, srcPath string, master *cardMaster, stemSuffix map[string]string, frames frameSets, dedup *dedupState, rt *runTracker) (fr FileResult, self *cardMaster) {
+// master is the file a sidecar or paired AAC belongs to, if any, and byName
+// says a sidecar matched its full file name. self is what this file hands its
+// dependents, nil for a sidecar or an unreadable source.
+func (e *Engine) ingestFile(ctx context.Context, srcPath string, master *cardMaster, byName bool, stemSuffix map[string]string, frames frameSets, dedup *dedupState, rt *runTracker) (fr FileResult, self *cardMaster) {
 	fr = FileResult{SourcePath: srcPath}
 
 	ext := cardFileExt(srcPath)
@@ -453,6 +454,11 @@ func (e *Engine) ingestFile(ctx context.Context, srcPath string, master *cardMas
 	}
 	fr.Exif = exif
 
+	// A sidecar with a resolved master takes its name from that master and
+	// stays out of the stem's suffix memory.
+	if fr.IsSidecar && vars.nameAfterMaster(master, byName) {
+		stemSuffix = nil
+	}
 	stem, _ := splitBase(vars.OriginalName)
 	stemKey := filepath.Join(filepath.Dir(srcPath), stem)
 	knownSuffix := ""
@@ -469,6 +475,7 @@ func (e *Engine) ingestFile(ctx context.Context, srcPath string, master *cardMas
 	relPath := resolution.RelPath
 	if self != nil {
 		self.vars.destinationDir = filepath.Dir(relPath)
+		self.relPath = relPath
 	}
 	archivePath := filepath.Join(e.Ingest.ArchiveRoot, relPath)
 	localPath := filepath.Join(e.Ingest.LocalEditRoot, relPath)

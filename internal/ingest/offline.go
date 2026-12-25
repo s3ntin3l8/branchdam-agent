@@ -175,9 +175,9 @@ func (e *Engine) IngestCardOffline(ctx context.Context, cardRoot string) (Offlin
 	stemSuffix := make(map[string]string)
 	frames := make(frameSets)
 	var result OfflineCardResult
-	err := walkCard(ctx, cardRoot, e.Ingest.AllowedExtensions, func(path string, master *cardMaster, _, duplicate bool) *cardMaster {
+	err := walkCard(ctx, cardRoot, e.Ingest.AllowedExtensions, func(path string, master *cardMaster, byName, duplicate bool) *cardMaster {
 		rt.startFile(path, 2)
-		fr, self := e.ingestFileOffline(ctx, path, master, stemSuffix, frames, &dedup, archiveReachable, rt)
+		fr, self := e.ingestFileOffline(ctx, path, master, byName, stemSuffix, frames, &dedup, archiveReachable, rt)
 		// Classify via Outcome() so live RunProgress matches the CLI report
 		// and tray summary (freshly queued sidecars are OfflineOutcomeSkipped,
 		// and resumed files are OfflineOutcomeResumed).
@@ -265,8 +265,8 @@ func (e *Engine) IngestCardOffline(ctx context.Context, cardRoot string) (Offlin
 // EVENT_NODE_CREATED, no rebase -- only the local write and the archive-copy
 // queue row, mirroring IngestCard's sidecar handling.
 //
-// master and self are as in ingestFile.
-func (e *Engine) ingestFileOffline(ctx context.Context, srcPath string, master *cardMaster, stemSuffix map[string]string, frames frameSets, dedup *dedupState, archiveReachable bool, rt *runTracker) (fr OfflineFileResult, self *cardMaster) {
+// master, byName and self are as in ingestFile.
+func (e *Engine) ingestFileOffline(ctx context.Context, srcPath string, master *cardMaster, byName bool, stemSuffix map[string]string, frames frameSets, dedup *dedupState, archiveReachable bool, rt *runTracker) (fr OfflineFileResult, self *cardMaster) {
 	fr = OfflineFileResult{SourcePath: srcPath}
 
 	ext := cardFileExt(srcPath)
@@ -304,6 +304,9 @@ func (e *Engine) ingestFileOffline(ctx context.Context, srcPath string, master *
 					}
 					return vars
 				}}
+				if rel, err := filepath.Rel(e.Ingest.LocalEditRoot, existing.LocalPath); err == nil && filepath.IsLocal(rel) {
+					self.relPath = rel
+				}
 			}
 			fr.Skipped = fr.IsSidecar
 			if fr.IsSidecar {
@@ -336,6 +339,11 @@ func (e *Engine) ingestFileOffline(ctx context.Context, srcPath string, master *
 		self = &cardMaster{vars: vars}
 	}
 
+	// A sidecar with a resolved master takes its name from that master and
+	// stays out of the stem's suffix memory.
+	if fr.IsSidecar && vars.nameAfterMaster(master, byName) {
+		stemSuffix = nil
+	}
 	stem, _ := splitBase(vars.OriginalName)
 	stemKey := filepath.Join(filepath.Dir(srcPath), stem)
 	knownSuffix := ""
@@ -355,6 +363,7 @@ func (e *Engine) ingestFileOffline(ctx context.Context, srcPath string, master *
 	relPath := resolution.RelPath
 	if self != nil {
 		self.vars.destinationDir = filepath.Dir(relPath)
+		self.relPath = relPath
 	}
 	archivePath := filepath.Join(e.Ingest.ArchiveRoot, relPath)
 	localPath := filepath.Join(e.Ingest.LocalEditRoot, relPath)
@@ -470,6 +479,7 @@ func (e *Engine) ingestFileOffline(ctx context.Context, srcPath string, master *
 			}
 			if self != nil {
 				self.vars.destinationDir = filepath.Dir(candidate.RelPath)
+				self.relPath = candidate.RelPath
 			}
 			reused = true
 			break

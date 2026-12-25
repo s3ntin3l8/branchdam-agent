@@ -148,6 +148,9 @@ type cardMaster struct {
 	captureTimestamp int64
 	// vars supplies the master's directory when naming a dependent file.
 	vars TemplateVars
+	// relPath is the destination the master resolved to in NAS or offline
+	// mode, relative to the roots. Empty when it never got that far.
+	relPath string
 	// loadVars, when set, produces vars on first use: a resumed offline
 	// master reads no metadata unless a dependent file still needs it.
 	loadVars func() TemplateVars
