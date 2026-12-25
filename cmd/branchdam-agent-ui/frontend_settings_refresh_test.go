@@ -88,8 +88,9 @@ function renderSettingsForm(sv) {
 }
 `)
 	b.Write(refresh)
+	b.WriteString("let fieldIdSeq = 0;\n")
 	b.WriteString(extractJSConst(t, src, "pendingSaves"))
-	for _, fn := range []string{"resolveRequiredNote", "fieldNote", "withNote", "setFieldStatus", "savedStatusText", "saveSetting", "renderTextField", "renderFolderListField", "renderChipListField", "renderPathMappingField"} {
+	for _, fn := range []string{"labelControl", "statusSpan", "resolveRequiredNote", "fieldNote", "withNote", "setFieldStatus", "savedStatusText", "saveSetting", "renderTextField", "renderFolderListField", "renderChipListField", "renderPathMappingField"} {
 		b.WriteString(extractJSFunction(t, src, fn))
 	}
 	for _, fn := range []string{"saveSettingNow", "loadSettings"} {
