@@ -122,7 +122,7 @@ func archiveModes(cfg config.Config, client *branchdam.Client) tray.ArchiveModes
 	uploadStream := cfg.Ingest.EffectiveUploadStream()
 	return tray.ArchiveModes{
 		Root: cfg.Ingest.ArchiveRoot,
-		Prober: func(pctx context.Context, root string) bool {
+		Prober: func(pctx context.Context, root string) (bool, ingest.HoldReason) {
 			return probeArchive(pctx, root, client, uploadStream)
 		},
 		UploadMode:      uploadStream,

@@ -21,6 +21,7 @@ import (
 	"github.com/s3ntin3l8/branchdam-agent/internal/agentlog"
 	"github.com/s3ntin3l8/branchdam-agent/internal/branchdam"
 	"github.com/s3ntin3l8/branchdam-agent/internal/config"
+	"github.com/s3ntin3l8/branchdam-agent/internal/ingest"
 	"github.com/s3ntin3l8/branchdam-agent/internal/tray"
 )
 
@@ -581,16 +582,16 @@ func TestProbeArchiveLocal(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if !probeArchive(context.Background(), archiveDir, nil, false) {
+	if ok, _ := probeArchive(context.Background(), archiveDir, nil, false); !ok {
 		t.Errorf("probeArchive(%q) = false, want true for existing directory", archiveDir)
 	}
 
 	missingDir := filepath.Join(dir, "nonexistent")
-	if probeArchive(context.Background(), missingDir, nil, false) {
+	if ok, _ := probeArchive(context.Background(), missingDir, nil, false); ok {
 		t.Errorf("probeArchive(%q) = true, want false for missing directory", missingDir)
 	}
 
-	if probeArchive(context.Background(), "", nil, false) {
+	if ok, _ := probeArchive(context.Background(), "", nil, false); ok {
 		t.Error("probeArchive(\"\") = true, want false for empty archiveRoot")
 	}
 }
@@ -605,7 +606,7 @@ func TestProbeArchiveUploadStream(t *testing.T) {
 		w.WriteHeader(http.StatusNotFound)
 	}))
 	defer srvOK.Close()
-	if !probeArchive(context.Background(), "", branchdam.New(srvOK.URL, "0123456789abcdef0123456789abcdef"), true) {
+	if ok, _ := probeArchive(context.Background(), "", branchdam.New(srvOK.URL, "0123456789abcdef0123456789abcdef"), true); !ok {
 		t.Errorf("probeArchive with authenticated hello 200 returned false, want true")
 	}
 
@@ -613,7 +614,7 @@ func TestProbeArchiveUploadStream(t *testing.T) {
 		w.WriteHeader(http.StatusInternalServerError)
 	}))
 	defer srvErr.Close()
-	if probeArchive(context.Background(), "", branchdam.New(srvErr.URL, "0123456789abcdef0123456789abcdef"), true) {
+	if ok, _ := probeArchive(context.Background(), "", branchdam.New(srvErr.URL, "0123456789abcdef0123456789abcdef"), true); ok {
 		t.Errorf("probeArchive with hello 500 returned true, want false")
 	}
 
@@ -621,19 +622,29 @@ func TestProbeArchiveUploadStream(t *testing.T) {
 		http.Error(w, "invalid or missing X-API-Key", http.StatusUnauthorized)
 	}))
 	defer srv401.Close()
-	if !probeArchive(context.Background(), "", branchdam.New(srv401.URL, "0123456789abcdef0123456789abcdef"), true) { // pragma: allowlist secret
+	if ok, _ := probeArchive(context.Background(), "", branchdam.New(srv401.URL, "0123456789abcdef0123456789abcdef"), true); !ok { // pragma: allowlist secret
 		t.Errorf("probeArchive with hello 401 returned false, want true (a refusal is not an unreachable server)")
 	}
 
-	if probeArchive(context.Background(), "", nil, true) {
+	if ok, _ := probeArchive(context.Background(), "", nil, true); ok {
 		t.Error("probeArchive with nil client returned true, want false")
 	}
 
 	srvClosed := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
 	closedURL := srvClosed.URL
 	srvClosed.Close()
-	if probeArchive(context.Background(), "", branchdam.New(closedURL, "0123456789abcdef0123456789abcdef"), true) {
+	if ok, _ := probeArchive(context.Background(), "", branchdam.New(closedURL, "0123456789abcdef0123456789abcdef"), true); ok {
 		t.Error("probeArchive with closed server returned true, want false")
+	}
+
+	srvMoved := httptest.NewServer(http.RedirectHandler("https://moved.example/", http.StatusMovedPermanently))
+	defer srvMoved.Close()
+	moved := branchdam.New(srvMoved.URL, "0123456789abcdef0123456789abcdef") // pragma: allowlist secret
+	if ok, hold := probeArchive(context.Background(), "", moved, true); ok || hold != ingest.HoldRedirected {
+		t.Errorf("probeArchive with a redirect = (%v, %q), want (false, redirected)", ok, hold)
+	}
+	if _, err := (&helloProbe{client: moved}).Probe(context.Background()); !errors.Is(err, tray.ErrProbeRedirected) {
+		t.Errorf("Probe err = %v, want tray.ErrProbeRedirected", err)
 	}
 }
 

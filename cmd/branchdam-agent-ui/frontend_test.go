@@ -265,6 +265,14 @@ assert.ok(held.includes("3 waiting for an unmetered connection"), held); // queu
 
 renderIngest({
   busy: false,
+  lastIngest: { startedAt: "2026-12-08T10:00:00Z", deferred: 2, deferredRedirected: 2, queued: 1, queuedRedirected: 1 },
+});
+assert.ok(ingestEl.innerHTML.includes("2 held (server redirects, correct server.baseUrl)"), ingestEl.innerHTML);
+assert.ok(ingestEl.innerHTML.includes("1 queued — server redirects, correct server.baseUrl to upload"), ingestEl.innerHTML);
+assert.ok(!ingestEl.innerHTML.includes("unmetered"), ingestEl.innerHTML);
+
+renderIngest({
+  busy: false,
   lastIngest: { startedAt: "2026-12-08T10:00:00Z", submitted: 0, skipped: 75, failed: 0, deferred: 2640, deferredUnreachable: 2640 },
 });
 assert.ok(ingestEl.innerHTML.includes("0 / 75 / 0 · 2,640 held (server unreachable) — import again"), ingestEl.innerHTML);

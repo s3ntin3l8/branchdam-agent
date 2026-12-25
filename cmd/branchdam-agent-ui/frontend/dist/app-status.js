@@ -557,8 +557,10 @@ function renderIngest(status, nowMs = Date.now()) {
       if (deferredHeld > 0) {
         const unreachable = last.deferredUnreachable ?? 0;
         const storageFull = last.deferredStorageFull ?? 0;
+        const redirected = last.deferredRedirected ?? 0;
         let why = "metered connection";
-        if (unreachable === deferredHeld) why = "server unreachable";
+        if (redirected > 0) why = "server redirects, correct server.baseUrl";
+        else if (unreachable === deferredHeld) why = "server unreachable";
         else if (storageFull === deferredHeld) why = "server storage full";
         else if (unreachable > 0 || storageFull > 0) why = "server unreachable";
         const grouped = String(deferredHeld).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
@@ -573,19 +575,23 @@ function renderIngest(status, nowMs = Date.now()) {
       if (last.resumed) rows.push(["Resumed from earlier run", `${last.resumed ?? 0}`]);
       if (last.duplicates) rows.push(["Duplicate filenames", last.duplicates]);
       // One row per hold reason (ingest.HoldReason): a metered connection
-      // an unreachable server or a full server disk. The unreachable and
-      // storage-full parts are counted apart; the rest is metered.
+      // an unreachable or redirecting server, or a full server disk. All but
+      // metered are counted apart; the rest is metered.
       const deferredUnreachable = last.deferredUnreachable ?? 0;
       const deferredStorageFull = last.deferredStorageFull ?? 0;
-      const deferredMetered = (last.deferred ?? 0) - deferredUnreachable - deferredStorageFull;
+      const deferredRedirected = last.deferredRedirected ?? 0;
+      const deferredMetered = (last.deferred ?? 0) - deferredUnreachable - deferredRedirected - deferredStorageFull;
       const queuedUnreachable = last.queuedUnreachable ?? 0;
       const queuedStorageFull = last.queuedStorageFull ?? 0;
-      const queuedMetered = (last.queued ?? 0) - queuedUnreachable - queuedStorageFull;
+      const queuedRedirected = last.queuedRedirected ?? 0;
+      const queuedMetered = (last.queued ?? 0) - queuedUnreachable - queuedRedirected - queuedStorageFull;
       if (!last.inPlace && deferredMetered > 0) rows.push(["Waiting for unmetered connection", raw(pill(`${deferredMetered} on card -- not ejected`, "warn"))]);
       if (!last.inPlace && deferredUnreachable > 0) rows.push(["Server unreachable", raw(pill(`${deferredUnreachable} on card -- not ejected; re-insert it to retry`, "warn"))]);
+      if (!last.inPlace && deferredRedirected > 0) rows.push(["Server redirects", raw(pill(`${deferredRedirected} on card -- not ejected; correct server.baseUrl, then re-insert it`, "warn"))]);
       if (!last.inPlace && deferredStorageFull > 0) rows.push(["Server storage full", raw(pill(`${deferredStorageFull} on card -- not ejected; re-insert it once the server has room`, "warn"))]);
       if (queuedMetered > 0) rows.push(["Queued for upload", `${queuedMetered} waiting for an unmetered connection`]);
       if (queuedUnreachable > 0) rows.push(["Queued for upload", `${queuedUnreachable} queued — server unreachable, uploads automatically`]);
+      if (queuedRedirected > 0) rows.push(["Queued for upload", `${queuedRedirected} queued — server redirects, correct server.baseUrl to upload`]);
       if (queuedStorageFull > 0) rows.push(["Queued for upload", `${queuedStorageFull} queued — server storage full, uploads automatically once there is room`]);
       if (last.offline) rows.push(["Mode", "Offline queue"]);
       if (last.inPlace) {

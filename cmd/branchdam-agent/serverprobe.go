@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/s3ntin3l8/branchdam-agent/internal/branchdam"
@@ -68,6 +69,11 @@ func (p *helloProbe) Probe(ctx context.Context) (string, error) {
 // generic status-code message is intentionally as far as this goes for
 // anything other than the two curated cases below.
 func mapProbeError(err error) error {
+	var redirect *branchdam.RedirectError
+	if errors.As(err, &redirect) {
+		// %.0w adds the sentinel to the chain without adding to the text.
+		return fmt.Errorf("%w%.0w", err, tray.ErrProbeRedirected)
+	}
 	var httpErr *branchdam.HTTPError
 	if !errors.As(err, &httpErr) {
 		return err

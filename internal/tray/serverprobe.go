@@ -3,6 +3,7 @@ package tray
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"time"
 )
 
@@ -20,6 +21,10 @@ type ServerProbe interface {
 	Probe(ctx context.Context) (version string, err error)
 }
 
+// ErrProbeRedirected is matched (errors.Is) by a Probe error when the server
+// answered with a redirect, so server.baseUrl needs correcting.
+var ErrProbeRedirected = errors.New("the server answered with a redirect")
+
 // ProbeResult is a condensed view of one ServerProbe.Probe call -- the
 // tray-local mirror of internal/branchdam.HelloResponse, same reasoning as
 // DrainSummary mirroring internal/ingest.DrainStats. At is set by
@@ -30,6 +35,8 @@ type ProbeResult struct {
 	At      time.Time `json:"at"`
 	Version string    `json:"version,omitempty"`
 	Err     error     `json:"-"`
+	// Redirected marks a failed probe the server answered with a redirect.
+	Redirected bool `json:"redirected,omitempty"`
 }
 
 // MarshalJSON renders Err as a string -- see IngestSummary.MarshalJSON's

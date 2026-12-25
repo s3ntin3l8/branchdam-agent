@@ -63,6 +63,8 @@ func inPlaceHeldReason(r HoldReason) string {
 		return "not uploaded: server storage full -- run the import again later"
 	case HoldUnreachable:
 		return "not uploaded: server unreachable -- run the import again later"
+	case HoldRedirected:
+		return "not uploaded: server redirects -- correct server.baseUrl, then run the import again"
 	}
 	return "not uploaded: metered connection -- run the import again later"
 }

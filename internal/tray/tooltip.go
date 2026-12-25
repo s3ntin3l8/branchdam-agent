@@ -34,7 +34,11 @@ func TrayTooltip(st Status) string {
 	case st.ServerProbe != nil && !st.ServerProbe.OK && st.QueueStatus.Counts.AwaitingUpload > 0:
 		// Queued uploads (or other queued work) waiting on a server the
 		// last probe could not reach: the drain sends them once it can.
-		tip += " \u2014 upload paused (server unreachable)"
+		why := "server unreachable"
+		if st.ServerProbe.Redirected {
+			why = "server redirects, correct server.baseUrl"
+		}
+		tip += " \u2014 upload paused (" + why + ")"
 	}
 	return tip
 }
