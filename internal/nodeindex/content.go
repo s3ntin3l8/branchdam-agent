@@ -123,6 +123,13 @@ func (r *ContentHashResolver) Resolve(path string) (string, bool, error) {
 		return entry.uuid, entry.ok, nil
 	}
 
+	// A caller may keep asking after the pass deadline. Nothing new can be
+	// hashed or looked up then, and a file that was never tried must not be
+	// marked too slow below.
+	if err := r.ctx.Err(); err != nil {
+		return "", false, fmt.Errorf("nodeindex: read %q: %w", path, err)
+	}
+
 	if e, ok := r.hashes.get(key); ok {
 		if e.hash == "" {
 			r.skip(path, skipTooSlow)

@@ -37,8 +37,9 @@ func CatalogKey(catalogPath string) string {
 	return hex.EncodeToString(sum[:16])
 }
 
-// snapshotPostTimeout bounds posting a snapshot after the pass deadline
-// already expired (the partial snapshot still goes out, as complete=false).
+// snapshotPostTimeout bounds reading the annotations, and posting a snapshot,
+// after the pass deadline already expired (the partial snapshot still goes out,
+// as complete=false).
 const snapshotPostTimeout = 30 * time.Second
 
 // ResolvedCache remembers, across passes, which file already resolved to which
@@ -87,26 +88,29 @@ func (c *ResolvedCache) replace(entries map[string]string) {
 // server drop the annotation of an image it did not look at. The images that
 // did resolve are remembered in s.Resolved for the next pass.
 func (s *Syncer) syncSnapshot(ctx context.Context, poster SnapshotPoster, stats *Stats) error {
-	anns, err := s.Catalog.Annotations(ctx)
+	// The pass deadline may already have expired during the edge pairs, so
+	// the catalog read gets its own bound.
+	if errors.Is(ctx.Err(), context.Canceled) {
+		return ctx.Err()
+	}
+	readCtx, cancelRead := context.WithTimeout(context.WithoutCancel(ctx), snapshotPostTimeout)
+	defer cancelRead()
+	anns, err := s.Catalog.Annotations(readCtx)
 	if err != nil {
 		return err
 	}
 
 	complete := true
-	truncated := false
 	seen := make(map[string]bool, len(anns))
 	kept := map[string]string{}
 	var items []branchdam.CatalogSnapshotItem
-candidates:
 	for _, a := range anns {
 		if a.Trashed || !a.HasAnnotation() {
 			continue
 		}
-		if err := ctx.Err(); err != nil {
-			if errors.Is(err, context.DeadlineExceeded) {
-				truncated = true
-				break
-			}
+		// After the deadline the loop goes on: images resolved by an
+		// earlier pass still go out, and the rest count as unresolved.
+		if err := ctx.Err(); err != nil && !errors.Is(err, context.DeadlineExceeded) {
 			return err
 		}
 		// An edit date alone is not an edit: a history row can be a no-op
@@ -154,15 +158,11 @@ candidates:
 			var rerr error
 			uuid, ok, rerr = s.Index.Resolve(p)
 			if rerr != nil {
-				if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-					// The pass timeout cut the lookup short.
-					// Attempted but yielded no UUID: count it unresolved so
-					// resolved + unresolved still equals the images.
-					stats.SnapshotUnresolved++
-					truncated = true
-					break candidates
+				if !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+					return fmt.Errorf("luminar: resolve %q for the catalog snapshot: %w", p, rerr)
 				}
-				return fmt.Errorf("luminar: resolve %q for the catalog snapshot: %w", p, rerr)
+				// The pass timeout cut the lookup short.
+				ok = false
 			}
 		}
 		if !ok {
@@ -190,6 +190,7 @@ candidates:
 	if s.Resolved != nil {
 		s.Resolved.replace(kept)
 	}
+	truncated := errors.Is(ctx.Err(), context.DeadlineExceeded)
 	if truncated {
 		complete = false
 		s.logger().Warn("luminar-sync: pass timeout reached while resolving catalog images; sending a partial snapshot, the rest resumes on the next pass",

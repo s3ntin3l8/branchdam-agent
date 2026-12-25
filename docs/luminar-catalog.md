@@ -232,8 +232,10 @@ all skipped."
 **Content-hash budget.** One pass hashes at most `nodeindex.DefaultHashBudget` (2 GiB), except that
 the first file hashed in a pass may be larger. The tray keeps each file's digest between passes
 (`nodeindex.HashCache`, keyed on path, size and mtime), so later passes continue with the files not
-hashed yet, while `check-content` is still asked every pass. A larger-than-budget file whose hash
-outlasts the pass timeout fails that pass and is then left alone for 24 hours. Each pass logs the
+hashed yet, while `check-content` is still asked every pass. When the pass
+timeout expires, the paths not yet resolved count as unresolved and the pass carries on to post its
+snapshot; a larger-than-budget file whose hash outlasted the timeout is then left alone for 24
+hours. Each pass logs the
 files it skipped (hash budget, too slow, unreadable, or a failed `check-content`), counted by reason.
 This applies to Resolve sync too.
 

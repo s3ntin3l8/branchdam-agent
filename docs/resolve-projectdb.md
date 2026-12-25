@@ -58,3 +58,7 @@ Server when both are available:
 A failed query, schema check, path lookup, server request, or partial
 snapshot must never remove graph edges. The server commits a snapshot in
 one transaction; runtime scope advances only after a successful response.
+
+When the sync timeout expires while clips are still being resolved, the pass
+posts the snapshot anyway: the remaining clips stay in it as unresolved
+members, which protects their edges.
