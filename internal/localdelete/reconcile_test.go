@@ -161,3 +161,20 @@ func TestSweepOfflineStoppedBeforePlacement(t *testing.T) {
 		})
 	}
 }
+
+// A crash-left MOVING row names a path the move may not have reached: GC
+// must leave it for Reconcile, however old it is.
+func TestGCKeepsAMovingRow(t *testing.T) {
+	f := newFixture(t)
+	from, _ := addUploadMoving(t, f)
+	ctx := context.Background()
+	n, err := f.store.CollectGarbage(ctx, time.Now().Add(100*24*time.Hour), queue.GCRetention)
+	if err != nil || n != 0 {
+		t.Fatalf("CollectGarbage = %d, %v, want the moving row kept", n, err)
+	}
+	Reconcile(ctx, f.store, f.root, interrupted(t, f))
+	rec, ok, err := f.store.ByNodeUUID(ctx, "u1")
+	if err != nil || !ok || rec.LocalPath != from {
+		t.Fatalf("row = %+v, %v, %v", rec, ok, err)
+	}
+}

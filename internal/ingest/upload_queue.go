@@ -763,15 +763,17 @@ func finishDrainedUpload(durable context.Context, store *queue.Store, r queue.Re
 	}
 	if err := moveNoClobber(r.LocalPath, target); err != nil {
 		slog.Warn("drain: uploaded, but could not move the local copy", "local", r.LocalPath, "target", target, "err", err)
-		// The copy is still where it was: say so, unless something else
-		// already moved it (a re-insert), in which case the row stays.
-		at := target
-		if _, statErr := os.Lstat(r.LocalPath); statErr == nil {
-			at = r.LocalPath
+		// Release the row at the path holding the copy: the old one, or the
+		// target when something else (a re-insert) already moved it. If the
+		// old path cannot be checked, the row stays MOVING, so it is not
+		// reported while it may name the wrong path; the next start
+		// resolves it.
+		switch _, statErr := os.Lstat(r.LocalPath); {
+		case statErr == nil:
+			finishLocalMove(durable, store, r.NodeUUID, r.LocalPath)
+		case errors.Is(statErr, fs.ErrNotExist):
+			finishLocalMove(durable, store, r.NodeUUID, target)
 		}
-		// On failure the row stays MOVING, so it is not reported while it
-		// names the wrong path; the next start resolves it.
-		finishLocalMove(durable, store, r.NodeUUID, at)
 		return
 	}
 	finishLocalMove(durable, store, r.NodeUUID, target)

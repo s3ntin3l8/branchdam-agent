@@ -850,9 +850,9 @@ func runTrayCmd(args []string) int {
 			if err != nil {
 				slog.Warn("could not read interrupted local copy moves", "err", err)
 			}
+			deleteDefaults.setInterrupted(interrupted)
 			runner.SetLocalDeleteReporter(&localDeleteReporter{
-				interrupted: interrupted,
-				client:      client, store: queueStore, agentID: cfg.AgentID, defaults: deleteDefaults,
+				client: client, store: queueStore, agentID: cfg.AgentID, defaults: deleteDefaults,
 				editRoot: func() string { return settings.currentConfig().Ingest.LocalEditRoot },
 			}, deletePrompt)
 			settings.SetLocalDeleteWiring(deleteDefaults, deletePrompt)
