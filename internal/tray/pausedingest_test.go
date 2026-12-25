@@ -138,3 +138,55 @@ func TestImportFolderPausedInPickerNotifies(t *testing.T) {
 		t.Errorf("ingest calls = %v, notice = %q", fi.calls, msg)
 	}
 }
+
+// twoVolumes is a real *Runner with a fixed "Ingest now" volume list.
+type twoVolumes struct {
+	*Runner
+	vols []string
+}
+
+func (v twoVolumes) IngestNowVolumes() []string { return v.vols }
+
+// pausingIngester pauses the runner while it is importing.
+type pausingIngester struct {
+	*fakeIngester
+	r *Runner
+}
+
+func (p *pausingIngester) IngestCard(ctx context.Context, cardRoot string) (ingest.CardResult, error) {
+	p.r.SetPaused(true)
+	return p.fakeIngester.IngestCard(ctx, cardRoot)
+}
+
+// TestIngestStartStopsWhenPausedMidBatch: a pause during the first volume of
+// an ingest-start batch ends the batch and notifies exactly once.
+func TestIngestStartStopsWhenPausedMidBatch(t *testing.T) {
+	fi := &fakeIngester{}
+	ing := &pausingIngester{fakeIngester: fi}
+	r := NewRunner(ing, nil, "")
+	ing.r = r
+	var notes []string
+	r.SetErrorNotifier(func(_, msg string) { notes = append(notes, msg) })
+
+	a := twoVolumes{r, []string{"/media/a", "/media/b", "/media/c"}}
+	s := &StatusServer{Addr: "127.0.0.1:38080", Token: "tok", Actions: a}
+	mux := http.NewServeMux()
+	s.registerAPIRoutes(mux)
+	if code, got := postIngestStart(t, mux, ""); code != http.StatusAccepted || !got.Started {
+		t.Fatalf("ingest-start = %d %+v, want 202 started", code, got)
+	}
+	// The batch flag clears after the goroutine's last write to fi and notes.
+	deadline := time.Now().Add(5 * time.Second)
+	for s.ingestBatch.Load() {
+		if time.Now().After(deadline) {
+			t.Fatal("batch still marked running")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if len(fi.calls) != 1 || fi.calls[0] != "/media/a" {
+		t.Errorf("ingest calls = %v, want only /media/a", fi.calls)
+	}
+	if len(notes) != 1 || notes[0] != pausedNotice("/media/b") {
+		t.Errorf("notifications = %q, want exactly one for /media/b", notes)
+	}
+}
