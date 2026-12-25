@@ -32,6 +32,10 @@ func TestPrunedCopyIsNotReportedAsDeleted(t *testing.T) {
 	if stats.Pruned != 1 {
 		t.Fatalf("Pruned = %d, want 1", stats.Pruned)
 	}
+	// An untracked file, so the emptied root does not read as unmounted.
+	if err := os.WriteFile(filepath.Join(root, ".keep"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Remove(user); err != nil {
 		t.Fatal(err)
 	}

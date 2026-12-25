@@ -1068,7 +1068,8 @@ func (s *Store) CollectGarbageIfDue(ctx context.Context, now time.Time) (int, er
 //     marks the name as the agent's own; a stat error other than "not
 //     there" keeps the row;
 //   - it is not a deletion still to be reported: a reportable row (see
-//     reportableSQL) whose local_copy_state is empty or DELETED is kept
+//     reportableSQL) whose local_copy_state is empty, DELETED or
+//     DELETED_HELD is kept
 //     until the local-delete sweep reports it (REPORTED) or prune marks it
 //     AGENT_REMOVED, so GC can never swallow a deletion before it is sent;
 //   - it is not MOVING: its local_path may name a file the move has not
@@ -1085,7 +1086,7 @@ func (s *Store) CollectGarbage(ctx context.Context, now time.Time, retention tim
 	// master's row remembers.
 	finishedOld := `(` + terminalSQL + `) AND NOT ` + failedSQL + ` AND created_at_unix < ?` +
 		` AND node_uuid NOT IN (SELECT master_node_uuid FROM queue_nodes WHERE master_node_uuid <> '' AND upload_status IN ('PENDING', 'FAILED'))` +
-		` AND local_copy_state NOT IN ('` + LocalCopyDeleted + `', '` + LocalCopyMoving + `')` +
+		` AND NOT (` + deletedSQL + `) AND local_copy_state <> '` + LocalCopyMoving + `'` +
 		// A reportable row whose copy absence was not yet noted is a
 		// deletion nobody has detected or reported: keep it until the
 		// sweep marks it (or prune marks AGENT_REMOVED).

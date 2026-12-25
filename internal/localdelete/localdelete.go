@@ -38,6 +38,7 @@ type Item struct {
 	LocalPath string `json:"localPath"`
 
 	rowUUID string // the queue row's node_uuid, for marking it reported
+	held    bool   // part of a mass deletion: never sent without an answer
 }
 
 // Result is one Sweep's outcome.
@@ -49,32 +50,40 @@ type Result struct {
 	// Awaiting lists the deletions held for the operator's answer (policy
 	// "ask") or that failed to send and will be retried.
 	Awaiting []Item
+	// Ask is true when Awaiting needs the operator's answer: the policy is
+	// "ask", or a mass deletion is held back.
+	Ask bool
 	// Policy is the delete default applied ("" when the server sent none).
 	Policy string
 }
 
 // Detect marks every reportable row whose local copy no longer exists under
-// root as deleted, and returns how many it newly marked. It does nothing
-// when root itself is missing or unreadable: an unmounted edit SSD makes
-// every copy look gone, and none of those is a deletion.
+// root as deleted, and returns how many it newly marked. It marks nothing
+// when root is not available (see checkRoot): an unmounted edit SSD makes
+// every copy look gone, and none of those is a deletion. A mass deletion
+// (see isMassDeletion) is marked held, so it is only sent once answered.
 func Detect(ctx context.Context, store *queue.Store, root string) (int, error) {
 	if root == "" {
 		return 0, nil
 	}
-	if info, err := os.Stat(root); err != nil || !info.IsDir() {
-		return 0, fmt.Errorf("localdelete: edit root %q is not available, skipping detection: %v", root, err)
+	if err := checkRoot(ctx, store, root); err != nil {
+		return 0, err
 	}
 	cands, err := store.LocalCopyCandidates(ctx)
 	if err != nil {
 		return 0, err
 	}
 	cleanRoot := filepath.Clean(root)
-	n := 0
+	tracked := 0
+	var missing, outside []queue.Record
 	for _, r := range cands {
 		if err := ctx.Err(); err != nil {
-			return n, err
+			return 0, err
 		}
 		inRoot := underRoot(cleanRoot, r.LocalPath)
+		if inRoot {
+			tracked++
+		}
 		if _, err := os.Lstat(r.LocalPath); !errors.Is(err, fs.ErrNotExist) {
 			continue // still there, or unknown: keep
 		}
@@ -83,17 +92,33 @@ func Detect(ctx context.Context, store *queue.Store, root string) (int, error) {
 		if r.Origin != queue.OriginUpload && ingest.FinishPlacement(ctx, r.LocalPath, r.FullHash, r.SizeBytes) {
 			continue
 		}
-		if !inRoot {
-			// Out of the reporting scope (e.g. localEditRoot was changed):
-			// never reported, but marked so row GC can still collect it.
-			if err := store.MarkLocalCopyAgentRemoved(ctx, r.NodeUUID); err != nil {
-				return n, err
-			}
-			continue
+		if inRoot {
+			missing = append(missing, r)
+		} else {
+			outside = append(outside, r)
 		}
+	}
+	// The volume may have gone while the copies were being checked.
+	if err := checkRoot(ctx, store, root); err != nil {
+		return 0, err
+	}
+	for _, r := range outside {
+		// Out of the reporting scope (e.g. localEditRoot was changed):
+		// never reported, but marked so row GC can still collect it.
+		if err := store.MarkLocalCopyAgentRemoved(ctx, r.NodeUUID); err != nil {
+			return 0, err
+		}
+	}
+	mark := store.MarkLocalCopyDeletedAt
+	if isMassDeletion(len(missing), tracked) {
+		slog.Warn("local deletions: too many copies gone at once; asking before anything is reported", "gone", len(missing), "tracked", tracked)
+		mark = store.MarkLocalCopyHeldAt
+	}
+	n := 0
+	for _, r := range missing {
 		// Compare-and-set on the path just found gone: a re-sort that moved
 		// the copy since then has already pointed the row at its new path.
-		ok, err := store.MarkLocalCopyDeletedAt(ctx, r.NodeUUID, r.LocalPath)
+		ok, err := mark(ctx, r.NodeUUID, r.LocalPath)
 		if err != nil {
 			return n, err
 		}
@@ -118,9 +143,13 @@ func Pending(ctx context.Context, store *queue.Store) ([]Item, error) {
 	if err != nil {
 		return nil, err
 	}
+	held, err := store.HeldLocalCopies(ctx)
+	if err != nil {
+		return nil, err
+	}
 	items := make([]Item, 0, len(recs))
 	for _, r := range recs {
-		items = append(items, Item{NodeUUID: r.ReportNodeUUID(), FileName: r.FileName, LocalPath: r.LocalPath, rowUUID: r.NodeUUID})
+		items = append(items, Item{NodeUUID: r.ReportNodeUUID(), FileName: r.FileName, LocalPath: r.LocalPath, rowUUID: r.NodeUUID, held: held[r.NodeUUID]})
 	}
 	return items, nil
 }
@@ -140,7 +169,9 @@ func ScopeFor(deleteDefault string) (scope string, ok bool) {
 // Sweep detects deleted copies under root and applies deleteDefault:
 // "trash" reports each with scope everywhere, "ignore" with scope here,
 // "ask" reports nothing and leaves the items in Awaiting until Answer. With
-// no default (an older server) nothing is sent and that is logged.
+// no default (an older server) nothing is sent and that is logged. A held
+// mass deletion waits for Answer under every default. Nothing is sent while
+// the edit root is unavailable, or when detection failed for another reason.
 func Sweep(ctx context.Context, client Poster, store *queue.Store, agentID, root, deleteDefault string) (Result, error) {
 	res := Result{Policy: deleteDefault}
 	detected, derr := Detect(ctx, store, root)
@@ -152,11 +183,32 @@ func Sweep(ctx context.Context, client Poster, store *queue.Store, agentID, root
 	if err != nil {
 		return res, err
 	}
+	if derr != nil {
+		// Fail closed: the root was not shown to be usable, so neither is
+		// what is missing under it.
+		res.Awaiting = pending
+		return res, nil
+	}
+	// A file that came back is no longer a deletion.
+	gone, unknown, err := dropReturned(ctx, store, pending)
+	if err != nil {
+		return res, err
+	}
+	pending = append(gone, unknown...)
+	var auto, held []Item
+	for _, it := range pending {
+		if it.held {
+			held = append(held, it)
+		} else {
+			auto = append(auto, it)
+		}
+	}
+	res.Ask = deleteDefault == branchdam.DeleteDefaultAsk || (deleteDefault != "" && len(held) > 0)
 	scope, ok := ScopeFor(deleteDefault)
 	switch {
 	case ok:
-		sent, left, err := send(ctx, client, store, agentID, scope, pending)
-		res.Sent, res.Awaiting = sent, left
+		sent, left, err := send(ctx, client, store, agentID, scope, auto)
+		res.Sent, res.Awaiting = sent, append(left, held...)
 		return res, err
 	case deleteDefault == branchdam.DeleteDefaultAsk:
 		res.Awaiting = pending
@@ -177,11 +229,17 @@ func Sweep(ctx context.Context, client Poster, store *queue.Store, agentID, root
 }
 
 // Answer reports every pending deletion with scope, the operator's answer
-// to an "ask" prompt: trash=true sends everywhere, false sends here.
-func Answer(ctx context.Context, client Poster, store *queue.Store, agentID string, trash bool) (int, error) {
+// to an "ask" prompt: trash=true sends everywhere, false sends here. It sends
+// nothing while root is unavailable, and skips a file that is back.
+func Answer(ctx context.Context, client Poster, store *queue.Store, agentID, root string, trash bool) (int, error) {
 	scope := branchdam.DeleteScopeHere
 	if trash {
 		scope = branchdam.DeleteScopeEverywhere
+	}
+	if root != "" {
+		if err := checkRoot(ctx, store, root); err != nil {
+			return 0, err
+		}
 	}
 	pending, err := Pending(ctx, store)
 	if err != nil {
@@ -192,18 +250,28 @@ func Answer(ctx context.Context, client Poster, store *queue.Store, agentID stri
 }
 
 // send posts one EVENT_NODE_DELETED per item and marks each reported once
-// the server accepts it. A failure keeps that item (and every later one)
+// the server accepts it. Each path is checked again right before it is sent
+// (see dropReturned). A failure keeps that item (and every later one)
 // unreported for the next pass.
 func send(ctx context.Context, client Poster, store *queue.Store, agentID, scope string, items []Item) (int, []Item, error) {
 	sent := 0
+	var left []Item
 	for i, it := range items {
+		gone, unknown, err := dropReturned(ctx, store, items[i:i+1])
+		if err != nil {
+			return sent, append(left, items[i:]...), err
+		}
+		left = append(left, unknown...)
+		if len(gone) == 0 {
+			continue
+		}
 		if _, err := client.PostNodeDeleted(ctx, agentID, branchdam.NodeDeletedPayload{NodeUUID: it.NodeUUID, Scope: scope}); err != nil {
-			return sent, items[i:], fmt.Errorf("localdelete: report %s: %w", it.NodeUUID, err)
+			return sent, append(left, items[i:]...), fmt.Errorf("localdelete: report %s: %w", it.NodeUUID, err)
 		}
 		if err := store.MarkLocalCopyReported(ctx, it.rowUUID); err != nil {
-			return sent, items[i:], err
+			return sent, append(left, items[i:]...), err
 		}
 		sent++
 	}
-	return sent, nil, nil
+	return sent, left, nil
 }

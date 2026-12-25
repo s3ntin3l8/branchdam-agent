@@ -57,8 +57,9 @@ type Trasher func(path string) error
 //   - not a regular file, or resolving (symlinks included) outside
 //     editRoot: untouched, acked "declined".
 //
-// When editRoot is configured but unavailable (an unmounted SSD) nothing is
-// acked: the removals stay queued server-side for a later pass.
+// When editRoot is configured but unavailable (an unmounted SSD, including an
+// empty mount point; see checkRoot) nothing is acked: the removals stay queued
+// server-side for a later pass.
 // trash may be nil (ostrash.Move).
 func RemoveTrashed(ctx context.Context, client RemovalClient, store *queue.Store, editRoot string, trash Trasher) (RemovalResult, error) {
 	if trash == nil {
@@ -71,8 +72,8 @@ func RemoveTrashed(ctx context.Context, client RemovalClient, store *queue.Store
 		if err != nil {
 			return res, fmt.Errorf("localdelete: edit root %q is not available, removals stay queued: %w", editRoot, err)
 		}
-		if info, err := os.Stat(r); err != nil || !info.IsDir() {
-			return res, fmt.Errorf("localdelete: edit root %q is not a directory, removals stay queued", editRoot)
+		if err := checkRoot(ctx, store, editRoot); err != nil {
+			return res, fmt.Errorf("removals stay queued: %w", err)
 		}
 		resolvedRoot = r
 	}
@@ -92,7 +93,7 @@ func RemoveTrashed(ctx context.Context, client RemovalClient, store *queue.Store
 			if err := ctx.Err(); err != nil {
 				return res, err
 			}
-			out, ok := removeOne(ctx, store, resolvedRoot, it, trash)
+			out, ok := removeOne(ctx, store, editRoot, resolvedRoot, it, trash)
 			if !ok {
 				continue // could not decide (error): left queued for the next pass
 			}
@@ -156,7 +157,7 @@ func missingProof(rec queue.Record) string {
 
 // removeOne decides one removal. ok is false when it could not be decided
 // (nothing is acked and the copy is left as it was).
-func removeOne(ctx context.Context, store *queue.Store, resolvedRoot string, it branchdam.Removal, trash Trasher) (result string, ok bool) {
+func removeOne(ctx context.Context, store *queue.Store, editRoot, resolvedRoot string, it branchdam.Removal, trash Trasher) (result string, ok bool) {
 	if resolvedRoot == "" || it.NodeUUID == "" {
 		return branchdam.RemovalNotFound, true
 	}
@@ -172,6 +173,11 @@ func removeOne(ctx context.Context, store *queue.Store, resolvedRoot string, it 
 	// Lstat: a symlink at the path itself is never followed or removed.
 	info, err := os.Lstat(path)
 	if errors.Is(err, fs.ErrNotExist) {
+		// The volume may have gone since the pass started (see checkRoot).
+		if cerr := checkRoot(ctx, store, editRoot); cerr != nil {
+			slog.Warn("removals: stays queued", "nodeUuid", it.NodeUUID, "err", cerr)
+			return "", false
+		}
 		// Already gone: the server has trashed the node, so the deletion
 		// must not be reported back to it.
 		if merr := store.MarkLocalCopyAgentRemoved(ctx, rec.NodeUUID); merr != nil {

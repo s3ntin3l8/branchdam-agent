@@ -532,6 +532,10 @@ func TestConfigSettingsReloadKeepsLocalDeleteWiring(t *testing.T) {
 	if err := os.MkdirAll(localRoot, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	// An untracked file, so the edit root does not read as unmounted.
+	if err := os.WriteFile(filepath.Join(localRoot, ".keep"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
 	path := filepath.Join(dir, "config.yaml")
 	content := "" +
 		"server:\n" +

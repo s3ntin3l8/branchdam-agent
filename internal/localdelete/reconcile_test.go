@@ -54,6 +54,7 @@ func interrupted(t *testing.T, f *fixture) []queue.MovingCopy {
 func TestSweepUploadStoppedBetweenMarkAndMove(t *testing.T) {
 	f := newFixture(t)
 	from, _ := addUploadMoving(t, f)
+	keepRootPopulated(t, f.root)
 	if p := sweepTrash(t, f); len(p.sent) != 0 {
 		t.Fatalf("sent %+v while the row is moving", p.sent)
 	}
@@ -80,6 +81,7 @@ func TestSweepUploadStoppedBetweenMarkAndMove(t *testing.T) {
 func TestReconcileReportsACopyGoneFromBothPaths(t *testing.T) {
 	f := newFixture(t)
 	from, _ := addUploadMoving(t, f)
+	keepRootPopulated(t, f.root)
 	stale := interrupted(t, f)
 	if err := os.Remove(from); err != nil {
 		t.Fatal(err)
