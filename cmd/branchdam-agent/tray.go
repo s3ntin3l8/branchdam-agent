@@ -662,6 +662,22 @@ func runTrayCmd(args []string) int {
 		return fail("%v", err)
 	}
 
+	// Listen (not ListenAndServe) comes before anything with a side effect,
+	// so the bind itself is this tray's single-instance guard: a second tray
+	// process (including one a KeepAlive=false LaunchAgent's RunAtLoad might
+	// start while a self-update relaunch is still spinning up its own status
+	// server) fails here, before it can contact the server, open queue.db or
+	// replace the running tray's session token. The status sources are wired
+	// below, before Serve.
+	statusSrv := tray.NewStatusServer(cfg.Tray.StatusAddrOrDefault(), nil, nil, version)
+	statusLn, err := statusSrv.Listen()
+	if err != nil {
+		return fail("cannot bind %s (another branchdam-agent tray may already be running): %v", statusSrv.Addr, err)
+	}
+	// Serve's shutdown closes the listener too; this covers any return that
+	// never gets that far.
+	defer func() { _ = statusLn.Close() }()
+
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
@@ -881,9 +897,10 @@ func runTrayCmd(args []string) int {
 
 	updater := newSelfUpdateAgent(cfg, version)
 
-	statusSrv := tray.NewStatusServer(cfg.Tray.StatusAddrOrDefault(), func() tray.Status {
+	statusSrv.StatusFunc = func() tray.Status {
 		return runner.Status(updater.StatusWithRollback())
-	}, settings.Snapshot, version)
+	}
+	statusSrv.SettingsFunc = settings.Snapshot
 	statusSrv.Actions = runner
 	statusSrv.Settings = settings
 	statusSrv.Updates = updater
@@ -902,17 +919,6 @@ func runTrayCmd(args []string) int {
 		slog.Warn("session token generation failed; loopback API actions disabled this session", "err", err)
 	} else {
 		statusSrv.Token = token
-	}
-
-	// Listen (not ListenAndServe) is called before tray.Run starts, so
-	// the bind itself acts as this tray's single-instance guard: a
-	// second tray process (including one a KeepAlive=false LaunchAgent's
-	// RunAtLoad might start while a self-update relaunch is still
-	// spinning up its own status server) fails here rather than silently
-	// running two trays side by side.
-	statusLn, err := statusSrv.Listen()
-	if err != nil {
-		return fail("cannot bind %s (another branchdam-agent tray may already be running): %v", statusSrv.Addr, err)
 	}
 
 	// Publish the address actually bound so the Settings window and MCP
