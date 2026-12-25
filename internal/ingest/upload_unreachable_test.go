@@ -327,6 +327,129 @@ func TestDrainStopsAfterATransportError(t *testing.T) {
 	}
 }
 
+// TestDrainContinuesAfterALocalReadError: a queued row whose local copy
+// cannot be read counts an attempt with backoff, but the error is not an
+// unreachable server: the pass goes on to the rows behind it.
+func TestDrainContinuesAfterALocalReadError(t *testing.T) {
+	dir := t.TempDir()
+	card, localRoot := filepath.Join(dir, "card"), filepath.Join(dir, "local")
+	for _, n := range []string{"IMG_0001.JPG", "IMG_0002.JPG", "IMG_0003.JPG"} {
+		writeUploadCardFile(t, card, n, n+" bytes", time.Time{})
+	}
+	store, _ := openUploadQueue(t)
+	ingestOne(t, meteredQueueEngine(t, localRoot, store), card)
+
+	client := &unreadableFirstUploadClient{}
+	now := time.Now()
+	stats, err := Drain(context.Background(), client, store, "agent-1", fixedNow(now))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(client.uploads) != 2 || stats.UploadsDone != 2 {
+		t.Errorf("uploads = %d, done = %d, want the 2 readable rows sent", len(client.uploads), stats.UploadsDone)
+	}
+	backedOff := 0
+	for _, r := range allRows(t, store) {
+		if r.UploadStatus != queue.StatusPending {
+			continue
+		}
+		backedOff++
+		if r.UploadAttempts != 1 || r.UploadNextAttemptUnix <= now.Unix() {
+			t.Errorf("unreadable row = %+v, want one attempt with backoff", r)
+		}
+	}
+	if backedOff != 1 {
+		t.Errorf("pending rows = %d, want 1", backedOff)
+	}
+}
+
+// unreadableFirstUploadClient fails the first upload's local read with EIO,
+// reported inside a *url.Error as the HTTP client does.
+type unreadableFirstUploadClient struct {
+	drainUploadClient
+	calls int
+}
+
+func (u *unreadableFirstUploadClient) Upload(ctx context.Context, r io.Reader, opts branchdam.UploadOptions) (*branchdam.UploadResponse, error) {
+	u.calls++
+	if u.calls > 1 {
+		return u.drainUploadClient.Upload(ctx, r, opts)
+	}
+	// Swap the file under Drain's own wrappers, so the error is marked (or
+	// not) by exactly what Drain passed in.
+	breakLocalRead(r)
+	_, err := io.ReadAll(r)
+	return nil, &url.Error{Op: "Post", URL: "http://srv/api/v1/agent/upload", Err: err}
+}
+
+// breakLocalRead makes the file under Drain's own body wrappers fail to
+// read with EIO, keeping whichever wrappers Drain put around it.
+func breakLocalRead(r io.Reader) {
+	pr, ok := r.(*progressReader)
+	if !ok {
+		return
+	}
+	if lr, ok := pr.r.(localCopyReader); ok {
+		lr.r = errReader{syscall.EIO}
+		pr.r = lr
+		return
+	}
+	pr.r = errReader{syscall.EIO}
+}
+
+// TestDrainContinuesAfterALocalReadErrorOverTus: the same over tus, through
+// the real client's PATCH pipeline, which must keep the marker visible to
+// errors.Is so the pass goes on to the rows behind.
+func TestDrainContinuesAfterALocalReadErrorOverTus(t *testing.T) {
+	dir := t.TempDir()
+	card, localRoot := filepath.Join(dir, "card"), filepath.Join(dir, "local")
+	for _, n := range []string{"IMG_0001.JPG", "IMG_0002.JPG", "IMG_0003.JPG"} {
+		writeUploadCardFile(t, card, n, n+" bytes", time.Time{})
+	}
+	store, _ := openUploadQueue(t)
+	ingestOne(t, meteredQueueEngine(t, localRoot, store), card)
+
+	f := newTusFake(t)
+	client := &unreadableFirstPatchClient{Client: f.client()}
+	now := time.Now()
+	stats, err := Drain(context.Background(), client, store, "agent-1", fixedNow(now), WithResumableUploadMinBytes(1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if client.patches != 3 || stats.UploadsDone != 2 || f.count("UPLOAD") != 0 {
+		t.Errorf("patches = %d, done = %d, single uploads = %d, want 3, 2, 0", client.patches, stats.UploadsDone, f.count("UPLOAD"))
+	}
+	backedOff := 0
+	for _, r := range allRows(t, store) {
+		if r.UploadStatus != queue.StatusPending {
+			continue
+		}
+		backedOff++
+		if r.UploadAttempts != 1 || r.UploadNextAttemptUnix <= now.Unix() || r.UploadResumeURL == "" ||
+			!strings.Contains(r.UploadLastError, errLocalCopyRead.Error()) {
+			t.Errorf("unreadable row = %+v, want one local-read attempt with backoff and its URL kept", r)
+		}
+	}
+	if backedOff != 1 {
+		t.Errorf("pending rows = %d, want 1", backedOff)
+	}
+}
+
+// unreadableFirstPatchClient is the real client, except that the local read
+// fails under its first PATCH.
+type unreadableFirstPatchClient struct {
+	*branchdam.Client
+	patches int
+}
+
+func (u *unreadableFirstPatchClient) TusPatch(ctx context.Context, uploadURL string, body io.Reader, offset, sizeBytes int64, opts branchdam.UploadOptions) (*branchdam.UploadResponse, error) {
+	u.patches++
+	if u.patches == 1 {
+		breakLocalRead(body)
+	}
+	return u.Client.TusPatch(ctx, uploadURL, body, offset, sizeBytes, opts)
+}
+
 // TestUploadLocalReadErrorFailsTheFile: a read error of the agent's own
 // local copy while it streams arrives inside a *url.Error, which on its own
 // would read as transport-class. It must fail the file -- not queue a copy

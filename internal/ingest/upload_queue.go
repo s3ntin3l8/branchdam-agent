@@ -558,7 +558,7 @@ func drainUploadOne(uctx context.Context, up uploadDrainer, store *queue.Store, 
 	}
 	defer func() { _ = f.Close() }()
 
-	resp, err := up.Upload(uctx, &progressReader{r: f, onBytes: onBytes}, opts)
+	resp, err := up.Upload(uctx, &progressReader{r: localCopyReader{f}, onBytes: onBytes}, opts)
 	// Closed before anything below can rename the file: Windows refuses to
 	// rename a file that is still open. (The deferred Close above stays as
 	// the safety net for the early returns; a second Close is harmless.)
@@ -661,7 +661,9 @@ func rehashQueuedCopy(ctx context.Context, r queue.Record, onVerify func(int64))
 // with the row, so no attempt is counted and no backoff set (it is sent as
 // soon as a handshake shows room), and stats.StorageFull stops the pass. It
 // reports whether the pass should stop sending further rows: err was
-// transport-class (branchdam.IsTransportError) or the server is full.
+// transport-class (branchdam.IsTransportError) or the server is full. A read
+// error of the local copy (errLocalCopyRead) counts an attempt but is not
+// transport-class: only this row is affected.
 func handleDrainUploadErr(err error, fail, attempt func(string), stats *DrainStats) (unreachable bool) {
 	if branchdam.IsStorageFull(err) {
 		slog.Info("drain: the server's disk is full; leaving the remaining queued uploads for a pass whose handshake shows room")
@@ -674,6 +676,9 @@ func handleDrainUploadErr(err error, fail, attempt func(string), stats *DrainSta
 		return false
 	}
 	attempt(err.Error())
+	if errors.Is(err, errLocalCopyRead) {
+		return false
+	}
 	return branchdam.IsTransportError(err)
 }
 
