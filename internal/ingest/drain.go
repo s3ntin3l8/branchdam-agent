@@ -300,7 +300,16 @@ func Drain(ctx context.Context, client drainClient, store *queue.Store, agentID 
 				}
 				continue
 			}
-			_ = store.MarkRebaseAttempt(ctx, r.NodeUUID, err.Error(), backoffFor(r.RebaseAttempts+1, nowT))
+			msg := err.Error()
+			if httpErr != nil && httpErr.Code() == branchdam.CodeNodeNotFound {
+				var giveUp bool
+				if msg, giveUp = countNodeNotFound(r, msg); giveUp {
+					_ = store.MarkRebaseFailed(ctx, r.NodeUUID, msg)
+					stats.RebasesFailed++
+					continue
+				}
+			}
+			_ = store.MarkRebaseAttempt(ctx, r.NodeUUID, msg, backoffFor(r.RebaseAttempts+1, nowT))
 			continue
 		}
 		if err := store.MarkRebaseDone(ctx, r.NodeUUID); err != nil {
