@@ -715,7 +715,8 @@ func drainTusUpload(uctx context.Context, up uploadDrainer, store *queue.Store, 
 // through, single-request or tus (normal, deduplicated or resolved by
 // check-content): the BLAKE3 check, the re-insert race check,
 // MarkUploadDone (which also clears a tus URL), then the move to the
-// server's relativePath.
+// server's relativePath. A row whose copy is to move is marked
+// LocalCopyMoving by the same UPDATE and released once the move is settled.
 func finishDrainedUpload(durable context.Context, store *queue.Store, r queue.Record, resp *branchdam.UploadResponse, stats *DrainStats, fail func(string)) {
 	if !strings.EqualFold(resp.Status, "DEDUPLICATED") && resp.Blake3Hash != "" && !strings.EqualFold(resp.Blake3Hash, r.FullHash) {
 		fail(fmt.Sprintf("server stored BLAKE3 %s for node %s at %s, local copy is %s -- the server copy differs and should be removed",
@@ -741,7 +742,13 @@ func finishDrainedUpload(durable context.Context, store *queue.Store, r queue.Re
 	if target != "" {
 		localPath = target
 	}
-	applied, err := store.MarkUploadDone(durable, r.NodeUUID, resp.NodeUUID, resp.RelativePath, localPath)
+	var applied bool
+	var err error
+	if target == "" {
+		applied, err = store.MarkUploadDone(durable, r.NodeUUID, resp.NodeUUID, resp.RelativePath, localPath)
+	} else {
+		applied, err = store.MarkUploadDoneMoving(durable, r.NodeUUID, resp.NodeUUID, resp.RelativePath, localPath, r.LocalPath)
+	}
 	switch {
 	case err != nil:
 		slog.Warn("drain: uploaded, but could not record it; the next pass re-uploads (the server deduplicates)", "node", r.NodeUUID, "err", err)
@@ -756,16 +763,27 @@ func finishDrainedUpload(durable context.Context, store *queue.Store, r queue.Re
 	}
 	if err := moveNoClobber(r.LocalPath, target); err != nil {
 		slog.Warn("drain: uploaded, but could not move the local copy", "local", r.LocalPath, "target", target, "err", err)
-		// The copy is still where it was: say so, unless something else
-		// already moved it (a re-insert), in which case the row stays.
-		if _, statErr := os.Lstat(r.LocalPath); statErr == nil {
-			if setErr := store.SetUploadLocalPath(durable, r.NodeUUID, r.LocalPath); setErr != nil {
-				slog.Warn("drain: could not correct the row's local path", "node", r.NodeUUID, "err", setErr)
-			}
+		// Release the row at the path holding the copy: the old one, or the
+		// target when something else (a re-insert) already moved it. If the
+		// old path cannot be checked, the row stays MOVING, so it is not
+		// reported while it may name the wrong path; the next start
+		// resolves it.
+		switch _, statErr := os.Lstat(r.LocalPath); {
+		case statErr == nil:
+			finishLocalMove(durable, store, r.NodeUUID, r.LocalPath)
+		case errors.Is(statErr, fs.ErrNotExist):
+			finishLocalMove(durable, store, r.NodeUUID, target)
 		}
 		return
 	}
+	finishLocalMove(durable, store, r.NodeUUID, target)
 	removeEmptyUploadDirs(r.LocalEditRoot, r.LocalPath, target)
+}
+
+func finishLocalMove(ctx context.Context, store *queue.Store, nodeUUID, localPath string) {
+	if err := store.FinishLocalMove(ctx, nodeUUID, localPath); err != nil {
+		slog.Warn("drain: could not record where the local copy is", "node", nodeUUID, "path", localPath, "err", err)
+	}
 }
 
 // plannedUploadMove is where a drained upload's local copy should go:

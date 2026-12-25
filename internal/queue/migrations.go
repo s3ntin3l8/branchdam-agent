@@ -161,6 +161,16 @@ ALTER TABLE queue_nodes ADD COLUMN local_copy_state TEXT NOT NULL DEFAULT '';
 UPDATE queue_nodes SET local_copy_state = 'AGENT_REMOVED';
 `,
 	},
+	{
+		// local_copy_alt_path: the path the local copy is being moved from
+		// while local_copy_state is 'MOVING', so a move cut short by a crash
+		// can be resolved at the next start. '' means unknown -- exact for
+		// every earlier row. An older binary ignores the column.
+		fromVersion: 7,
+		sql: `
+ALTER TABLE queue_nodes ADD COLUMN local_copy_alt_path TEXT NOT NULL DEFAULT '';
+`,
+	},
 }
 
 // migrate reads PRAGMA user_version and applies every pending migration to

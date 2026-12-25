@@ -19,6 +19,25 @@ type deleteDefaultHolder struct {
 	known bool
 	// pendingRemovals is the last handshake's pendingRemovalsCount.
 	pendingRemovals int
+
+	// movesMu guards interrupted, the rows a crash left mid-move, read at
+	// startup before anything moves files. They live here, not on the
+	// reporter, so a settings reload (which rebuilds it) keeps them.
+	movesMu     sync.Mutex
+	interrupted []queue.MovingCopy
+}
+
+func (h *deleteDefaultHolder) setInterrupted(m []queue.MovingCopy) {
+	h.movesMu.Lock()
+	h.interrupted = m
+	h.movesMu.Unlock()
+}
+
+// reconcile retries the interrupted moves still open.
+func (h *deleteDefaultHolder) reconcile(ctx context.Context, store *queue.Store, root string) {
+	h.movesMu.Lock()
+	defer h.movesMu.Unlock()
+	h.interrupted = localdelete.Reconcile(ctx, store, root, h.interrupted)
 }
 
 func (h *deleteDefaultHolder) setPendingRemovals(n int) {
@@ -65,6 +84,7 @@ func toTrayCopies(items []localdelete.Item) []tray.DeletedCopy {
 }
 
 func (l *localDeleteReporter) Sweep(ctx context.Context) (tray.LocalDeleteSweep, error) {
+	l.defaults.reconcile(ctx, l.store, l.editRoot())
 	def, known := l.defaults.get()
 	if !known {
 		return tray.LocalDeleteSweep{}, nil // no handshake yet: nothing to apply
