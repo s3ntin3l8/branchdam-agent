@@ -16,10 +16,12 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"net/url"
 	"path"
-	"strings"
 
 	_ "modernc.org/sqlite" // registers the "sqlite" database/sql driver
+
+	"github.com/s3ntin3l8/branchdam-agent/internal/sqliteuri"
 )
 
 // Catalog is a read-only handle on a Luminar Neo catalog file.
@@ -27,7 +29,7 @@ type Catalog struct {
 	db *sql.DB
 }
 
-// Open opens path as file:<path>?mode=ro -- never ?immutable=1. This was
+// Open opens path as an escaped file: URI with mode=ro -- never ?immutable=1. This was
 // verified empirically (see catalog_wal_test.go): against a WAL-mode
 // database, ?immutable=1 can silently ignore the -wal file and return stale
 // data with no error, which for a catalog someone has open in Luminar right
@@ -36,24 +38,17 @@ type Catalog struct {
 // any write at the VFS layer, it does not rely on the caller only issuing
 // SELECTs.
 //
-// A relative path is accepted by database/sql's file: URI construction, but
-// callers should pass an absolute path -- SQLite resolves a relative path in
-// the URI relative to the process's current working directory, not the
+// A relative path is accepted, but callers should pass an absolute path -- it
+// is resolved against the process's current working directory, not the
 // catalog's own location, which is rarely what's intended for a path a user
 // typed on a command line.
 func Open(ctx context.Context, path string) (*Catalog, error) {
-	// dsn below is built by string concatenation, not URI-encoding path --
-	// a path containing '?' or '#' would either inject a second query
-	// parameter (SQLite's URI parser keeps the FIRST occurrence of a
-	// duplicate key, so "file:catalog.db?immutable=1?mode=ro" opens
-	// immutable=1, exactly the mode this package exists to never use) or
-	// get silently truncated at a '#' fragment. Reject both outright rather
-	// than pass through a DSN whose parameters aren't what the caller
-	// thinks they are.
-	if strings.ContainsAny(path, "?#") {
-		return nil, fmt.Errorf("luminar: catalog path %q must not contain '?' or '#' -- it is concatenated into a file: URI and would be misinterpreted as query parameters", path)
+	// The path is escaped, so a '?', '#' or '%' in it stays part of the
+	// filename: it cannot add a parameter such as immutable=1.
+	dsn, err := sqliteuri.File(path, url.Values{"mode": {"ro"}})
+	if err != nil {
+		return nil, fmt.Errorf("luminar: open %s: %w", path, err)
 	}
-	dsn := fmt.Sprintf("file:%s?mode=ro", path)
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("luminar: open %s: %w", path, err)

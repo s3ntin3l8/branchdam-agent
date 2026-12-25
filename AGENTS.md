@@ -87,6 +87,7 @@ make build-darwin-app# Assembles macOS .app bundle via tools/mkbundle
 | `internal/djisrt` | Port of branchDAM's DJI `.srt` parser for one representative GPS point |
 | `internal/runtime` | Persists runtime state (last handshake, sync stamps) apart from the config (invariant 12) |
 | `internal/sessiontoken` | Shared secret for the tray's loopback `/api/*`, read by the UI process and the MCP server |
+| `internal/sqliteuri` | Builds escaped `file:` SQLite URIs, shared by `internal/queue`, `internal/applephotos` and `internal/luminar` |
 | `internal/uiproc` | Finds, matches and stops sibling `branchdam-agent-ui` processes across self-updates |
 | `internal/autostart` | Per-user start-on-login entry (macOS LaunchAgent, Windows Run key) |
 | `internal/protocolhandler` | Keeps the Windows `branchdam://` URL registration current |
