@@ -224,7 +224,9 @@ func (e *Engine) IngestCardOffline(ctx context.Context, cardRoot string) (Offlin
 //     A resumed row whose local copy never made it to its final name (a
 //     crash between step 5 and step 6 below) is completed here: the
 //     agent's own temp copy is verified and renamed into place, or
-//     re-copied from the card if it's missing or bad.
+//     re-copied from the card if it's missing or bad. A resumed row with a
+//     FAILED step is not a clean resume (resumeRow): a changed local copy is
+//     replaced from the card, anything else fails the file.
 //  2. Pick the destination name (resolveOfflineDestination): if an
 //     identical file is already at the destination AND a queue row claims
 //     it (or the reachable archive holds the same file), skip. A name
@@ -309,9 +311,7 @@ func (e *Engine) ingestFileOffline(ctx context.Context, srcPath string, master *
 			if fr.IsSidecar {
 				fr.SkipReason = "sidecar file (.xmp/.srt): copied to both destinations eventually, no EVENT_NODE_CREATED submitted"
 			}
-			if err := e.completeResumedLocalCopy(ctx, srcPath, srcInfo, existing); err != nil {
-				fr.Err = fmt.Errorf("resume: restore local copy %s: %w", existing.LocalPath, err)
-			}
+			e.resumeRow(ctx, srcPath, srcInfo, existing, &fr)
 			return fr, self
 		}
 		slog.Info("ingest: offline queue has a row for this source path with a different size/mtime -- ingesting as a new file",
@@ -361,6 +361,10 @@ func (e *Engine) ingestFileOffline(ctx context.Context, srcPath string, master *
 	fr.LocalPath = localPath
 
 	if resolution.AlreadyIngested {
+		if err := e.claimFailed(ctx, localPath); err != nil {
+			fr.Err = err
+			return fr, self
+		}
 		fr.Skipped = true
 		fr.SkipReason = "already ingested (identical file exists at destination)"
 		return fr, self
@@ -840,16 +844,27 @@ func (e *Engine) completeResumedLocalCopy(ctx context.Context, srcPath string, s
 	}
 	_ = os.Remove(tmp) // the agent's own temp name: missing, short or corrupt
 
-	writeRes, err := WriteLocal(srcPath, tmp, e.progressOpts(ctx, rec.LocalPath, ProgressPhaseCopying, srcInfo.Size())...)
-	if err != nil {
+	if _, err := e.recopyFromCard(ctx, srcPath, srcInfo, rec, rec.LocalPath); err != nil {
 		return err
+	}
+	return renameNoClobber(tmp, rec.LocalPath)
+}
+
+// recopyFromCard copies the card file again to localPath's temp name and
+// verifies it against the hash rec was queued with. On success the caller
+// renames the temp copy into place; on failure it is already removed.
+func (e *Engine) recopyFromCard(ctx context.Context, srcPath string, srcInfo os.FileInfo, rec queue.Record, localPath string) (VerifyResult, error) {
+	tmp := localTempName(localPath)
+	writeRes, err := WriteLocal(srcPath, tmp, e.progressOpts(ctx, localPath, ProgressPhaseCopying, srcInfo.Size())...)
+	if err != nil {
+		return VerifyResult{}, err
 	}
 	if writeRes.FullHash != rec.FullHash {
 		_ = os.Remove(tmp)
-		return fmt.Errorf("card file now hashes to %s, queued as %s", writeRes.FullHash, rec.FullHash)
+		return VerifyResult{}, fmt.Errorf("card file now hashes to %s, queued as %s", writeRes.FullHash, rec.FullHash)
 	}
 	preserveMtimeAt(srcPath, tmp, srcInfo.ModTime())
-	vr, err := Verify(tmp, writeRes.FullHash, e.progressOpts(ctx, rec.LocalPath, ProgressPhaseVerifying, writeRes.SizeBytes)...)
+	vr, err := Verify(tmp, writeRes.FullHash, e.progressOpts(ctx, localPath, ProgressPhaseVerifying, writeRes.SizeBytes)...)
 	if err == nil && vr.Verified && !e.verifyMethodAllowed(vr.Method) {
 		err = fmt.Errorf("unbuffered verify required by config, but local verify fell back to buffered floor (%s)", vr.Method)
 	}
@@ -858,9 +873,10 @@ func (e *Engine) completeResumedLocalCopy(ctx context.Context, srcPath string, s
 		if err == nil {
 			err = fmt.Errorf("re-copied local file did not verify")
 		}
-		return err
+		return VerifyResult{}, err
 	}
-	return renameNoClobber(tmp, rec.LocalPath)
+	vr.Path = localPath
+	return vr, nil
 }
 
 // verifyMethodAllowed reports whether a verify done with method satisfies

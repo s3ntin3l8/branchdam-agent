@@ -137,6 +137,15 @@ size and mtime come from the stat the ingest already does -- the card is still r
 copy (invariant 1). A file that ends up neither copied, resumed nor deliberately skipped counts as
 failed, so the card is never reported safe to eject on its strength.
 
+A resume also looks at the row's steps. A row with a `FAILED` step (`archive_copy`, `rebase` or
+`upload_status`) fails the file, with the step's recorded error, so the card is not reported safe to
+eject. The one exception is an `archive_copy` that failed because the local edit copy no longer
+matches its queued hash: the card is copied again under a free name beside the edited file (which is
+left as it is), verified against the row's hash, and the row is pointed at the new copy and put back
+to `PENDING`. This is offline ingest only. A card file skipped as already ingested because an
+identical local copy is claimed by a row (a card mounted at another path) fails the same way when
+that row has a `FAILED` step.
+
 ## Retry policy
 
 Each of the three steps has its own attempt counter and `next_attempt_unix` column. A failure
@@ -171,9 +180,11 @@ What the operator does depends on which step failed:
   node, or correct the storage location), then run `queue-drain -retry-failed`.
 - **`archive_copy` FAILED** -- read `archive_copy_last_error`. For a conflict, move or rename the
   file already at the archive path (it is never overwritten); for a read-back mismatch, check the
-  archive mount and move or rename any file the error says was left in place; for a local-copy
-  mismatch, restore the local edit copy to the bytes that were ingested (or re-ingest from the
-  card). Then run `queue-drain -retry-failed`.
+  archive mount and move or rename any file the error says was left in place. Then run
+  `queue-drain -retry-failed`. For a local-copy mismatch, either restore the local edit copy to the
+  bytes that were ingested and run the same command, or ingest the card again with offline ingest
+  (`ingest -offline`), which makes a new copy and re-queues the row itself (ordering invariant #5).
+  An online ingest does not repair the row.
 
 `queue-drain -retry-failed` puts every failed archive copy and rebase back to `PENDING`
 (`queue.Store.ResetFailed`) and drains. With the tray running, the branchDAM window's
