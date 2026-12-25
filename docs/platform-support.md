@@ -671,11 +671,16 @@ dual-write mode always requires both. The starter file is always available for h
 ## Login-item registration
 
 `internal/autostart/` implements login-item registration for both tray platforms --
-`autostart_darwin.go` writes/loads a LaunchAgent plist, `autostart_windows.go` writes an
+`autostart_darwin.go` writes a LaunchAgent plist, `autostart_windows.go` writes an
 `HKCU\...\Run` value via `golang.org/x/sys/windows/registry`. Off by default
 (`tray.startOnLogin` in config). The plist XML rendering (`autostart.go`, untagged) has unit
 tests that run on Linux; the platform-tagged write paths are proven by the
 `build-windows`/`build-darwin` cross-compiles and native builds, not by Linux CI directly.
+
+On macOS, toggling the setting never loads or unloads the job: the plist has `RunAtLoad`, so
+`launchctl load` would start a second tray at once, and `unload` would stop a tray that was
+started at login. launchd reads the plist at the next login. The only `launchctl` call is
+`enable`, which clears the disabled flag that earlier versions set with `unload -w`.
 
 ## macOS `.app` bundle
 

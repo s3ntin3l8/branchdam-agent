@@ -115,8 +115,8 @@ type configSettings struct {
 	serverLocationsFrom string
 }
 
-// enableStartOnLoginFunc is a test seam for the best-effort registration
-// performed when the start-on-login setting changes.
+// enableStartOnLoginFunc is a test seam for the registration performed when
+// the start-on-login setting changes.
 var enableStartOnLoginFunc = enableStartOnLogin
 
 // disableStartOnLoginFunc is the corresponding test seam for removing a
@@ -360,12 +360,12 @@ func (s *configSettings) SetBool(key string, v bool) error {
 	if err := config.Patch(s.path, map[string]any{key: v}); err != nil {
 		return fmt.Errorf("save %s: %w", key, err)
 	}
+	var registrationErr error
 	if key == "tray.startOnLogin" {
-		// Best-effort, mirroring runTrayCmd's own startup registration: a
-		// failure here shouldn't roll back the config change, which has
-		// already been saved -- the operator's stated intent is what
-		// config.yaml should reflect regardless of whether the OS
-		// cooperated with actually registering the login item.
+		// A failure doesn't roll back the config change, which has already
+		// been saved -- config.yaml reflects the operator's stated intent,
+		// and the next tray start registers again if it is on. It is still
+		// returned, so the window doesn't report a plain "Saved".
 		msg := "start-on-login registration change failed while disabling"
 		var err error
 		if v {
@@ -376,9 +376,10 @@ func (s *configSettings) SetBool(key string, v bool) error {
 		}
 		if err != nil {
 			slog.Warn(msg, "err", err)
+			registrationErr = fmt.Errorf("saved %s, but %s: %w", key, msg, err)
 		}
 	}
-	return s.reload()
+	return errors.Join(registrationErr, s.reload())
 }
 
 func (s *configSettings) SetInt(key string, v int) error {
