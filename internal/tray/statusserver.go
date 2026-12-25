@@ -220,13 +220,15 @@ func loopbackHostHeader(hostHeader, port string) bool {
 }
 
 // statusServerShutdownTimeout bounds Serve's graceful shutdown once ctx is
-// cancelled: in-flight requests get this long to finish before Serve
-// returns Shutdown's deadline error.
+// cancelled: in-flight requests get this long to finish before Serve closes
+// their connections.
 const statusServerShutdownTimeout = 5 * time.Second
 
 // Serve runs the status server on ln and blocks until ctx is cancelled,
-// then shuts down gracefully (bounded by statusServerShutdownTimeout). Returns nil on a clean ctx-triggered
-// shutdown, matching net/http.Server.Shutdown's own contract.
+// then shuts down gracefully (bounded by statusServerShutdownTimeout). Returns
+// nil on a ctx-triggered shutdown, including one that had to close a request
+// still in flight at the deadline: a slow handler is not a server failure, and
+// must not stop the caller from relaunching.
 //
 // The timeouts on the http.Server below are set for the STATUS-PAGE shape and
 // are deliberately aggressive: every /api/* route today is a short read-only
@@ -290,7 +292,11 @@ func (s *StatusServer) Serve(ctx context.Context, ln net.Listener) error {
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), statusServerShutdownTimeout)
 		defer cancel()
 		if err := s.srv.Shutdown(shutdownCtx); err != nil {
-			return err
+			if !errors.Is(err, context.DeadlineExceeded) {
+				return err
+			}
+			log.Printf("tray: status server: closing requests still in flight after %s", statusServerShutdownTimeout)
+			return s.srv.Close()
 		}
 		return nil
 	case err := <-errCh:

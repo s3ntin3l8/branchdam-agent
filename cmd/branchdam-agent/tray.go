@@ -1016,13 +1016,18 @@ func runTrayCmd(args []string) int {
 		}
 		return fail("tray run failed: %v", trayErr)
 	}
+	// A pending restart comes first: the binary may already be swapped, and
+	// failing here would leave no tray running.
 	if statusErr != nil {
-		return fail("status server failed: %v", statusErr)
+		if !outcome.RestartRequested {
+			return fail("status server failed: %v", statusErr)
+		}
+		slog.Warn("status server failed; restarting anyway", "err", statusErr)
 	}
 
 	// The successor process cannot bind statusSrv.Addr until this
 	// process's listener is fully released -- wg.Wait() above already
-	// guarantees Serve's graceful Shutdown completed, which is what
+	// guarantees Serve returned and the listener is closed, which is what
 	// makes relaunching here (rather than from inside tray.Run's select
 	// loop) safe.
 	if outcome.RestartRequested {
