@@ -265,7 +265,7 @@ async function saveSettingNow(key, value, statusEl, onSnapshot) {
   if (!app) return false;
   setFieldStatus(statusEl, "Saving…");
   try {
-    const body = await app.SetSetting(key, value);
+    const body = await ownSave(() => app.SetSetting(key, value));
     // Every settings route already returns the freshly recomputed
     // SettingsView (statusapi.go ends each handler with
     // s.Settings.Snapshot()) -- every caller used to just discard it.
@@ -386,12 +386,16 @@ function renderTextField(f, sv) {
     }
     const value = input.value;
     saveSetting(f.key, value, status).then((ok) => {
-      if (ok) lastSaved = value;
+      if (ok) {
+        lastSaved = value;
+        markSaved(input, value);
+      }
       // Only clear a typed secret once it's actually saved -- a rejected
       // save must leave it in the field, or retrying means retyping the
       // whole key from scratch (Hermes review finding on this PR).
       if (f.password && ok) {
         input.value = "";
+        markSaved(input, "");
         // The placeholder was computed once at render time from the
         // load-time snapshot; after a successful save the "set" state it
         // reflects is stale until the window reloads (Hermes review
@@ -413,6 +417,7 @@ function renderTextField(f, sv) {
       try {
         const picked = f.browseDir ? await app.PickDirectory(f.label) : await app.PickFile(f.label, f.browseFile);
         if (picked) {
+          input.renderedValue ??= input.value;
           input.value = picked;
           commit();
         }
@@ -482,7 +487,7 @@ function renderFolderListField(f, sv) {
   const status = statusSpan();
 
   function commit() {
-    saveSetting(
+    return saveSetting(
       f.key,
       values.map((v) => v.trim()).filter((v) => v.length > 0),
       status,
@@ -511,8 +516,9 @@ function renderFolderListField(f, sv) {
       input.value = val;
       input.setAttribute("aria-label", `${f.label} ${i + 1}`);
       input.addEventListener("change", () => {
-        values[i] = input.value;
-        commit();
+        const sent = input.value;
+        values[i] = sent;
+        commit().then((ok) => ok && markSaved(input, sent));
       });
       row.appendChild(input);
 
@@ -686,8 +692,13 @@ function renderPathMappingField(f, sv) {
       .map((e) => ({ workstationPath: e.ws.trim(), containerPath: e.cp.trim() }))
       .filter((e) => e.workstationPath && e.containerPath);
     setFieldStatus(status, "Saving…");
+    // What this save carries; a half-filled row is not in it.
+    const sent = rowInputs
+      .filter(([ws, cp]) => ws.value.trim() && cp.value.trim())
+      .flatMap((pair) => pair.map((el) => [el, el.value]));
     try {
-      const sv2 = JSON.parse(await app.SetPathMappings(payload));
+      const sv2 = JSON.parse(await ownSave(() => app.SetPathMappings(payload)));
+      for (const [el, v] of sent) markSaved(el, v);
       setFieldStatus(status, "Saved", "saved");
       // Reconcile against whatever the reload-after-save actually
       // persisted, in case it diverges from what was sent (e.g. the
@@ -713,8 +724,11 @@ function renderPathMappingField(f, sv) {
     }
   }
 
+  let rowInputs = [];
+
   function render() {
     rows.innerHTML = "";
+    rowInputs = [];
     // Computed once per render, outside the forEach below -- both this
     // loop's own i===0 marker and the "Add mapping" row's empty-state
     // marker further down need the SAME evaluation, not two independent
@@ -755,6 +769,9 @@ function renderPathMappingField(f, sv) {
         entry.cp = cp.value;
         commit();
       });
+      // A half-filled row is not saved, so it stays "edited" across re-renders.
+      if (!entry.ws.trim() || !entry.cp.trim()) ws.renderedValue = cp.renderedValue = "";
+      rowInputs.push([ws, cp]);
       const remove = document.createElement("button");
       remove.type = "button";
       remove.textContent = "Remove";
@@ -1037,7 +1054,8 @@ function renderNumberField(f, sv) {
       setFieldStatus(status, `Must be a whole number ≥ ${f.min ?? 0}`, "error");
       return;
     }
-    saveSetting(f.key, n, status);
+    const sent = input.value;
+    saveSetting(f.key, n, status).then((ok) => ok && markSaved(input, sent));
   });
   row.appendChild(status);
   return withNote(row, f.note);
@@ -1089,14 +1107,14 @@ function renderTextListField(f, sv) {
     // mergeUnseen on the next save.
     values = values.map((v) => v.trim());
     for (const v of values) seen.add(v);
-    chain = chain.then(async () => {
+    return (chain = chain.then(async () => {
       await mergeUnseen();
-      await saveSetting(
+      return saveSetting(
         f.key,
         values.filter((v) => v.length > 0),
         status,
       );
-    });
+    }));
   }
 
   function render() {
@@ -1123,7 +1141,8 @@ function renderTextListField(f, sv) {
       input.addEventListener("change", () => {
         values[i] = input.value.trim();
         input.value = values[i];
-        commit();
+        const sent = values[i];
+        commit().then((ok) => ok && markSaved(input, sent));
       });
       row.appendChild(input);
 
@@ -1316,9 +1335,11 @@ function renderIntegrationBlock(iv) {
     if (!app) return;
     setFieldStatus(pathStatus, "Saving…");
     try {
-      await app.SetIntegrationPath(iv.ID, pathInput.value);
+      const sent = pathInput.value;
+      await ownSave(() => app.SetIntegrationPath(iv.ID, sent));
       setFieldStatus(pathStatus, "Saved", "saved");
       if (isResolve) pathInput.value = "";
+      markSaved(pathInput, isResolve ? "" : sent);
     } catch (err) {
       setFieldStatus(pathStatus, String(err), "error");
     }
@@ -1340,6 +1361,7 @@ function renderIntegrationBlock(iv) {
         // is no filtered picker left to match.
         const picked = await app.PickFile(pathLabel.textContent, []);
         if (picked) {
+          pathInput.renderedValue ??= pathInput.value;
           pathInput.value = picked;
           await commit();
         }
@@ -1379,7 +1401,9 @@ function renderIntegrationBlock(iv) {
       if (!app) return;
       setFieldStatus(rwStatus, "Saving…");
       try {
-        await app.SetIntegrationRewrites(iv.ID, rwInput.value);
+        const sent = rwInput.value;
+        await ownSave(() => app.SetIntegrationRewrites(iv.ID, sent));
+        markSaved(rwInput, sent);
         setFieldStatus(rwStatus, "Saved", "saved");
       } catch (err) {
         setFieldStatus(rwStatus, String(err), "error");
@@ -1552,6 +1576,9 @@ async function loadSettings(retry = true) {
   try {
     const sv = JSON.parse(await app.SettingsJSON());
     byId("settings-error").textContent = "";
+    // Checked after the fetch, so an edit begun while it ran counts too. The
+    // revision stays unloaded, so a later poll retries.
+    if (settingsLoaded && settingsFormBusy()) return;
     renderSettingsForm(sv);
     settingsLoaded = true;
     loadedConfigRevision = revisionAtFetch;
@@ -1564,56 +1591,13 @@ async function loadSettings(retry = true) {
     // self-heals the same way. Once a load succeeds, this stops
     // rescheduling itself. Later refreshes go through noteConfigRevision
     // (only on a config revision change, and never under an in-flight
-    // action or a recent edit), not on a timer, so an in-progress edit is
-    // never overwritten.
+    // action, a recent edit or a focused or unsaved field), not on a timer,
+    // so an in-progress edit is never overwritten.
     // Only on a change, so the alert is not re-read on every retry.
     const el = byId("settings-error");
     if (el.textContent !== String(err)) el.textContent = String(err);
     setTimeout(loadSettings, POLL_INTERVAL_MS);
   }
-}
-
-// --- Config changed underneath the form -------------------------------
-//
-// The form loads once (see renderSettingsForm) so the poll can never wipe an
-// edit in progress. But the agent's config can also change without this
-// window: a branchdam:// pairing handled by the tray, or a hand edit followed
-// by a reload. The status carries configRevision (bumped on every config
-// apply); when it differs from the revision the form was loaded at, refresh
-// the form -- but never under the operator's hands: not while a settings
-// action is in flight, and not within SETTINGS_QUIET_MS of their last
-// interaction with a settings field (which also covers the reload that their
-// own saves cause). A skipped tick simply retries on the next poll.
-let latestConfigRevision = null;
-let loadedConfigRevision = null;
-let settingsLoaded = false;
-let settingsReloading = false;
-let lastSettingsInteractionAt = 0;
-const SETTINGS_QUIET_MS = 15000;
-
-for (const ev of ["input", "change", "click", "keydown"]) {
-  document.addEventListener(
-    ev,
-    (e) => {
-      if (e.target instanceof Element && e.target.closest('[id$="-config"]')) {
-        lastSettingsInteractionAt = Date.now();
-      }
-    },
-    true,
-  );
-}
-
-function noteConfigRevision(status) {
-  if (typeof status.configRevision !== "number") return;
-  latestConfigRevision = status.configRevision;
-  if (!settingsLoaded || settingsReloading) return;
-  if (loadedConfigRevision === latestConfigRevision) return;
-  if (inFlightActions.size > 0) return;
-  if (Date.now() - lastSettingsInteractionAt < SETTINGS_QUIET_MS) return;
-  settingsReloading = true;
-  loadSettings(false).finally(() => {
-    settingsReloading = false;
-  });
 }
 
 
