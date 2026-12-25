@@ -103,8 +103,8 @@ type queueDrainer struct {
 	client  *branchdam.Client
 	store   *queue.Store
 	agentID string
-	// uploadCtx is the tray's own lifetime, which bounds queued uploads
-	// instead of the 2-minute pass deadline (ingest.WithUploadContext). Nil
+	// uploadCtx is the tray's own lifetime, which bounds archive copies and
+	// queued uploads instead of the 2-minute pass deadline (ingest.WithUploadContext). Nil
 	// -- a test, or a caller that never set it -- falls back to the pass's
 	// context.
 	uploadCtx context.Context //nolint:containedctx // the runner's lifetime, handed to Drain as an option

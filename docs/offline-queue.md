@@ -536,10 +536,12 @@ one step, `upload_status` (`PENDING` → `DONE` \| `FAILED` \| `TRASHED_ON_SERVE
   if something is already there, or the move fails, the copy stays where it is, a WARN is logged,
   the upload still counts, and the row records the path the file is *actually* at.
 - **Timeout.** The tray's drain pass has a two-minute deadline, which suits the quick phases but
-  would cancel any longer upload and retry it forever. The upload phase is bounded by the tray's own
-  lifetime instead (`ingest.WithUploadContext`) and, per upload, by the client's idle-stall and
-  response-header timeouts; the closing bookkeeping runs on a fresh context so a spent pass deadline
-  never loses a finished upload.
+  would cancel any longer archive copy or upload and retry it forever. Both are bounded by the tray's
+  own lifetime instead (`ingest.WithUploadContext`; `queue-drain` passes its Ctrl-C context), and an
+  upload also by the client's idle-stall and response-header timeouts. A copy cancelled that way
+  counts no attempt and no further copy starts. Copy results and the closing bookkeeping are recorded
+  on contexts that outlive the deadline, so finished work is never lost; a pass that has spent its
+  deadline leaves the rebases to the next one.
 - **Metered.** The tray skips the whole drain pass on a metered link, and both the tray and
   headless `queue-drain` also pass a gate (`ingest.WithUploadGate`; the tray's is
   `Runner.UploadGate`) that holds queued uploads back while the link is metered or the probe fails,
