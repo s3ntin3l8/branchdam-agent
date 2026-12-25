@@ -30,7 +30,7 @@ var ErrExiftoolUnavailable = errors.New("ingest: exiftool is not installed")
 type ExifResult struct {
 	CameraMake         string // used for path templates
 	CameraModel        string // model only, never Make+Model -- see cameraMakeModel
-	CameraSerial       string // EXIF:SerialNumber
+	CameraSerial       string // see cameraSerial
 	LensModel          string // EXIF:LensModel
 	OriginalDocumentID string // XMP:OriginalDocumentID
 	DocumentID         string // XMP:DocumentID
@@ -270,6 +270,34 @@ func djiEncoderMakeModel(row map[string]any) (cameraMake, cameraModel string) {
 	return "DJI", model
 }
 
+// cameraSerialSources are the serial-number tags, in priority order -- a
+// port of branchDAM's probe.cameraSerialSources. Canon video has only
+// InternalSerialNumber, Sony XAVC only the XML tag. GoPro's
+// QuickTime:CameraSerialNumber is left out on purpose, as the server does.
+var cameraSerialSources = []string{
+	"EXIF:SerialNumber",
+	"MakerNotes:SerialNumber",
+	"MakerNotes:InternalSerialNumber",
+	"XML:DeviceSerialNo",
+}
+
+// cameraSerial is a port of branchDAM's probe.cameraSerial: the first real
+// serial number in row, skipping placeholders.
+func cameraSerial(row map[string]any) string {
+	for _, key := range cameraSerialSources {
+		if s := strings.TrimSpace(valString(row, key)); !isPlaceholderSerial(s) {
+			return s
+		}
+	}
+	return ""
+}
+
+// isPlaceholderSerial reports a value that names no body: empty, all zeros,
+// or 4294967295 (0xFFFFFFFF, written by Sony XAVC).
+func isPlaceholderSerial(s string) bool {
+	return s == "4294967295" || strings.Trim(s, "0") == ""
+}
+
 func valString(row map[string]any, key string) string {
 	v, ok := row[key]
 	if !ok || v == nil {
@@ -406,7 +434,7 @@ func (e *Exiftool) Exif(ctx context.Context, path string) (*ExifResult, error) {
 	result := &ExifResult{
 		CameraMake:         cameraMake,
 		CameraModel:        cameraModel,
-		CameraSerial:       valString(row, "EXIF:SerialNumber"),
+		CameraSerial:       cameraSerial(row),
 		LensModel:          valString(row, "EXIF:LensModel"),
 		OriginalDocumentID: valString(row, "XMP:OriginalDocumentID"),
 		DocumentID:         valString(row, "XMP:DocumentID"),
