@@ -20,6 +20,7 @@ import (
 	"strings"
 
 	"github.com/s3ntin3l8/branchdam-agent/internal/branchdam"
+	"github.com/s3ntin3l8/branchdam-agent/internal/ingest"
 	"github.com/s3ntin3l8/branchdam-agent/internal/queue"
 )
 
@@ -76,6 +77,11 @@ func Detect(ctx context.Context, store *queue.Store, root string) (int, error) {
 		inRoot := underRoot(cleanRoot, r.LocalPath)
 		if _, err := os.Lstat(r.LocalPath); !errors.Is(err, fs.ErrNotExist) {
 			continue // still there, or unknown: keep
+		}
+		// An offline ingest commits the row before it renames the copy into
+		// place; a run that died in between left it under its temp name.
+		if r.Origin != queue.OriginUpload && ingest.FinishPlacement(ctx, r.LocalPath, r.FullHash, r.SizeBytes) {
+			continue
 		}
 		if !inRoot {
 			// Out of the reporting scope (e.g. localEditRoot was changed):

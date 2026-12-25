@@ -390,7 +390,7 @@ func (e *Engine) ingestFileOffline(ctx context.Context, srcPath string, master *
 	// Once rowInserted is true the temp is deliberately kept on a failed
 	// rename: the row claims it, and a re-run completes the move.
 	placeLocal := func() bool {
-		if err := renameNoClobber(tmpLocal, localPath); err != nil {
+		if err := placeLocalTemp(tmpLocal, localPath); err != nil {
 			// For queued copies the defer keeps the temp so a re-run can
 			// retry the rename (completeResumedLocalCopy).
 			fr.Err = fmt.Errorf("move local copy into place: %w", err)
@@ -845,7 +845,7 @@ func (e *Engine) completeResumedLocalCopy(ctx context.Context, srcPath string, s
 	tmp := localTempName(rec.LocalPath)
 	if info, err := os.Stat(tmp); err == nil && info.Mode().IsRegular() && info.Size() == rec.SizeBytes {
 		if vr, verr := Verify(tmp, rec.FullHash, WithContext(ctx)); verr == nil && vr.Verified && e.verifyMethodAllowed(vr.Method) {
-			return renameNoClobber(tmp, rec.LocalPath)
+			return placeLocalTemp(tmp, rec.LocalPath)
 		}
 	}
 	_ = os.Remove(tmp) // the agent's own temp name: missing, short or corrupt
@@ -870,7 +870,7 @@ func (e *Engine) completeResumedLocalCopy(ctx context.Context, srcPath string, s
 		}
 		return err
 	}
-	return renameNoClobber(tmp, rec.LocalPath)
+	return placeLocalTemp(tmp, rec.LocalPath)
 }
 
 // verifyMethodAllowed reports whether a verify done with method satisfies

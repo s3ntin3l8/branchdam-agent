@@ -54,6 +54,9 @@ type localDeleteReporter struct {
 	// editRoot returns the current ingest.localEditRoot.
 	editRoot func() string
 	defaults *deleteDefaultHolder
+	// interrupted are the rows a crash left mid-move, read at startup
+	// before anything moves files. Only Sweep touches it.
+	interrupted []queue.MovingCopy
 }
 
 func toTrayCopies(items []localdelete.Item) []tray.DeletedCopy {
@@ -65,6 +68,7 @@ func toTrayCopies(items []localdelete.Item) []tray.DeletedCopy {
 }
 
 func (l *localDeleteReporter) Sweep(ctx context.Context) (tray.LocalDeleteSweep, error) {
+	l.interrupted = localdelete.Reconcile(ctx, l.store, l.editRoot(), l.interrupted)
 	def, known := l.defaults.get()
 	if !known {
 		return tray.LocalDeleteSweep{}, nil // no handshake yet: nothing to apply

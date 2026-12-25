@@ -24,7 +24,7 @@ const (
 	// filesystem without hard links: for a moment its row names a path that
 	// does not exist yet. The marker hides the row from the deleted-copy
 	// sweep, which only looks at rows with no state. A crash mid-move leaves
-	// it set, which is safe: the row is never reported.
+	// it set until the next start resolves it (MovingLocalCopies).
 	LocalCopyMoving = "MOVING"
 )
 
@@ -43,10 +43,10 @@ const reportableSQL = `kind = 'MEDIA' AND ` +
 // copy state: the ones whose local_path DetectLocalDeletions must check.
 //
 // Only the columns detection needs are filled in (NodeUUID,
-// ServerNodeUUID, LocalPath, FileName): the sweep runs every minute over
+// ServerNodeUUID, LocalPath, FileName, Origin, FullHash, SizeBytes): the sweep runs every minute over
 // every still-present copy, so it must stay cheap.
 func (s *Store) LocalCopyCandidates(ctx context.Context) ([]Record, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT node_uuid, server_node_uuid, local_path, file_name FROM queue_nodes WHERE `+reportableSQL+` AND local_copy_state = '' ORDER BY id ASC`)
+	rows, err := s.db.QueryContext(ctx, `SELECT node_uuid, server_node_uuid, local_path, file_name, origin, full_hash, size_bytes FROM queue_nodes WHERE `+reportableSQL+` AND local_copy_state = '' ORDER BY id ASC`)
 	if err != nil {
 		return nil, fmt.Errorf("queue: list local copy candidates: %w", err)
 	}
@@ -54,7 +54,7 @@ func (s *Store) LocalCopyCandidates(ctx context.Context) ([]Record, error) {
 	var out []Record
 	for rows.Next() {
 		var r Record
-		if err := rows.Scan(&r.NodeUUID, &r.ServerNodeUUID, &r.LocalPath, &r.FileName); err != nil {
+		if err := rows.Scan(&r.NodeUUID, &r.ServerNodeUUID, &r.LocalPath, &r.FileName, &r.Origin, &r.FullHash, &r.SizeBytes); err != nil {
 			return nil, fmt.Errorf("queue: scan local copy candidates: %w", err)
 		}
 		out = append(out, r)
@@ -186,9 +186,10 @@ func (s *Store) ByServerKnownUUID(ctx context.Context, uuid string) (Record, boo
 
 // HoldLocalCopy marks every row whose local_path is path as being moved by
 // the agent (LocalCopyMoving), so the local-copy sweep ignores it while the
-// row and the file disagree. Only rows with no state are marked.
+// row and the file disagree. path is recorded as the one the copy moves
+// from, for a move a crash cuts short. Only rows with no state are marked.
 func (s *Store) HoldLocalCopy(ctx context.Context, path string) error {
-	if _, err := s.db.ExecContext(ctx, `UPDATE queue_nodes SET local_copy_state = ? WHERE local_path = ? AND local_copy_state = ''`, LocalCopyMoving, path); err != nil {
+	if _, err := s.db.ExecContext(ctx, `UPDATE queue_nodes SET local_copy_state = ?, local_copy_alt_path = local_path WHERE local_path = ? AND local_copy_state = ''`, LocalCopyMoving, path); err != nil {
 		return fmt.Errorf("queue: hold local copy %s: %w", path, err)
 	}
 	return nil
@@ -196,8 +197,44 @@ func (s *Store) HoldLocalCopy(ctx context.Context, path string) error {
 
 // ReleaseLocalCopy undoes HoldLocalCopy for the rows whose local_path is path.
 func (s *Store) ReleaseLocalCopy(ctx context.Context, path string) error {
-	if _, err := s.db.ExecContext(ctx, `UPDATE queue_nodes SET local_copy_state = '' WHERE local_path = ? AND local_copy_state = ?`, path, LocalCopyMoving); err != nil {
+	if _, err := s.db.ExecContext(ctx, `UPDATE queue_nodes SET local_copy_state = '', local_copy_alt_path = '' WHERE local_path = ? AND local_copy_state = ?`, path, LocalCopyMoving); err != nil {
 		return fmt.Errorf("queue: release local copy %s: %w", path, err)
+	}
+	return nil
+}
+
+// MovingCopy is a row left LocalCopyMoving: its local_path, and the path the
+// copy was being moved from ("" when unknown).
+type MovingCopy struct {
+	NodeUUID  string
+	LocalPath string
+	FromPath  string
+}
+
+// MovingLocalCopies lists the rows marked LocalCopyMoving. Read before this
+// process starts moving anything, they are the moves a crash cut short.
+func (s *Store) MovingLocalCopies(ctx context.Context) ([]MovingCopy, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT node_uuid, local_path, local_copy_alt_path FROM queue_nodes WHERE local_copy_state = ? ORDER BY id ASC`, LocalCopyMoving)
+	if err != nil {
+		return nil, fmt.Errorf("queue: list moving local copies: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []MovingCopy
+	for rows.Next() {
+		var m MovingCopy
+		if err := rows.Scan(&m.NodeUUID, &m.LocalPath, &m.FromPath); err != nil {
+			return nil, fmt.Errorf("queue: scan moving local copies: %w", err)
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+// FinishLocalMove ends nodeUUID's LocalCopyMoving mark, recording localPath
+// as where the copy is.
+func (s *Store) FinishLocalMove(ctx context.Context, nodeUUID, localPath string) error {
+	if _, err := s.db.ExecContext(ctx, `UPDATE queue_nodes SET local_path = ?, local_copy_state = '', local_copy_alt_path = '' WHERE node_uuid = ? AND local_copy_state = ?`, localPath, nodeUUID, LocalCopyMoving); err != nil {
+		return fmt.Errorf("queue: finish local move for %s: %w", nodeUUID, err)
 	}
 	return nil
 }

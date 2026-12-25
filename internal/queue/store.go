@@ -35,7 +35,7 @@ import (
 // currentSchemaVersion is the latest schema version Open/migrate must bring
 // a queue.db to. Bump this and add a migration entry to the migrations
 // slice whenever the schema changes in a backward-incompatible way.
-const currentSchemaVersion = 7
+const currentSchemaVersion = 8
 
 // Status values for the three independent per-step columns.
 const (
@@ -781,11 +781,26 @@ func (s *Store) MarkUploadFailed(ctx context.Context, nodeUUID, errMsg string) e
 // reconcile can both finish the same row, and only the first may record it
 // (the second must leave the local copy alone).
 func (s *Store) MarkUploadDone(ctx context.Context, nodeUUID, serverNodeUUID, serverRelativePath, localPath string) (bool, error) {
+	return s.markUploadDone(ctx, nodeUUID, serverNodeUUID, serverRelativePath, localPath, "")
+}
+
+// MarkUploadDoneMoving is MarkUploadDone for a copy the caller moves from
+// from to localPath afterwards: the same UPDATE marks the row
+// LocalCopyMoving, so it is never reportable while it names a path the file
+// has not reached. Call FinishLocalMove once the move is settled.
+func (s *Store) MarkUploadDoneMoving(ctx context.Context, nodeUUID, serverNodeUUID, serverRelativePath, localPath, from string) (bool, error) {
+	return s.markUploadDone(ctx, nodeUUID, serverNodeUUID, serverRelativePath, localPath, from)
+}
+
+func (s *Store) markUploadDone(ctx context.Context, nodeUUID, serverNodeUUID, serverRelativePath, localPath, from string) (bool, error) {
 	res, err := s.db.ExecContext(ctx,
 		`UPDATE queue_nodes SET upload_status = ?, server_node_uuid = ?, server_relative_path = ?, local_path = ?, upload_last_error = '',
-	upload_resume_url = ''
+	upload_resume_url = '',
+	local_copy_state = CASE WHEN ? <> '' AND local_copy_state = '' THEN ? ELSE local_copy_state END,
+	local_copy_alt_path = CASE WHEN ? <> '' AND local_copy_state = '' THEN ? ELSE local_copy_alt_path END
 WHERE node_uuid = ? AND upload_status IN (?, ?, ?)`,
-		StatusDone, serverNodeUUID, serverRelativePath, localPath, nodeUUID, StatusPending, StatusFailed, StatusTrashedOnServer)
+		StatusDone, serverNodeUUID, serverRelativePath, localPath, from, LocalCopyMoving, from, from,
+		nodeUUID, StatusPending, StatusFailed, StatusTrashedOnServer)
 	if err != nil {
 		return false, fmt.Errorf("queue: mark upload done for %s: %w", nodeUUID, err)
 	}

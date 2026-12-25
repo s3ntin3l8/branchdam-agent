@@ -845,8 +845,14 @@ func runTrayCmd(args []string) int {
 			}
 			runner.SetQueueDeps(&queueCountsReader{store: queueStore}, drainer, pruner)
 			deletePrompt := trayLocalDeletePrompt(dialog)
+			// Read before any drain or re-sort can start a move of its own.
+			interrupted, err := queueStore.MovingLocalCopies(ctx)
+			if err != nil {
+				slog.Warn("could not read interrupted local copy moves", "err", err)
+			}
 			runner.SetLocalDeleteReporter(&localDeleteReporter{
-				client: client, store: queueStore, agentID: cfg.AgentID, defaults: deleteDefaults,
+				interrupted: interrupted,
+				client:      client, store: queueStore, agentID: cfg.AgentID, defaults: deleteDefaults,
 				editRoot: func() string { return settings.currentConfig().Ingest.LocalEditRoot },
 			}, deletePrompt)
 			settings.SetLocalDeleteWiring(deleteDefaults, deletePrompt)

@@ -300,6 +300,14 @@ func TestDrainUploadsAQueuedDeferralWithoutTheCard(t *testing.T) {
 		t.Errorf("Done=%v Failed=%v, want done and not failed", r.Done(), r.Failed())
 	}
 
+	// The move is settled, so the sweep sees the row again.
+	if m, err := store2.MovingLocalCopies(context.Background()); err != nil || len(m) != 0 {
+		t.Errorf("rows left MOVING: %+v, %v", m, err)
+	}
+	if c, err := store2.LocalCopyCandidates(context.Background()); err != nil || len(c) != 1 || c[0].LocalPath != moved {
+		t.Errorf("candidates = %+v, %v", c, err)
+	}
+
 	// A later pass has nothing left to upload.
 	if _, err := Drain(context.Background(), client, store2, "agent-1", nil); err != nil {
 		t.Fatal(err)
