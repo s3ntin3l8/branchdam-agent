@@ -28,7 +28,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	_ "modernc.org/sqlite" // registers the "sqlite" database/sql driver
+	"modernc.org/sqlite" // also registers the "sqlite" database/sql driver
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 // currentSchemaVersion is the latest schema version Open/migrate must bring
@@ -339,10 +340,32 @@ func OpenReadOnly(path string) (*Store, error) {
 func (s *Store) init() error {
 	// Ping opens the first connection, which is where the driver runs the
 	// _pragma list -- surfacing a bad path or a pragma failure here.
-	if err := s.db.Ping(); err != nil {
+	if err := s.pingRetryingBusy(openBusyWait); err != nil {
 		return err
 	}
 	return s.migrate()
+}
+
+// openBusyWait is how long Open keeps retrying a busy first connection,
+// matching busy_timeout.
+const openBusyWait = 5 * time.Second
+
+// pingRetryingBusy pings until it succeeds, fails for a reason other than
+// SQLITE_BUSY, or wait has passed. busy_timeout does not cover switching a
+// file into WAL mode: when two processes open a new queue.db at once, SQLite
+// answers one of them SQLITE_BUSY without calling the busy handler.
+// database/sql discards the failed connection, so each Ping opens a new one
+// and runs the pragmas again.
+func (s *Store) pingRetryingBusy(wait time.Duration) error {
+	deadline := time.Now().Add(wait)
+	for {
+		err := s.db.Ping()
+		var se *sqlite.Error
+		if err == nil || !errors.As(err, &se) || se.Code()&0xff != sqlite3.SQLITE_BUSY || time.Now().After(deadline) {
+			return err
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 }
 
 // Close closes the underlying database.

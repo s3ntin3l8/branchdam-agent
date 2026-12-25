@@ -1,6 +1,7 @@
 package queue
 
 import (
+	"context"
 	"fmt"
 )
 
@@ -10,11 +11,12 @@ import (
 // entry. A v1 queue.db (user_version >= 1) runs no migrations at all.
 //
 // Forward-only: there is no rollback path. Each entry runs together with its
-// user_version bump in one transaction (SQLite DDL and the user_version
-// pragma are both transactional), so a migration that fails partway leaves
-// the database at the old version, untouched, and the next Open() retries it
-// from the start -- which an ALTER TABLE ... ADD COLUMN could not survive if
-// the column had been added and the pragma not yet bumped.
+// user_version bump in one BEGIN IMMEDIATE transaction (SQLite DDL and the
+// user_version pragma are both transactional), so a migration that fails
+// partway leaves the database at the old version, untouched, and the next
+// Open() retries it from the start -- which an ALTER TABLE ... ADD COLUMN
+// could not survive if the column had been added and the pragma not yet
+// bumped.
 var migrations = []struct {
 	fromVersion int
 	sql         string
@@ -185,10 +187,11 @@ func (s *Store) migrateTo(list []struct {
 		if version != m.fromVersion {
 			continue
 		}
-		if err := s.applyMigration(m.fromVersion, m.sql); err != nil {
+		v, err := s.applyMigration(m.fromVersion, m.sql)
+		if err != nil {
 			return err
 		}
-		version = m.fromVersion + 1
+		version = v
 	}
 
 	if version < target {
@@ -198,21 +201,50 @@ func (s *Store) migrateTo(list []struct {
 }
 
 // applyMigration runs one migration's sql and the user_version bump in a
-// single transaction.
-func (s *Store) applyMigration(fromVersion int, sqlText string) error {
-	tx, err := s.db.Begin()
+// single transaction and returns the resulting version. The transaction is
+// BEGIN IMMEDIATE, so it takes the write lock first (waiting out
+// busy_timeout), and it reads user_version again under that lock: another
+// process opening the same file may have run this step since the caller's
+// read, in which case nothing is run and its version is returned.
+func (s *Store) applyMigration(fromVersion int, sqlText string) (int, error) {
+	ctx := context.Background()
+	fail := func(step string, err error) (int, error) {
+		return 0, fmt.Errorf("queue: migrate v%d→%d: %s: %w", fromVersion, fromVersion+1, step, err)
+	}
+
+	// database/sql's Begin issues a deferred BEGIN, so drive the
+	// transaction by hand on one connection.
+	conn, err := s.db.Conn(ctx)
 	if err != nil {
-		return fmt.Errorf("queue: migrate v%d→%d: begin: %w", fromVersion, fromVersion+1, err)
+		return fail("conn", err)
 	}
-	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.Exec(sqlText); err != nil {
-		return fmt.Errorf("queue: migrate v%d→%d: %w", fromVersion, fromVersion+1, err)
+	defer func() { _ = conn.Close() }()
+	if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
+		return fail("begin", err)
 	}
-	if _, err := tx.Exec(fmt.Sprintf("PRAGMA user_version = %d", fromVersion+1)); err != nil {
-		return fmt.Errorf("queue: set user_version to %d: %w", fromVersion+1, err)
+	committed := false
+	defer func() {
+		if !committed {
+			_, _ = conn.ExecContext(ctx, "ROLLBACK")
+		}
+	}()
+
+	var version int
+	if err := conn.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
+		return fail("read user_version", err)
 	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("queue: migrate v%d→%d: commit: %w", fromVersion, fromVersion+1, err)
+	if version != fromVersion {
+		return version, nil
 	}
-	return nil
+	if _, err := conn.ExecContext(ctx, sqlText); err != nil {
+		return fail("apply", err)
+	}
+	if _, err := conn.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", fromVersion+1)); err != nil {
+		return fail("set user_version", err)
+	}
+	if _, err := conn.ExecContext(ctx, "COMMIT"); err != nil {
+		return fail("commit", err)
+	}
+	committed = true
+	return fromVersion + 1, nil
 }
