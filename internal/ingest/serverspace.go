@@ -58,11 +58,16 @@ func formatBytes(n int64) string {
 	return fmt.Sprintf("%.1f %ciB", float64(n)/float64(div), "KMGTP"[exp])
 }
 
-// handshaker is the optional part of Engine.Client that reads the server's
-// free space (the handshake's ingestTarget) before an upload run.
+// handshaker is the optional part of Engine.Client that reads the handshake:
+// the server's free space (ingestTarget) before an upload run, and its
+// storage locations for content dedup (serverHeld).
 type handshaker interface {
 	Handshake(ctx context.Context, req branchdam.HandshakeRequest) (*branchdam.HandshakeResponse, error)
 }
+
+// Found by type assertion on Engine.Client, which would otherwise fail
+// silently and turn content dedup off.
+var _ handshaker = (*branchdam.Client)(nil)
 
 // checkServerSpace refuses an upload run of totalBytes that does not fit on
 // the server's ingest disk. It fails open: no handshake client, a failed

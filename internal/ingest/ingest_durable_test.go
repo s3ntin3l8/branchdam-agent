@@ -246,7 +246,7 @@ func TestIngestCardReingestSkipsWhenServerHasContent(t *testing.T) {
 	base := &scriptedClient{}
 	base.check = func(q branchdam.ContentCheckQuery) (branchdam.ContentCheckResult, error) {
 		if q.FullHash == want {
-			return branchdam.ContentCheckResult{Found: true, NodeUUID: "node-on-server", LifecycleState: "ACTIVE"}, nil
+			return branchdam.ContentCheckResult{Found: true, NodeUUID: "node-on-server", FilePath: "/storage/archive/elsewhere/IMG.jpg", LifecycleState: "ACTIVE"}, nil
 		}
 		return branchdam.ContentCheckResult{}, nil
 	}
@@ -330,9 +330,9 @@ func TestIngestCardReingestFallsBackToFullHashOnlyOn400(t *testing.T) {
 		}
 		switch q.FullHash {
 		case hash8:
-			return branchdam.ContentCheckResult{Found: true, NodeUUID: "node-8", FilePath: "/elsewhere/IMG_0008.jpg", LifecycleState: "ACTIVE"}, nil
+			return branchdam.ContentCheckResult{Found: true, NodeUUID: "node-8", FilePath: "/storage/archive/elsewhere/IMG_0008.jpg", LifecycleState: "ACTIVE"}, nil
 		case hash9:
-			return branchdam.ContentCheckResult{Found: true, NodeUUID: "node-9", FilePath: "/elsewhere/IMG_0009.jpg", LifecycleState: "HIDDEN"}, nil
+			return branchdam.ContentCheckResult{Found: true, NodeUUID: "node-9", FilePath: "/storage/archive/elsewhere/IMG_0009.jpg", LifecycleState: "HIDDEN"}, nil
 		}
 		return branchdam.ContentCheckResult{}, nil
 	}

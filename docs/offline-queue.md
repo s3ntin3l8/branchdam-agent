@@ -66,18 +66,27 @@ Two more online-ingest rules close the "copied but never registered" gap without
   up by full hash directly, with the fast hash and size alongside; the same per-pass rules as the
   fresh-copy dedup apply -- a 400 retries as a plain full-hash lookup, a transport error, 404/501,
   401/403 or 429 stops asking for the rest of the pass). A live node at the file's own archive path is its own
-  registration, not a duplicate. Otherwise it verifies the archive copy against that hash --
+  registration, not a duplicate. A node anywhere else counts only when it is server-held (see below).
+  Otherwise it verifies the archive copy against that hash --
   honouring `ingest.requireUnbuffered` -- and registers the copies (the server ignores an
   `EVENT_NODE_CREATED` whose `full_hash` a live node already has). A fresh copy that fails a
   required unbuffered verify is removed, so the next run copies and checks again instead of finding
   it "already ingested".
+
+A `check-content` match is evidence only when the server holds the bytes itself: the node's
+`filePath` lies under a `TIER3_MASTER_ARCHIVE` root of the handshake's `storageLocations`, asked for
+at the first match of a pass. A `TIER0_LOCAL_STAGING` node can be another workstation's unarchived
+scratch copy, so it never justifies deleting a fresh copy; neither does a node under no listed root,
+or any node when the handshake fails or the server sends no list. The agent then keeps its copies and
+registers the file, and the server records the new uuid as an alias of the existing node (its later
+rebase is answered `ALIASED`, which completes the row).
 
 ## Ordering invariants
 
 **1. `queue.db`'s row commits before any network mutation.** `Engine.ingestFileOffline` writes the
 local copy under its temp name (hashing it in flight), optionally queries `GET
 /api/v1/agent/check-content` with those hashes (fast-hash pre-screen, then a full-hash confirm only
-on a possible match; a confirmed live duplicate removes the temp copy and queues nothing), verifies
+on a possible match; a confirmed live, server-held duplicate removes the temp copy and queues nothing), verifies
 the copy, then `Store.InsertPending` -- the durability boundary -- *then* makes one best-effort
 opportunistic `PostNodeCreated` attempt. A crash between the POST succeeding and the row being written
 would leave a server-side node nothing local remembers, with no read endpoint to recover it; getting
