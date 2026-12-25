@@ -50,6 +50,16 @@ func TestStem(t *testing.T) {
 		"x copy 2.jpg":   "x",
 		"Photo 2026.jpg": "photo 2026",
 		"IMG 1234.jpg":   "img 1234",
+
+		// A Pixel RAW+JPEG pair shares one stem: the ".RAW-NN" marker is
+		// dropped.
+		"PXL_20260824_170617340.RAW-01.COVER.jpg":    "pxl_20260824_170617340",
+		"PXL_20260824_170617340.RAW-02.ORIGINAL.dng": "pxl_20260824_170617340",
+		"PXL_20260824_170617340.RAW-01.MP.COVER.jpg": "pxl_20260824_170617340",
+		"PXL_20260824_170617340.RAW-01.jpg":          "pxl_20260824_170617340",
+		"pxl_20260824_170617340.raw-01.mp.jpg":       "pxl_20260824_170617340",
+		// Only a Pixel capture name carries the marker.
+		"holiday.RAW-01.COVER.jpg": "holiday.raw-01.cover",
 	}
 	for in, want := range cases {
 		if got := Stem(in); got != want {
