@@ -1383,7 +1383,7 @@ func (s *configSettings) reload() error {
 	}
 
 	if queueStore != nil {
-		var drainer tray.Drainer = &queueDrainer{onNamingTemplate: s.templateSink(newCfg.Server.BaseURL), deleteDefault: deleteDefaults, client: client, store: queueStore, agentID: newCfg.AgentID, uploadCtx: s.lifetime, uploadGate: s.runner.UploadGate, resumableMinBytes: newCfg.Ingest.ResumableUploadMinBytes, preflightTimeoutSecs: newCfg.Ingest.PreflightTimeoutSecs}
+		var drainer tray.Drainer = &queueDrainer{onNamingTemplate: s.templateSink(newCfg.Server.BaseURL), deleteDefault: deleteDefaults, client: client, store: queueStore, agentID: newCfg.AgentID, archiveRoot: newCfg.Ingest.ArchiveRoot, uploadCtx: s.lifetime, uploadGate: s.runner.UploadGate, resumableMinBytes: newCfg.Ingest.ResumableUploadMinBytes, preflightTimeoutSecs: newCfg.Ingest.PreflightTimeoutSecs}
 		var pruner tray.Pruner
 		if newCfg.Prune.Enabled {
 			pruner = &queuePruner{client: client, store: queueStore, cfg: newCfg}

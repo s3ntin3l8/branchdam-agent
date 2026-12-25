@@ -113,6 +113,13 @@ particular:
 - `CopyToArchive` never removes a file at the archive path that it did not just place there. A
   matching file means the copy is already done; a different one fails the row's `archive_copy` with
   `FAILED` and an `archive_copy_last_error` naming the path -- move or rename one of the two files.
+- Nothing creates `ingest.archiveRoot` itself. A root that is missing, or empty while `queue.db`
+  records finished archive copies under it, is treated as an unmounted share: the archive copy fails
+  as "archive unavailable" and retries. A first run into a new, empty archive works. If you emptied
+  the archive on purpose, put any file in its root. A queued row whose archive path is outside the
+  configured root (the setting changed after it was queued) waits until the old value is restored.
+- If a rebase is refused because the server sees no file, and the archive is available but holds
+  nothing at that path, `archive_copy` goes back to `PENDING` and the file is copied again.
 - A resumed row whose local copy never reached its final name (a crash between the queue insert and
   the rename) is completed on the next ingest of the same card: from the verified temp copy, or by
   copying the file from the card again.

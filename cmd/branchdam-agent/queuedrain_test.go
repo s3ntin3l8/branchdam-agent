@@ -227,9 +227,14 @@ func TestRunQueueDrainCmdRetryFailed(t *testing.T) {
   baseUrl: %q
   apiKey: "0123456789abcdef0123456789abcdef"
 agentId: "agent-01"
+ingest:
+  archiveRoot: %q
 offline:
   queueDbPath: %q
-`, srv.URL, dbPath))
+`, srv.URL, filepath.Dir(archivePath), dbPath))
+	if err := os.MkdirAll(filepath.Dir(archivePath), 0o755); err != nil {
+		t.Fatal(err)
+	}
 
 	record := func(uuid string) queue.Record {
 		t.Helper()

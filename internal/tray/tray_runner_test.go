@@ -620,6 +620,9 @@ func TestRunnerRealEngineRunProgressRecordedAndCleared(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(card, "DCIM"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.Mkdir(archiveRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(filepath.Join(card, "DCIM", "IMG_0001.JPG"), []byte("payload-bytes"), 0o644); err != nil {
 		t.Fatal(err)
 	}
