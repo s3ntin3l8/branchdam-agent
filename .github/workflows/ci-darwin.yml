@@ -14,10 +14,15 @@ on:
 permissions:
   contents: read
 
-# A new push to a pull request cancels the previous run. Every other run gets
-# its own group (run_id), so pushes to main are never cancelled or dropped.
+# A new push to a pull request cancels the previous run. Pushes to main share
+# one group: the run that holds it (building, or waiting for a runner) is left
+# to finish, and of the runs behind it GitHub keeps only the newest. So at most
+# two are open at once, instead of one per merge queueing for scarce macOS
+# runners. The cost is that not every commit on main gets a macOS result.
+# Not cancel-in-progress for main: frequent merges could then keep any run from
+# ever finishing. Unlike ci-cd.yml, where every push to main runs.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
