@@ -177,7 +177,9 @@ func DiscoverLocalDatabases(ctx context.Context, goos, home, appData, localAppDa
 	usersDir := filepath.Join(lib, "Resolve Projects", "Users")
 	users, err := os.ReadDir(usersDir)
 	if err != nil {
-		if !errors.Is(err, fs.ErrNotExist) {
+		// Windows reports listing a file as "path not found", which matches
+		// fs.ErrNotExist, so whether the folder is there is asked separately.
+		if _, statErr := os.Lstat(usersDir); !errors.Is(err, fs.ErrNotExist) || statErr == nil {
 			errs = append(errs, fmt.Errorf("resolve: read project library: %w", err))
 		}
 		d.Err = errors.Join(errs...)

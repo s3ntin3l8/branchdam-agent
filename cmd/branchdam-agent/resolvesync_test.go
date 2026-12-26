@@ -16,6 +16,7 @@ import (
 	"github.com/s3ntin3l8/branchdam-agent/internal/config"
 	"github.com/s3ntin3l8/branchdam-agent/internal/resolve"
 	runtimeState "github.com/s3ntin3l8/branchdam-agent/internal/runtime"
+	"github.com/s3ntin3l8/branchdam-agent/internal/sqliteuri"
 )
 
 // snapshotServer is a branchDAM stand-in that records posted snapshots.
@@ -320,7 +321,12 @@ func TestResolveSyncKeepsProjectBehindDanglingSymlink(t *testing.T) {
 func TestResolveSyncConfiguredProjectSyncsOnce(t *testing.T) {
 	f := newResolveFixture(t)
 	path := filepath.Join(f.projects[0], "Project.db")
-	f.syncer.databaseURL = "file://" + filepath.ToSlash(path)
+	// Spelled unlike the discovered URL of the same file.
+	configured, err := sqliteuri.File(path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.syncer.databaseURL = configured
 	if got := f.sync(t); len(got) != 2 {
 		t.Fatalf("posts = %q, want one per database", postedScopes(got))
 	}
