@@ -6,12 +6,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"os/exec"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/s3ntin3l8/branchdam-agent/internal/agentlog"
 	"github.com/s3ntin3l8/branchdam-agent/internal/exiftool"
 )
 
@@ -447,13 +449,18 @@ func (e *Exiftool) Exif(ctx context.Context, path string) (*ExifResult, error) {
 }
 
 // readExif is the per-file metadata read every ingest mode shares: nil when
-// exiftool is unavailable or fails, which never fails the file.
+// exiftool is unavailable or fails, which never fails the file. A failure is
+// logged unless the caller's own ctx ended.
 func (e *Engine) readExif(ctx context.Context, path string) *ExifResult {
 	if e.Exiftool == nil || !e.Exiftool.HasExiftool() {
 		return nil
 	}
 	res, err := e.Exiftool.Exif(ctx, path)
 	if err != nil {
+		if ctx.Err() == nil {
+			slog.Warn("ingest: exiftool read failed; importing without EXIF",
+				"file", agentlog.Sanitize(path), "err", agentlog.Sanitize(err.Error()))
+		}
 		return nil
 	}
 	return res

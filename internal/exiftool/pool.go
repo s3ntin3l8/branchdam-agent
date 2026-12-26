@@ -11,6 +11,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -32,6 +33,19 @@ const readyMarker = "{ready}"
 // hang graceful shutdown forever -- see NeedsSeparator's doc comment for a
 // concrete, empirically-confirmed way a pooled process can wedge.
 const closeTimeout = 2 * time.Second
+
+// DefaultTimeout is the limit for one Pool.Execute request when
+// Pool.Timeout is unset.
+const DefaultTimeout = 60 * time.Second
+
+// waitDelay bounds how long reaping waits, once a process has exited or
+// been killed, for a child of its own that still holds an output pipe open.
+const waitDelay = time.Second
+
+// ErrTimeout reports that a request hit Pool's own time limit. It does not
+// wrap context.DeadlineExceeded, so callers can tell it apart from the end
+// of their own context.
+var ErrTimeout = errors.New("exiftool: request timed out")
 
 // NeedsSeparator reports whether path is safe to send as-is through the
 // pooled, line-oriented "-stay_open" argfile protocol, where each argument
@@ -86,9 +100,13 @@ func NeedsSeparator(path string) bool {
 // a replacement. If starting or talking to a pooled process fails outright,
 // Execute falls back to a plain one-shot fork of the same args (also used,
 // always, for any request containing "--" -- see NeedsSeparator), so a
-// crashing or wedged exiftool degrades ingest throughput rather than
-// blocking it.
+// crashing exiftool degrades ingest throughput rather than blocking it. A
+// wedged one fails that request after Timeout.
 type Pool struct {
+	// Timeout limits each Execute request; zero means DefaultTimeout. Set
+	// it before the first Execute.
+	Timeout time.Duration
+
 	path string
 	pool sync.Pool
 
@@ -126,26 +144,42 @@ func (p *Pool) Path() string { return p.path }
 // when the pool can't produce a usable process or a pooled process errors
 // mid-request; always uses the fork path (silently, no warning -- this is
 // the expected, safe route, not a degraded one) when args contains "--".
+//
+// Each request, fork fallback included, is limited to Timeout and fails with
+// ErrTimeout past it. A pooled process that hits the limit is killed, never
+// reused, and the request is not retried through the fork.
 func (p *Pool) Execute(ctx context.Context, args []string) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 
+	limit := p.Timeout
+	if limit <= 0 {
+		limit = DefaultTimeout
+	}
+	reqCtx, cancel := context.WithTimeoutCause(ctx, limit, fmt.Errorf("%w after %s", ErrTimeout, limit))
+	defer cancel()
+
 	if containsSeparator(args) {
-		return p.executeFork(ctx, args)
+		return p.executeFork(ctx, reqCtx, args)
 	}
 
 	proc, err := p.get()
 	if err != nil {
 		slog.Warn("exiftool: could not start pooled process, falling back to per-file fork", "path", p.path, "err", err)
-		return p.executeFork(ctx, args)
+		return p.executeFork(ctx, reqCtx, args)
 	}
 
-	out, err := proc.execute(ctx, args)
+	out, err := proc.execute(reqCtx, args)
 	if err != nil {
+		if timedOut(ctx, reqCtx) {
+			// Its late output would answer the next file's request.
+			proc.kill()
+			return nil, context.Cause(reqCtx)
+		}
 		proc.close()
 		slog.Warn("exiftool: pooled process failed, falling back to per-file fork", "path", p.path, "err", err)
-		return p.executeFork(ctx, args)
+		return p.executeFork(ctx, reqCtx, args)
 	}
 	p.pool.Put(proc)
 	return out, nil
@@ -192,12 +226,22 @@ func (p *Pool) get() (*process, error) {
 	return proc, nil
 }
 
-func (p *Pool) executeFork(ctx context.Context, args []string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, p.path, args...) //nolint:gosec // path is a resolved/configured exiftool binary, args are caller-built
+// timedOut reports that reqCtx ended on Pool's own limit, not because the
+// caller's ctx did.
+func timedOut(ctx, reqCtx context.Context) bool {
+	return ctx.Err() == nil && reqCtx.Err() != nil
+}
+
+func (p *Pool) executeFork(ctx, reqCtx context.Context, args []string) ([]byte, error) {
+	cmd := exec.CommandContext(reqCtx, p.path, args...) //nolint:gosec // path is a resolved/configured exiftool binary, args are caller-built
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
+	cmd.WaitDelay = waitDelay
 	if err := cmd.Run(); err != nil {
+		if timedOut(ctx, reqCtx) {
+			return nil, fmt.Errorf("exiftool fork %v: %w", args, context.Cause(reqCtx))
+		}
 		return nil, fmt.Errorf("exiftool fork %v: %w (stderr: %s)", args, err, stderr.String())
 	}
 	return stdout.Bytes(), nil
@@ -224,6 +268,7 @@ func startProcess(path string) (*process, error) {
 	}
 	var stderr syncBuffer
 	cmd.Stderr = &stderr
+	cmd.WaitDelay = waitDelay
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("exiftool: start: %w", err)
 	}
@@ -297,6 +342,17 @@ func (pr *process) execute(ctx context.Context, args []string) ([]byte, error) {
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
+}
+
+// kill ends a process that stopped answering, without asking it first, and
+// reaps it. Reaping closes the pipes, which ends execute's read goroutine.
+// Shares closeOnce with close.
+func (pr *process) kill() {
+	pr.closeOnce.Do(func() {
+		runtime.SetFinalizer(pr, nil)
+		_ = pr.cmd.Process.Kill()
+		_ = pr.cmd.Wait()
+	})
 }
 
 // close asks the process to stop stay_open, then reaps it, killing it
