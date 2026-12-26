@@ -1416,53 +1416,6 @@ func syncSaveCallback(ops runtimeStateOps, runtimePath string) func(id tray.Inte
 	}
 }
 
-// wireResolveSyncer connects the resolve DB syncer to the runtime state
-// file. Called once at startup after buildIntegrationDeps, and again on
-// every settings reload (settings.go) so a rebuilt resolveDBSyncer gets the
-// same wiring.
-func wireResolveSyncer(_ *tray.Runner, syncer *resolveDBSyncer) {
-	runtimePath, pathErr := runtimeState.Path()
-	if pathErr != nil {
-		slog.Warn("could not resolve runtime state path; resolve database scope will not be persisted this session", "err", pathErr)
-		return
-	}
-
-	// Load the legacy membership set (migration hints for the first
-	// snapshot) and the last confirmed database scope.
-	runtimeStateWriteMu.Lock()
-	rt, err := runtimeState.Load(runtimePath)
-	runtimeStateWriteMu.Unlock()
-	if err == nil && len(rt.ResolveEmittedMemberships) > 0 {
-		entries := make([]tray.SyncMembershipEntry, len(rt.ResolveEmittedMemberships))
-		for i, e := range rt.ResolveEmittedMemberships {
-			entries[i] = tray.SyncMembershipEntry{MediaPath: e.MediaPath, TimelineID: e.TimelineID}
-		}
-		syncer.prevMemberships = entries
-	}
-	if err == nil {
-		syncer.previousScopeID = rt.ResolveScopeID
-	}
-
-	// A confirmed server snapshot supersedes the legacy local membership
-	// baseline.
-	syncer.onSaveScope = wireResolveScopeCallback(runtimePath)
-}
-
-func wireResolveScopeCallback(runtimePath string) func(scopeID string) error {
-	return func(scopeID string) error {
-		runtimeStateWriteMu.Lock()
-		defer runtimeStateWriteMu.Unlock()
-		rt, err := runtimeState.Load(runtimePath)
-		if err != nil {
-			return err
-		}
-		rt.ResolveScopeID = scopeID
-		rt.ResolveEmittedMemberships = nil
-		rt.ResolveMembershipCapReached = false
-		return runtimeState.Save(runtimePath, rt)
-	}
-}
-
 // probeArchive tests whether the archive destination is reachable before an
 // online ingest pass is attempted. If uploadStream is true, it calls the
 // authenticated branchDAM hello endpoint within a 2-second timeout and

@@ -5,7 +5,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -124,100 +124,85 @@ func TestCandidateDatabaseURLsOpenEscapedHome(t *testing.T) {
 	if err := os.Rename(plain, filepath.Join(dir, "DaVinciResolveDatabase.db")); err != nil {
 		t.Fatal(err)
 	}
-	got, err := DiscoverDatabaseURL(context.Background(), urls)
-	if err != nil || got != urls[0] {
-		t.Fatalf("DiscoverDatabaseURL = %q, %v; want %q", got, err, urls[0])
+	found := DiscoverLocalDatabases(context.Background(), "linux", home, "", "")
+	if len(found.Databases) != 1 || found.Databases[0].URL != urls[0] || !found.Databases[0].Candidate {
+		t.Fatalf("DiscoverLocalDatabases = %+v; want the candidate %q", found, urls[0])
 	}
+	opened, err := Open(context.Background(), urls[0])
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	_ = opened.Close()
+	got := urls[0]
 	if !strings.Contains(got, "O'Brien %2520 %231") {
 		t.Errorf("unexpected escaping in %q", got)
 	}
 }
 
-func TestDiscoverDatabaseURLFound(t *testing.T) {
-	// Create a temp SQLite database.
-	tmpDir := t.TempDir()
-	dbPath := filepath.Join(tmpDir, "test.db")
-	db, err := openTestDB(dbPath)
-	if err != nil {
-		t.Fatalf("create test db: %v", err)
+func writeFile(t *testing.T, path string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
 	}
-	_ = db.Close()
-
-	candidates := []string{"file:" + dbPath + "?mode=ro"}
-	got, err := DiscoverDatabaseURL(context.Background(), candidates)
-	if err != nil {
-		t.Fatalf("DiscoverDatabaseURL: %v", err)
-	}
-	if got != candidates[0] {
-		t.Errorf("got %q, want %q", got, candidates[0])
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
 	}
 }
 
-func TestDiscoverDatabaseURLNotFound(t *testing.T) {
-	candidates := []string{"file:" + filepath.Join(t.TempDir(), "nonexistent.db") + "?mode=ro"}
-	got, err := DiscoverDatabaseURL(context.Background(), candidates)
-	if err != nil {
-		t.Fatalf("DiscoverDatabaseURL: %v", err)
-	}
-	if got != "" {
-		t.Errorf("expected empty string for nonexistent db, got %q", got)
+func TestDiscoverLocalDatabasesWalksProjectLibrary(t *testing.T) {
+	for _, goos := range []string{"darwin", "linux", "windows"} {
+		t.Run(goos, func(t *testing.T) {
+			root := t.TempDir()
+			users := filepath.Join(LibraryDir(goos, root, root), "Resolve Projects", "Users")
+			flat := filepath.Join(users, "guest", "Projects", "Trip #1", projectDBName)
+			nested := filepath.Join(users, "guest", "Projects", "2026", "Client", "Cut", projectDBName)
+			other := filepath.Join(users, "anna", "Projects", "Solo", projectDBName)
+			for _, p := range []string{flat, nested, other} {
+				writeFile(t, p)
+			}
+			// Below a project folder, and behind a symlink: neither is listed.
+			writeFile(t, filepath.Join(users, "guest", "Projects", "Trip #1", "backup", projectDBName))
+			outside := t.TempDir()
+			writeFile(t, filepath.Join(outside, projectDBName))
+			if err := os.Symlink(outside, filepath.Join(users, "guest", "Projects", "linked")); err != nil {
+				t.Logf("no symlinks here: %v", err)
+			}
+
+			found := DiscoverLocalDatabases(context.Background(), goos, root, root, root)
+			if found.Err != nil || !found.Complete {
+				t.Fatalf("discovery = %+v", found)
+			}
+			var paths []string
+			for _, db := range found.Databases {
+				paths = append(paths, db.Path)
+				if db.URL != databaseFileURL(goos, db.Path) || db.Candidate {
+					t.Errorf("database = %+v", db)
+				}
+			}
+			want := []string{other, nested, flat}
+			if !slices.Equal(paths, want) {
+				t.Errorf("paths = %q, want %q", paths, want)
+			}
+		})
 	}
 }
 
-func TestDiscoverDatabaseURLBroken(t *testing.T) {
-	// Create a file that's not a valid SQLite database.
-	tmpDir := t.TempDir()
-	badPath := filepath.Join(tmpDir, "bad.db")
-	if err := os.WriteFile(badPath, []byte("not a database"), 0o644); err != nil {
-		t.Fatalf("write bad db: %v", err)
+func TestDiscoverLocalDatabasesIncomplete(t *testing.T) {
+	home := t.TempDir()
+	if found := DiscoverLocalDatabases(context.Background(), "darwin", home, "", ""); found.Complete || found.Err != nil {
+		t.Errorf("missing library = %+v, want incomplete without an error", found)
 	}
-	candidates := []string{"file:" + badPath + "?mode=ro"}
-	got, err := DiscoverDatabaseURL(context.Background(), candidates)
-	if err != nil {
-		t.Fatalf("DiscoverDatabaseURL: %v", err)
-	}
-	if got != "" {
-		t.Errorf("expected empty string for corrupt db, got %q", got)
+	// A file where the Users folder belongs cannot be listed, whoever runs
+	// the test.
+	writeFile(t, filepath.Join(LibraryDir("darwin", home, ""), "Resolve Projects", "Users"))
+	if found := DiscoverLocalDatabases(context.Background(), "darwin", home, "", ""); found.Complete || found.Err == nil {
+		t.Errorf("unreadable library = %+v, want incomplete with an error", found)
 	}
 }
 
-func TestDiscoverDatabaseURLSkipsCorruptCandidate(t *testing.T) {
-	// First candidate is bad, second is good.
-	tmpDir := t.TempDir()
-	badPath := filepath.Join(tmpDir, "bad.db")
-	if err := os.WriteFile(badPath, []byte("not a database"), 0o644); err != nil {
-		t.Fatalf("write bad db: %v", err)
-	}
-	goodPath := filepath.Join(tmpDir, "good.db")
-	db, err := openTestDB(goodPath)
-	if err != nil {
-		t.Fatalf("create good db: %v", err)
-	}
-	_ = db.Close()
-
-	candidates := []string{
-		"file:" + badPath + "?mode=ro",
-		"file:" + goodPath + "?mode=ro",
-	}
-	got, err := DiscoverDatabaseURL(context.Background(), candidates)
-	if err != nil {
-		t.Fatalf("DiscoverDatabaseURL: %v", err)
-	}
-	if got != candidates[1] {
-		t.Errorf("got %q, want %q (should skip bad and find good)", got, candidates[1])
-	}
-}
-
-func TestDiscoverDatabaseURLForGOOS(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("skipping on windows — LOCALAPPDATA not set in test env")
-	}
-	// On the current host's GOOS with a nonexistent home, should return "".
-	got, err := DiscoverDatabaseURLForGOOS(context.Background(), runtime.GOOS, "", "")
-	if err != nil {
-		t.Fatalf("DiscoverDatabaseURLForGOOS: %v", err)
-	}
-	if got != "" {
-		t.Errorf("expected empty for empty home, got %q", got)
+func TestParseURLErrorHidesPassword(t *testing.T) {
+	_, err := Open(context.Background(), "postgres://u:hunter2@host:notaport/db")
+	if err == nil || strings.Contains(err.Error(), "hunter2") {
+		t.Fatalf("err = %v", err)
 	}
 }
