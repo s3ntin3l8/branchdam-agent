@@ -317,7 +317,8 @@ func (r *importReporter) loop() {
 }
 
 // send dispatches one snapshot with a short timeout and returns true when
-// the server answered 404 or 405 (older server: stop reporting for this run).
+// reporting should stop for this run: the server's capabilities omit imports,
+// or it answered 404 or 405 (older server).
 func (r *importReporter) send(snap branchdam.ImportSnapshot) (stopRun bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), r.timeout)
 	defer cancel()
@@ -325,6 +326,12 @@ func (r *importReporter) send(snap branchdam.ImportSnapshot) (stopRun bool) {
 	err := r.client.ReportImport(ctx, r.runID, snap)
 	if err == nil {
 		return false
+	}
+
+	if errors.Is(err, branchdam.ErrImportsUnsupported) {
+		slog.Info("tray: import progress endpoint unsupported by server, stopping for run",
+			"runId", r.runID)
+		return true
 	}
 
 	var httpErr *branchdam.HTTPError
