@@ -49,6 +49,9 @@ type dialogFuncs struct {
 	// default) and feed zenity.OKLabel / zenity.CancelLabel /
 	// zenity.ExtraButton. icon is the dialog's stock icon.
 	question func(title, message, okLabel, cancelLabel, extraButton string, icon zenity.DialogIcon) error
+	// list shows a one-of-many picker and returns the chosen item
+	// (zenity.ErrCanceled = Cancel/window-close).
+	list func(title, message string, items []string, okLabel, cancelLabel string) (string, error)
 	// notify shows an OS desktop notification (toast/bubble/notification
 	// banner) with title and message. Pass an empty title to skip
 	// zenity.Title entirely; zenity.Notify on some Linux backends
@@ -117,6 +120,16 @@ var realDialogFuncs = dialogFuncs{
 		opts = append(opts, icon)
 		return zenity.Question(message, opts...)
 	},
+	list: func(title, message string, items []string, okLabel, cancelLabel string) (string, error) {
+		opts := []zenity.Option{zenity.Title(title), zenity.RadioList(), zenity.DisallowEmpty()}
+		if okLabel != "" {
+			opts = append(opts, zenity.OKLabel(okLabel))
+		}
+		if cancelLabel != "" {
+			opts = append(opts, zenity.CancelLabel(cancelLabel))
+		}
+		return zenity.List(message, items, opts...)
+	},
 	notify: func(title, message string) error {
 		var opts []zenity.Option
 		if title != "" {
@@ -140,17 +153,22 @@ var realDialogFuncs = dialogFuncs{
 // in its own process) and issue #30 for why this exists at all.
 func runDialogCmd(args []string, dlg dialogFuncs) int {
 	fs := flag.NewFlagSet("dialog", flag.ContinueOnError)
-	kind := fs.String("kind", "", "dialog kind: error, entry, password, directory, file, question, or notify")
+	kind := fs.String("kind", "", "dialog kind: error, entry, password, directory, file, question, list, or notify")
 	title := fs.String("title", "branchDAM Agent", "dialog title")
-	message := fs.String("message", "", "dialog body text (error/entry/password/question/notify only)")
+	message := fs.String("message", "", "dialog body text (error/entry/password/question/list/notify only)")
 	// -default is reused as file's pre-filled path -- unlike password,
 	// where a secret has no business appearing in a subprocess's argv, a
 	// filesystem path is not a secret.
 	defaultText := fs.String("default", "", "pre-filled text (entry/password), or the start path (file/directory)")
 	patterns := fs.String("patterns", "", "comma-separated filename patterns for -kind file (e.g. \"*.lrcat,*.json\"); empty means no filter")
-	okLabel := fs.String("ok-label", "", "custom OK button label (question only)")
-	cancelLabel := fs.String("cancel-label", "", "custom Cancel button label (question only)")
+	okLabel := fs.String("ok-label", "", "custom OK button label (question and list)")
+	cancelLabel := fs.String("cancel-label", "", "custom Cancel button label (question and list)")
 	extraButton := fs.String("extra-button", "", "extra button label (question only)")
+	var items []string
+	fs.Func("item", "one choice (list only; repeatable)", func(v string) error {
+		items = append(items, v)
+		return nil
+	})
 	icon := fs.String("icon", "warning", "dialog icon: info or warning (question only)")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -201,6 +219,14 @@ func runDialogCmd(args []string, dlg dialogFuncs) int {
 		}
 		return dialogExitOK
 
+	case "list":
+		if len(items) == 0 {
+			fmt.Fprintln(os.Stderr, "branchdam-agent dialog: -kind list needs at least one -item")
+			return 2
+		}
+		value, err := dlg.list(*title, *message, items, *okLabel, *cancelLabel)
+		return reportPromptResult(value, err)
+
 	case "notify", "notification":
 		if err := dlg.notify(*title, *message); err != nil {
 			fmt.Fprintf(os.Stderr, "branchdam-agent dialog: %v\n", err)
@@ -209,7 +235,7 @@ func runDialogCmd(args []string, dlg dialogFuncs) int {
 		return dialogExitOK
 
 	default:
-		fmt.Fprintf(os.Stderr, "branchdam-agent dialog: -kind must be one of error, entry, password, directory, file, question, notify (got %q)\n", *kind)
+		fmt.Fprintf(os.Stderr, "branchdam-agent dialog: -kind must be one of error, entry, password, directory, file, question, list, notify (got %q)\n", *kind)
 		return 2
 	}
 }

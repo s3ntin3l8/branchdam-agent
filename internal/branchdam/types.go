@@ -24,7 +24,7 @@ import (
 // the fixtures call for; TestContractSourceMatchesContractVersion fails if
 // the two disagree, and conformance_test.go asserts it matches the committed
 // golden fixture.
-const ContractVersion = "branchdam@dbff3de2781207987eb2543995d8d5f65cb26967"
+const ContractVersion = "branchdam@f4f481a8ccbef71c31d4ae260269b27173088929"
 
 // Event type constants, matching the event_queue.event_type CHECK
 // constraint (internal/agent/types.go in branchdam).
@@ -133,8 +133,10 @@ type NodeMovedPayload struct {
 type NodeDeletedPayload struct {
 	NodeUUID string `json:"nodeUuid"`
 	// Scope says where the delete applies: DeleteScopeHere (the server only
-	// audits it) or DeleteScopeEverywhere (it trashes the node even when
-	// another device uploaded it). Empty is omitted, which an older server
+	// audits it), DeleteScopeEverywhere (it trashes the node even when
+	// another device uploaded it) or DeleteScopeReview (it keeps the file,
+	// hides it from Immich and lists it for review; only a server that
+	// sends the handshake's deleteAction accepts it). Empty is omitted, which an older server
 	// reads as its own default.
 	Scope string `json:"scope,omitempty"`
 }
@@ -148,13 +150,17 @@ type NodeRestoredPayload struct {
 const (
 	DeleteScopeHere       = "here"
 	DeleteScopeEverywhere = "everywhere"
+	DeleteScopeReview     = "review"
 )
 
-// Per-device delete defaults the handshake's deleteDefault carries.
+// Per-device delete settings the handshake's deleteDefault and deleteAction
+// carry. DeleteActionHideAndReview is deleteAction only.
 const (
 	DeleteDefaultIgnore = "ignore"
 	DeleteDefaultTrash  = "trash"
 	DeleteDefaultAsk    = "ask"
+
+	DeleteActionHideAndReview = "hide_and_review"
 )
 
 // PathRebasedPayload is the payload for EVENT_PATH_REBASED.
@@ -287,6 +293,10 @@ type HandshakeResponse struct {
 	// Companion pairing page: DeleteDefaultIgnore, DeleteDefaultTrash or
 	// DeleteDefaultAsk. Absent from a server older than branchdam#1260.
 	DeleteDefault string `json:"deleteDefault,omitempty"`
+	// DeleteAction is the full setting, including
+	// DeleteActionHideAndReview, which DeleteDefault reports as "ask".
+	// Absent from a server older than branchdam#887.
+	DeleteAction string `json:"deleteAction,omitempty"`
 	// PendingRemovalsCount is how many removals the server has queued for
 	// this device (an "everywhere" trash): fetch them with ListRemovals.
 	// Absent (0) from a server older than branchdam#1261.

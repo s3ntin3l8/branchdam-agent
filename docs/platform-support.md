@@ -277,7 +277,8 @@ once per run, and nothing is held back. The handshake's `capabilities` gate two 
 An empty list (an older server) gates nothing, and the agent asks as before. `/api/status` and `/status.json`
 also carry `deletedCopies` (array, omitted when empty; each `rowId`, `nodeUuid`, `fileName`, `localPath`):
 local edit copies deleted on this workstation that the server has not been told about, waiting on
-the "Also trash on server?" answer or a retry. `/api/status` and `/status.json` also carry
+the "Also trash on server?" answer or a retry, and `deletedCopiesReview` (true while the server
+accepts "Hide and review" for them; omitted otherwise). `/api/status` and `/status.json` also carry
 `telemetry` (object, omitted before the first attempt: `lastAttemptAt`, `outcome`
 `sent`|`skipped`|`failed`, `reason`, `err`), the outcome of the most recent `TriggerTelemetry`
 attempt; it is additive and display-only.
@@ -1124,9 +1125,10 @@ A live-refresh via TUF is the proper long-term answer but is out of scope here.
   /api/actions/rollback-update`, taking the same idle gate as the tray menu's rollback and
   restarting through the same `restarting` phase as a window apply, with `RolledBack` set);
   while `deletedCopies` is non-empty the Queue section lists those local edit copies (file name,
-  path) with "Trash on server" / "Keep on server" (`POST /api/actions/deleted-copies-answer`,
-  body `{"trash": bool, "rowIds": [string]}` -> `Runner.AnswerDeletedCopies` -> the reporter's
-  `Answer`, scope everywhere / here for the listed rows that are still pending, never one
+  path) with "Trash on server" / "Keep on server" and, while `deletedCopiesReview` is true,
+  "Hide and review" (`POST /api/actions/deleted-copies-answer`,
+  body `{"trash": bool, "review"?: bool, "rowIds": [string]}` -> `Runner.AnswerDeletedCopies` -> the reporter's
+  `Answer`, scope everywhere / here / review for the listed rows that are still pending, never one
   detected since; the tray prompt likewise answers only the copies it counted). The route is bounded server-side by
   `drainPruneClickTimeout`, refuses while paused or while a deleted-copy sweep is running, and
   the list is re-read read-only afterwards (a failed send stays listed).

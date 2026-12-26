@@ -137,14 +137,19 @@ func trayInPlacePrompt(run dialogRunner) tray.InPlaceChooser {
 }
 
 // trayLocalDeletePrompt asks "N local copies deleted. Also trash on
-// server?" with Trash on server / Keep on server buttons. Closing the
+// server?" with Trash on server / Keep on server buttons. With review it
+// also offers Hide and review, as a list: a question dialog has only two
+// answers besides being closed. Closing the
 // dialog (or a render failure) is no answer: the copies stay listed on the
 // status page and the prompt returns later.
 func trayLocalDeletePrompt(run dialogRunner) tray.LocalDeletePrompt {
-	return func(ctx context.Context, n int) tray.LocalDeleteAnswer {
+	return func(ctx context.Context, n int, review bool) tray.LocalDeleteAnswer {
 		noun := "copies"
 		if n == 1 {
 			noun = "copy"
+		}
+		if review {
+			return chooseLocalDelete(ctx, run, fmt.Sprintf("%d local %s deleted. On the server:", n, noun))
 		}
 		_, exitCode, err := run(ctx, "-kind", "question", "-icon", "info",
 			"-title", "branchDAM Agent",
@@ -162,6 +167,36 @@ func trayLocalDeletePrompt(run dialogRunner) tray.LocalDeletePrompt {
 		}
 		return tray.LocalDeleteLater
 	}
+}
+
+// The choices of the "ask" list dialog, offered when the server accepts
+// scope review.
+const (
+	localDeleteTrashLabel  = "Trash on server"
+	localDeleteKeepLabel   = "Keep on server"
+	localDeleteReviewLabel = "Hide and review"
+)
+
+func chooseLocalDelete(ctx context.Context, run dialogRunner, message string) tray.LocalDeleteAnswer {
+	out, exitCode, err := run(ctx, "-kind", "list", "-title", "branchDAM Agent", "-message", message,
+		"-item", localDeleteTrashLabel, "-item", localDeleteKeepLabel, "-item", localDeleteReviewLabel,
+		"-ok-label", "Send", "-cancel-label", "Decide later")
+	if err != nil {
+		slog.Warn("local deletions: prompt failed to render", "err", err)
+		return tray.LocalDeleteLater
+	}
+	if exitCode != dialogExitOK {
+		return tray.LocalDeleteLater
+	}
+	switch strings.TrimSpace(out) {
+	case localDeleteTrashLabel:
+		return tray.LocalDeleteTrash
+	case localDeleteKeepLabel:
+		return tray.LocalDeleteKeep
+	case localDeleteReviewLabel:
+		return tray.LocalDeleteReview
+	}
+	return tray.LocalDeleteLater
 }
 
 // trayResortPrompt asks the re-sort question with Move / Show plan / Cancel.

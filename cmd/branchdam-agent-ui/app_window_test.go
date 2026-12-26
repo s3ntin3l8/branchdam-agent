@@ -327,7 +327,7 @@ func TestWindowRendersDeletedCopies(t *testing.T) {
 	body := string(src)
 	for _, want := range []string{
 		"status.deletedCopies", "c.fileName", "c.localPath", "c.nodeUuid",
-		"app.AnswerDeletedCopies(copies.map((c) => c.rowId), trash)", `"Trash on server"`, `"Keep on server"`,
+		"copies.map((c) => c.rowId)", "app.AnswerDeletedCopies(ids, true)", "app.ReviewDeletedCopies(ids)", "status.deletedCopiesReview", `"Hide and review"`, `"Trash on server"`, `"Keep on server"`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("frontend/dist/app.js no longer contains %q", want)

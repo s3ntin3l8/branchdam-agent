@@ -560,8 +560,8 @@ func TestConfigSettingsReloadKeepsLocalDeleteWiring(t *testing.T) {
 	s := newConfigSettings(path, cfg, runner)
 	s.SetQueueStore(queueStore)
 	holder := &deleteDefaultHolder{}
-	holder.set("ignore")
-	prompt := func(context.Context, int) tray.LocalDeleteAnswer { return tray.LocalDeleteLater }
+	holder.set("", "ignore")
+	prompt := func(context.Context, int, bool) tray.LocalDeleteAnswer { return tray.LocalDeleteLater }
 	s.SetLocalDeleteWiring(holder, prompt)
 
 	addGone := func(name string) {

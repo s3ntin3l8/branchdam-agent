@@ -138,7 +138,7 @@ func TestSweepAskSendsNothingUntilAnswered(t *testing.T) {
 	if res, _ = Sweep(ctx, p, f.store, "agent", f.root, branchdam.DeleteDefaultAsk); len(res.Awaiting) != 2 || len(p.sent) != 0 {
 		t.Fatalf("second ask Sweep = %+v, sent %d", res, len(p.sent))
 	}
-	n, err := Answer(ctx, p, f.store, "agent", f.root, pendingIDs(t, f.store), true)
+	n, err := Answer(ctx, p, f.store, "agent", f.root, pendingIDs(t, f.store), branchdam.DeleteScopeEverywhere)
 	if err != nil || n != 2 {
 		t.Fatalf("Answer = %d, %v", n, err)
 	}
@@ -161,7 +161,7 @@ func TestAnswerKeepSendsHere(t *testing.T) {
 	if _, err := Sweep(ctx, p, f.store, "agent", f.root, branchdam.DeleteDefaultAsk); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Answer(ctx, p, f.store, "agent", f.root, pendingIDs(t, f.store), false); err != nil {
+	if _, err := Answer(ctx, p, f.store, "agent", f.root, pendingIDs(t, f.store), branchdam.DeleteScopeHere); err != nil {
 		t.Fatal(err)
 	}
 	if len(p.sent) != 1 || p.sent[0].Scope != "here" {
@@ -354,7 +354,7 @@ func TestAnswerSendsOnlyTheListedRows(t *testing.T) {
 	if _, err := Detect(ctx, f.store, f.root); err != nil {
 		t.Fatal(err)
 	}
-	n, err := Answer(ctx, p, f.store, "agent", f.root, shown, true)
+	n, err := Answer(ctx, p, f.store, "agent", f.root, shown, branchdam.DeleteScopeEverywhere)
 	if err != nil || n != 1 || len(p.sent) != 1 || p.sent[0].NodeUUID != "uuid-a.jpg" {
 		t.Fatalf("Answer = %d, %v, sent %+v; want only a", n, err, p.sent)
 	}

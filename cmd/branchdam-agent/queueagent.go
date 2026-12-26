@@ -153,7 +153,7 @@ func (d *queueDrainer) Drain(ctx context.Context) (tray.DrainSummary, error) {
 	if stats.HandshakeOK {
 		lastHandshakeAt = time.Now()
 		if d.deleteDefault != nil {
-			d.deleteDefault.set(stats.DeleteDefault)
+			d.deleteDefault.set(stats.DeleteAction, stats.DeleteDefault)
 			d.deleteDefault.setPendingRemovals(stats.PendingRemovals)
 		}
 	}

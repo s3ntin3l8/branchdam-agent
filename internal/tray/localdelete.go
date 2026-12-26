@@ -30,6 +30,8 @@ type LocalDeleteSweep struct {
 	// Ask is true when Awaiting wait for the operator's answer rather than a
 	// retry: the delete default is "ask", or a mass deletion is held back.
 	Ask bool
+	// Review is true when the server accepts "Hide and review" as an answer.
+	Review bool
 }
 
 // LocalDeleteReporter detects deleted local edit copies and reports them
@@ -38,9 +40,9 @@ type LocalDeleteSweep struct {
 type LocalDeleteReporter interface {
 	Sweep(ctx context.Context) (LocalDeleteSweep, error)
 	// Answer reports the still-pending deletions among rowIDs
-	// (DeletedCopy.RowID) with scope everywhere (trash) or here (keep),
-	// returning how many were sent.
-	Answer(ctx context.Context, rowIDs []string, trash bool) (int, error)
+	// (DeletedCopy.RowID) with the scope of answer (trash: everywhere,
+	// keep: here, review: review), returning how many were sent.
+	Answer(ctx context.Context, rowIDs []string, answer LocalDeleteAnswer) (int, error)
 	// Pending lists the deletions not yet reported, without sending
 	// anything (unlike Sweep, which applies the device's delete default).
 	Pending(ctx context.Context) ([]DeletedCopy, error)
@@ -56,11 +58,14 @@ const (
 	LocalDeleteTrash
 	// LocalDeleteKeep is "Keep on server".
 	LocalDeleteKeep
+	// LocalDeleteReview is "Hide and review".
+	LocalDeleteReview
 )
 
 // LocalDeletePrompt asks the operator "N local copies deleted. Also trash
-// on server?" with Trash on server / Keep on server buttons.
-type LocalDeletePrompt func(ctx context.Context, n int) LocalDeleteAnswer
+// on server?" with Trash on server / Keep on server choices, plus Hide and
+// review when review is true.
+type LocalDeletePrompt func(ctx context.Context, n int, review bool) LocalDeleteAnswer
 
 // localDeleteReprompt is how long a dismissed prompt stays quiet when no
 // further copy has been deleted since.
@@ -130,6 +135,7 @@ type localDeleteState struct {
 	pending     []DeletedCopy
 	promptAt    time.Time
 	promptedN   int
+	review      bool
 	running     bool
 }
 
@@ -147,6 +153,14 @@ func (r *Runner) DeletedCopies() []DeletedCopy {
 	r.localDelete.mu.Lock()
 	defer r.localDelete.mu.Unlock()
 	return append([]DeletedCopy(nil), r.localDelete.pending...)
+}
+
+// DeletedCopiesReview is true when the last sweep found that the server
+// accepts "Hide and review" for the deleted copies.
+func (r *Runner) DeletedCopiesReview() bool {
+	r.localDelete.mu.Lock()
+	defer r.localDelete.mu.Unlock()
+	return r.localDelete.review
 }
 
 // LastRemoval returns the last server-requested removal pass that handled
@@ -205,6 +219,7 @@ func (r *Runner) TriggerLocalDeleteSweep(ctx context.Context) {
 	}
 	st.mu.Lock()
 	st.pending = res.Awaiting
+	st.review = res.Review
 	n := len(res.Awaiting)
 	// The answer covers these rows only: the ones the prompt counts.
 	shown := make([]string, 0, n)
@@ -221,14 +236,14 @@ func (r *Runner) TriggerLocalDeleteSweep(ctx context.Context) {
 		return
 	}
 
-	ans := prompt(ctx, n)
+	ans := prompt(ctx, n, res.Review)
 	st.mu.Lock()
 	st.promptAt, st.promptedN = time.Now(), n
 	st.mu.Unlock()
 	if ans == LocalDeleteLater {
 		return
 	}
-	if _, err := rep.Answer(ctx, shown, ans == LocalDeleteTrash); err != nil {
+	if _, err := rep.Answer(ctx, shown, ans); err != nil {
 		logLocalDelete("answer", err)
 	}
 	// Re-read what is still unreported (an answer that failed part-way).
@@ -252,15 +267,14 @@ var errLocalDeletePaused = errors.New("tray: paused -- resume before answering")
 var errLocalDeleteBusy = errors.New("tray: a deleted-copy pass is running -- try again shortly")
 
 // AnswerDeletedCopies reports the deleted local copies named by rowIDs (the
-// ones the window listed) that are still pending to the server -- scope
-// everywhere when trash, else here -- the same call the "Also trash on
-// server?" prompt makes, and returns how many were sent.
+// ones the window listed) that are still pending to the server, with the
+// scope of answer -- the same call the "Also trash on server?" prompt makes, and returns how many were sent.
 // The pending list is then re-read (read-only), so one that failed
 // part-way stays listed. Nothing happens while paused or with an
 // incomplete config (the server cannot be told). It shares the sweep's
 // running flag, so it never overlaps a sweep (or its prompt) and the same
 // row is never posted twice with different scopes.
-func (r *Runner) AnswerDeletedCopies(ctx context.Context, rowIDs []string, trash bool) (int, error) {
+func (r *Runner) AnswerDeletedCopies(ctx context.Context, rowIDs []string, answer LocalDeleteAnswer) (int, error) {
 	if r.paused.Load() {
 		return 0, errLocalDeletePaused
 	}
@@ -286,7 +300,7 @@ func (r *Runner) AnswerDeletedCopies(ctx context.Context, rowIDs []string, trash
 		st.mu.Unlock()
 	}()
 
-	n, err := rep.Answer(ctx, rowIDs, trash)
+	n, err := rep.Answer(ctx, rowIDs, answer)
 	if left, perr := pendingFresh(ctx, rep); perr == nil {
 		st.mu.Lock()
 		st.pending = left

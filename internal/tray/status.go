@@ -232,6 +232,7 @@ func (r *Runner) Status(selfUpdate UpdateStatus) Status {
 		RemovableDriveDetection: removableDriveDetection,
 		DetectedRemovableDrives: detectedDrives,
 		DeletedCopies:           r.DeletedCopies(),
+		DeletedCopiesReview:     r.DeletedCopiesReview(),
 		LastRemoval:             r.LastRemoval(),
 		ScratchUsage:            scratchUsage,
 		ServerStorage:           serverStorageOf(lastDrain),
