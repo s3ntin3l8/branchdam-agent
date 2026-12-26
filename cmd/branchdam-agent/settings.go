@@ -1298,7 +1298,7 @@ func (s *configSettings) reload() error {
 	// reasoning as the integration syncers below (issue #57): rotating
 	// server.apiKey or server.baseUrl from the Settings window must not
 	// leave "Test connection" probing a stale client indefinitely.
-	registerServerProbe(s.runner, client, serverConfigured(newCfg))
+	registerServerProbe(s.runner, client, newCfg)
 	registerTelemetry(s.runner, client, newCfg)
 	registerImportReporter(s.runner, client, newCfg)
 	registerVersionCheck(s.runner, client, newCfg)

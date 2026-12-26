@@ -159,3 +159,20 @@ func TestRunIngestKeepsTheServersNamingTemplate(t *testing.T) {
 		t.Errorf("ingest with the handshake failing did not use the stored template: %v", err)
 	}
 }
+
+func TestQueueDrainCmdRecordsNamingTemplate(t *testing.T) {
+	const tpl = "{yyyy}/drained/{original_name}"
+	var up atomic.Bool
+	up.Store(true)
+	srv := templateServer(t, &up, tpl)
+
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "config.yaml")
+	writeFile(t, cfgPath, "server:\n  baseUrl: "+yamlQuote(srv.URL)+"\n  apiKey: test-key\nagentId: agent-01\noffline:\n  queueDbPath: "+yamlQuote(filepath.Join(dir, "queue.db"))+"\n")
+	if code := runQueueDrainCmd([]string{"-config", cfgPath, "-timeout", "5s"}); code != 0 {
+		t.Fatalf("exit code = %d, want 0", code)
+	}
+	if got := storedNamingTemplate(srv.URL); got != tpl {
+		t.Errorf("stored template = %q, want %q", got, tpl)
+	}
+}

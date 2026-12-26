@@ -125,7 +125,7 @@ Issue #408 moved the last hand-edit-only keys into the window's **Advanced** pan
 | `ingest.autoImportPaths` | `SetStringSlice` | `${VAR}` placeholder check (`Config.Validate`). Entries are volume paths, labels or, on Windows, `volume:XXXX-XXXX` serials. List editor with add/remove rows; before each save it re-reads the agent's list and keeps entries it has never shown (e.g. added by the card prompt meanwhile), and its saves are chained in order | live |
 | `strictConfigPermissions` | `SetBool` | — | next load |
 | `offline.queueEnabled` | `SetBool` | — (on by default since #404; the window writes an explicit `true`/`false`) | restart |
-| `offline.queueDbPath` | `SetString` | empty = `queue.db` next to `config.yaml`; refused without `offline.tier0ContainerRoot` in NAS mode (the same rule as `reload()`, shared via `tier0Problem`). The window confirms any change of path (the default `queue.db` included), since rows still queued in the old file are no longer retried or pruned | restart |
+| `offline.queueDbPath` | `SetString` | empty = `queue.db` in the agent config directory, next to the default `config.yaml`; refused without `offline.tier0ContainerRoot` in NAS mode (the same rule as `reload()`, shared via `tier0Problem`). The window confirms any change of path (the default `queue.db` included), since rows still queued in the old file are no longer retried or pruned | restart |
 | `offline.drainIntervalSecs` | `SetInt` | ≥ 0 | restart |
 | `prune.enabled` | `SetBool` | none in the setter; the window asks first (below) | restart when switched on, live when switched off |
 | `prune.minAgeHours` | `SetInt` | ≥ 0 (0 = default 24 h) | live |

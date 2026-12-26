@@ -28,6 +28,12 @@ func handleImportFolder(ctx context.Context, r *Runner, pickDir func(ctx context
 	}
 
 	// Said before the picker opens, not after a folder was chosen.
+	if r.Quitting() {
+		if notify != nil {
+			notify(ctx, ErrQuitting.Error())
+		}
+		return false
+	}
 	if r.Paused() {
 		if notify != nil {
 			notify(ctx, ErrPaused.Error())

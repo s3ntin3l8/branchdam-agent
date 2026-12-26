@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/s3ntin3l8/branchdam-agent/internal/branchdam"
+	"github.com/s3ntin3l8/branchdam-agent/internal/config"
 	"github.com/s3ntin3l8/branchdam-agent/internal/tray"
 )
 
@@ -31,7 +33,13 @@ const serverProbeInterval = 60 * time.Second
 // tray.* interfaces (internal/tray never imports internal/branchdam).
 type helloProbe struct {
 	client *branchdam.Client
+	// identity names the server, key and agent the client was built for.
+	identity string
 }
+
+// ServerIdentity lets the Runner tell a rebuilt probe for the same server
+// from one for another. It holds the API key: never log it.
+func (p *helloProbe) ServerIdentity() string { return p.identity }
 
 // Probe calls POST /api/v1/agent/hello -- reachability + auth + version,
 // with no agentId needed (unlike Handshake), which is exactly what "is the
@@ -103,10 +111,11 @@ func mapProbeError(err error) error {
 // ran=false, so a probe is never dialed against the
 // branchdam.New("http://localhost:1", "") dummy client resolveServerConfig
 // builds while server.baseUrl/apiKey/agentId are incomplete.
-func registerServerProbe(runner *tray.Runner, client *branchdam.Client, configured bool) {
-	if !configured {
+func registerServerProbe(runner *tray.Runner, client *branchdam.Client, cfg config.Config) {
+	if !serverConfigured(cfg) {
 		runner.SetServerProbe(nil)
 		return
 	}
-	runner.SetServerProbe(&helloProbe{client: client})
+	identity := strings.Join([]string{cfg.Server.BaseURL, cfg.Server.APIKey, cfg.AgentID}, "\x00")
+	runner.SetServerProbe(&helloProbe{client: client, identity: identity})
 }

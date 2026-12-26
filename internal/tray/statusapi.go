@@ -652,22 +652,25 @@ type drainActionResult struct {
 	ArchiveCopiesDone int       `json:"archiveCopiesDone,omitempty"`
 	RebasesDone       int       `json:"rebasesDone,omitempty"`
 	RebasesFailed     int       `json:"rebasesFailed,omitempty"`
-	Remaining         int       `json:"remaining,omitempty"`
-	Err               string    `json:"err,omitempty"`
+	// RegistrationsFailed is DrainSummary.RegistrationsFailed.
+	RegistrationsFailed int    `json:"registrationsFailed,omitempty"`
+	Remaining           int    `json:"remaining,omitempty"`
+	Err                 string `json:"err,omitempty"`
 }
 
 func newDrainActionResult(sum DrainSummary, ran bool) drainActionResult {
 	return drainActionResult{
-		Ran:               ran,
-		At:                sum.At,
-		HandshakeOK:       sum.HandshakeOK,
-		LastHandshakeAt:   sum.LastHandshakeAt,
-		NodeCreatedSent:   sum.NodeCreatedSent,
-		ArchiveCopiesDone: sum.ArchiveCopiesDone,
-		RebasesDone:       sum.RebasesDone,
-		RebasesFailed:     sum.RebasesFailed,
-		Remaining:         sum.Remaining,
-		Err:               errString(sum.Err),
+		Ran:                 ran,
+		At:                  sum.At,
+		HandshakeOK:         sum.HandshakeOK,
+		LastHandshakeAt:     sum.LastHandshakeAt,
+		NodeCreatedSent:     sum.NodeCreatedSent,
+		ArchiveCopiesDone:   sum.ArchiveCopiesDone,
+		RebasesDone:         sum.RebasesDone,
+		RebasesFailed:       sum.RebasesFailed,
+		RegistrationsFailed: sum.RegistrationsFailed,
+		Remaining:           sum.Remaining,
+		Err:                 errString(sum.Err),
 	}
 }
 

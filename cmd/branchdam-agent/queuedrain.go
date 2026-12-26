@@ -27,17 +27,17 @@ import (
 // backoff (queue.Store's next-attempt columns, internal/ingest/drain.go's
 // backoffFor) is what keeps repeated passes from hammering a server or NAS
 // mount that's still down -- Drain itself is stateless across calls.
-// -retry-failed first resets every archive copy and rebase the drainer
-// marked permanently FAILED back to pending (queue.Store.ResetFailed), for
-// use once an operator has fixed the cause recorded in
-// archive_copy_last_error / rebase_last_error.
+// -retry-failed first resets every registration, archive copy, rebase and
+// upload the drainer marked permanently FAILED back to pending
+// (queue.Store.ResetFailed), for use once an operator has fixed the cause
+// recorded in that step's *_last_error column.
 func runQueueDrainCmd(args []string) int {
 	fs := flag.NewFlagSet("queue-drain", flag.ContinueOnError)
 	configPath := fs.String("config", "", "path to config file (default: ./config.yaml if present, else the per-user config directory)")
 	watch := fs.Bool("watch", false, "keep draining in a loop (Ctrl-C to stop) instead of a single pass")
 	interval := fs.Duration("interval", 5*time.Second, "poll interval between passes when -watch is set")
 	timeout := fs.Duration("timeout", 2*time.Minute, "per-pass timeout")
-	retryFailed := fs.Bool("retry-failed", false, "first put every permanently FAILED archive copy and rebase back to pending, then drain (use after fixing the cause recorded in archive_copy_last_error / rebase_last_error)")
+	retryFailed := fs.Bool("retry-failed", false, "first put every permanently FAILED registration, archive copy, rebase and upload back to pending, then drain (use after fixing the cause recorded in the *_last_error columns)")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -82,7 +82,8 @@ func runQueueDrainCmd(args []string) int {
 	// tray in front of it to skip the pass.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	passOpts := []ingest.DrainOption{ingest.WithUploadContext(ctx), ingest.WithResumableUploadMinBytes(cfg.Ingest.ResumableUploadMinBytes), ingest.WithPreflightTimeoutSecs(cfg.Ingest.PreflightTimeoutSecs), ingest.WithArchiveRoot(cfg.Ingest.ArchiveRoot)}
+	passOpts := []ingest.DrainOption{ingest.WithUploadContext(ctx), ingest.WithResumableUploadMinBytes(cfg.Ingest.ResumableUploadMinBytes), ingest.WithPreflightTimeoutSecs(cfg.Ingest.PreflightTimeoutSecs), ingest.WithArchiveRoot(cfg.Ingest.ArchiveRoot),
+		ingest.WithOnNamingTemplate(func(t string) { rememberNamingTemplate(cfg.Server.BaseURL, t) })}
 	if cfg.Ingest.PauseUploadOnMetered {
 		passOpts = append(passOpts, ingest.WithUploadGate(netgate.IsMetered))
 	}
@@ -134,8 +135,8 @@ func runDrainPass(w io.Writer, client *branchdam.Client, store *queue.Store, age
 	default:
 		_, _ = fmt.Fprintf(w, "handshake: ok, server version %s\n", stats.ServerVersion)
 	}
-	_, _ = fmt.Fprintf(w, "node_created submitted: %d, archive copies done: %d, archive copies permanently failed: %d, rebases done: %d, rebases permanently failed: %d, still pending: %d\n",
-		stats.NodeCreatedSent, stats.ArchiveCopiesDone, stats.ArchiveCopiesFailed, stats.RebasesDone, stats.RebasesFailed, stats.Remaining)
+	_, _ = fmt.Fprintf(w, "node_created submitted: %d, registrations permanently failed: %d, archive copies done: %d, archive copies permanently failed: %d, rebases done: %d, rebases permanently failed: %d, still pending: %d\n",
+		stats.NodeCreatedSent, stats.RegistrationsFailed, stats.ArchiveCopiesDone, stats.ArchiveCopiesFailed, stats.RebasesDone, stats.RebasesFailed, stats.Remaining)
 	if stats.UploadsDone > 0 || stats.UploadsFailed > 0 {
 		_, _ = fmt.Fprintf(w, "queued uploads done: %d, permanently failed: %d\n", stats.UploadsDone, stats.UploadsFailed)
 	}
@@ -150,6 +151,9 @@ func runDrainPass(w io.Writer, client *branchdam.Client, store *queue.Store, age
 	}
 	if stats.ArchiveCopiesFailed > 0 {
 		_, _ = fmt.Fprintln(w, "one or more archive copies hit a permanent failure (a different file already at the archive path, a local copy edited since ingest, or an archive copy that read back wrong twice in a row) -- nothing was overwritten; see queue.db's archive_copy_last_error column; fix the cause, then run queue-drain -retry-failed")
+	}
+	if stats.RegistrationsFailed > 0 {
+		_, _ = fmt.Fprintln(w, "one or more registrations hit a permanent failure (the server refused the event UUID) -- see queue.db's node_created_last_error column; run queue-drain -retry-failed")
 	}
 	if stats.RebasesFailed > 0 {
 		_, _ = fmt.Fprintln(w, "one or more rows hit a permanent (non-retryable) rebase failure -- see queue.db's rebase_last_error column; fix the cause, then run queue-drain -retry-failed")

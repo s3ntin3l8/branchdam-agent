@@ -44,18 +44,23 @@ type Catalog struct {
 // SELECTs.
 //
 // A lock held by another connection (Luminar committing) is waited out for up
-// to busyTimeout instead of failing with SQLITE_BUSY at once.
+// to busyTimeout, or less if ctx's deadline is nearer, instead of failing with
+// SQLITE_BUSY at once.
 //
 // A relative path is accepted, but callers should pass an absolute path -- it
 // is resolved against the process's current working directory, not the
 // catalog's own location, which is rarely what's intended for a path a user
 // typed on a command line.
 func Open(ctx context.Context, path string) (*Catalog, error) {
+	wait := busyTimeout
+	if deadline, ok := ctx.Deadline(); ok {
+		wait = max(0, min(wait, time.Until(deadline)))
+	}
 	// The path is escaped, so a '?', '#' or '%' in it stays part of the
 	// filename: it cannot add a parameter such as immutable=1.
 	dsn, err := sqliteuri.File(path, url.Values{
 		"mode":    {"ro"},
-		"_pragma": {fmt.Sprintf("busy_timeout(%d)", busyTimeout.Milliseconds())},
+		"_pragma": {fmt.Sprintf("busy_timeout(%d)", wait.Milliseconds())},
 	})
 	if err != nil {
 		return nil, fmt.Errorf("luminar: open %s: %w", path, err)
