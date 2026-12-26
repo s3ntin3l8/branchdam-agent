@@ -379,11 +379,23 @@ type ContentCheckQuery struct {
 	FullHash  string
 }
 
+// ErrCheckContentUnsupported is CheckContent's answer for a server that does
+// not list the checkContent capability.
+var ErrCheckContentUnsupported = errors.New("branchdam: server does not support check-content")
+
 // CheckContent calls GET /api/v1/agent/check-content with q.
 // Returns (result, nil) on success; (zero, err) on network failure or a
 // non-2xx status (*HTTPError). Callers treat any error as "not found"
 // (fail-open) so ingest proceeds rather than blocking on the server.
+//
+// A server whose capability list omits checkContent is not asked: the error
+// wraps ErrCheckContentUnsupported and the 404 *HTTPError the route would
+// have answered, so callers handle it as they do that answer.
 func (c *Client) CheckContent(ctx context.Context, q ContentCheckQuery) (ContentCheckResult, error) {
+	if c.lacksCapability(CapabilityCheckContent) {
+		return ContentCheckResult{}, fmt.Errorf("%w: not among the server's capabilities: %w",
+			ErrCheckContentUnsupported, &HTTPError{StatusCode: http.StatusNotFound})
+	}
 	params := url.Values{}
 	if q.FastHash != "" {
 		params.Set("fastHash", q.FastHash)

@@ -77,6 +77,30 @@ func TestDrainUpdatesAccountNotice(t *testing.T) {
 	}
 }
 
+type identProbe struct {
+	errProbe
+	identity string
+}
+
+func (p *identProbe) ServerIdentity() string { return p.identity }
+
+// A reload that rebuilds the probe for the same server keeps the notice; one
+// for another server drops it.
+func TestProbeRebuildKeepsAccountNoticeForSameServer(t *testing.T) {
+	r := NewRunner(&fakeIngester{}, nil, "")
+	r.SetServerProbe(&identProbe{identity: "one"})
+	r.noteAccountState(true, false)
+
+	r.SetServerProbe(&identProbe{identity: "one"})
+	if got := r.Status(UpdateStatus{}).AccountNotice; got != AccountDisabledMessage {
+		t.Errorf("notice = %q after a rebuild for the same server", got)
+	}
+	r.SetServerProbe(&identProbe{identity: "two"})
+	if got := r.Status(UpdateStatus{}).AccountNotice; got != "" {
+		t.Errorf("notice = %q after a change of server", got)
+	}
+}
+
 // Replacing the probe drops a notice about the previous server.
 func TestProbeSwapClearsAccountNotice(t *testing.T) {
 	r := NewRunner(&fakeIngester{}, nil, "")

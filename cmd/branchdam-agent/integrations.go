@@ -429,8 +429,8 @@ func applyIntegrationStringChange(cfg *config.Config, key, v string) (handled bo
 // after a server.apiKey rotation.
 //
 // The returned *resolveDBSyncer (if non-nil) is the concrete wiring
-// target for delta-detection callbacks -- callers set prevMemberships
-// and onSaveMemberships after construction.
+// target for delta detection -- callers pass it to wireResolveSyncer, which
+// sets prevMemberships, previousScopeID and onSaveScope.
 func buildIntegrationDeps(cfg config.Config, client *branchdam.Client) (map[tray.IntegrationID]tray.IntegrationSyncer, *resolveDBSyncer) {
 	deps := make(map[tray.IntegrationID]tray.IntegrationSyncer, len(integrationBuilders))
 	var resolveSyncer *resolveDBSyncer

@@ -17,6 +17,15 @@ func trayQuitBlocked(status UpdateStatus, trayApplying, rollingBack, gateHeld bo
 	return trayApplying || rollingBack || gateHeld || updatePhaseOwnsBinary(status.Phase)
 }
 
+// quitWaitTitle is the Quit item's title while Quit is deferred. A prune, a
+// self-update or a rollback can hold it up with no import running.
+func quitWaitTitle(ingesting bool) string {
+	if ingesting {
+		return "Quitting after this import..."
+	}
+	return "Quitting after this operation..."
+}
+
 // windowApplyRestartOutcome converts a completed native-window apply or
 // rollback into the same restart request the tray menu's apply and
 // rollback handlers return. Kept pure so

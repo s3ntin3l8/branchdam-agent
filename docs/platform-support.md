@@ -67,7 +67,7 @@ In addition to traditional dual-writing to local filesystem mounts (SMB/NFS shar
 
 **Manual test: upload mode with the server unreachable** (run on each platform, tray build, `ingest.uploadStream: true`, no `offline` section):
 
-1. Stop the branchDAM server (or block its port), insert a card with a few photos and an `.xmp`. The ingest finishes without errors; the window's last-ingest summary shows "N queued — server unreachable, uploads automatically", the card can be ejected, and each file's verified copy is under `localEditRoot`. `queue.db` exists in the config directory next to `config.yaml`.
+1. Stop the branchDAM server (or block its port), insert a card with a few photos and an `.xmp`. The ingest finishes without errors; the window's last-ingest summary shows "N queued — server unreachable, uploads automatically", the card can be ejected, and each file's verified copy is under `localEditRoot`. `queue.db` exists in the agent config directory, next to the default `config.yaml`.
 2. Start the server again. Within a drain interval the Queue panel's "Waiting to upload" drops to 0, the files appear on the server, and each local copy has moved to the server's `relativePath`.
 3. Start an ingest of a larger card and stop the server partway through. The files uploaded before the stop are submitted, the rest are queued (not failed) with their copies kept, and the tray tooltip ends in "upload paused (server unreachable)" until the server is back and the drain has sent them.
 

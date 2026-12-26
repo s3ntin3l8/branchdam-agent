@@ -65,6 +65,7 @@ type DrainSummary struct {
 	NodeCreatedSent     int
 	ArchiveCopiesDone   int
 	ArchiveCopiesFailed int
+	RegistrationsFailed int
 	RebasesDone         int
 	RebasesFailed       int
 	// UploadsDone / UploadsFailed mirror ingest.DrainStats: queued

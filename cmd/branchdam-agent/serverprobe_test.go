@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/s3ntin3l8/branchdam-agent/internal/branchdam"
+	"github.com/s3ntin3l8/branchdam-agent/internal/config"
 	"github.com/s3ntin3l8/branchdam-agent/internal/tray"
 )
 
@@ -108,7 +109,7 @@ func TestHelloProbeMapsAuthFailure(t *testing.T) {
 
 func TestRegisterServerProbeClearsWhenNotConfigured(t *testing.T) {
 	runner := tray.NewRunner(noopIngester{}, nil, "")
-	registerServerProbe(runner, branchdam.New("http://localhost:1", ""), false)
+	registerServerProbe(runner, branchdam.New("http://localhost:1", ""), config.Config{})
 
 	_, ran := runner.TriggerServerProbe(context.Background())
 	if ran {
@@ -124,8 +125,8 @@ func TestRegisterServerProbeWiresRealClient(t *testing.T) {
 	defer srv.Close()
 
 	runner := tray.NewRunner(noopIngester{}, nil, "")
-	client := branchdam.New(srv.URL, "0123456789abcdef0123456789abcdef")
-	registerServerProbe(runner, client, true)
+	client := branchdam.New(srv.URL, "test-key")
+	registerServerProbe(runner, client, config.Config{Server: config.ServerConfig{BaseURL: srv.URL, APIKey: "test-key"}, AgentID: "agent-01"})
 
 	result, ran := runner.TriggerServerProbe(context.Background())
 	if !ran {

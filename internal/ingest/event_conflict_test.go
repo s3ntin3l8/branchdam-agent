@@ -44,8 +44,13 @@ func TestDrainFailsARegistrationOnEventUUIDConflict(t *testing.T) {
 	now := time.Now()
 
 	for i := range 2 {
-		if _, err := Drain(ctx, client, store, "agent", func() time.Time { return now.Add(time.Duration(i) * time.Hour) }); err != nil {
+		stats, err := Drain(ctx, client, store, "agent", func() time.Time { return now.Add(time.Duration(i) * time.Hour) })
+		if err != nil {
 			t.Fatal(err)
+		}
+		// Only the pass that failed it counts it.
+		if want := 1 - i; stats.RegistrationsFailed != want {
+			t.Errorf("pass %d: RegistrationsFailed = %d, want %d", i, stats.RegistrationsFailed, want)
 		}
 	}
 	if events.Load() != 1 {

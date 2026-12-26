@@ -1396,3 +1396,12 @@ func TestUpdateStatusNoteShowsExiftoolWarning(t *testing.T) {
 		t.Errorf("Note() = %q, want the version and the warning", got)
 	}
 }
+
+func TestQuitWaitTitle(t *testing.T) {
+	if got := quitWaitTitle(true); got != "Quitting after this import..." {
+		t.Errorf("ingesting: %q", got)
+	}
+	if got := quitWaitTitle(false); got != "Quitting after this operation..." {
+		t.Errorf("other gate holder: %q", got)
+	}
+}

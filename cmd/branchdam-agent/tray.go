@@ -772,7 +772,7 @@ func runTrayCmd(args []string) int {
 	// offline queue). serverConfigured mirrors resolveServerConfig's own
 	// gate -- a probe is never dialed against the dummy client that
 	// function builds while server.baseUrl/apiKey/agentId are incomplete.
-	registerServerProbe(runner, client, serverConfigured(cfg))
+	registerServerProbe(runner, client, cfg)
 	// startPeriodic has no leading tick (its own doc comment), so fire one
 	// probe pass right away too -- otherwise the Server card would show
 	// "not checked" for a full serverProbeInterval after every tray

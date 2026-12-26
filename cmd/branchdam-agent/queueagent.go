@@ -164,6 +164,7 @@ func (d *queueDrainer) Drain(ctx context.Context) (tray.DrainSummary, error) {
 		NodeCreatedSent:     stats.NodeCreatedSent,
 		ArchiveCopiesDone:   stats.ArchiveCopiesDone,
 		ArchiveCopiesFailed: stats.ArchiveCopiesFailed,
+		RegistrationsFailed: stats.RegistrationsFailed,
 		RebasesDone:         stats.RebasesDone,
 		RebasesFailed:       stats.RebasesFailed,
 		UploadsDone:         stats.UploadsDone,

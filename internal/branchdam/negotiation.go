@@ -8,6 +8,7 @@ import "slices"
 const (
 	CapabilityTusUpload       = "tusUpload"
 	CapabilityCatalogSnapshot = "catalogSnapshot"
+	CapabilityCheckContent    = "checkContent"
 )
 
 // negotiation is what the last successful handshake said about the server.

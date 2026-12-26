@@ -86,6 +86,9 @@ type DrainStats struct {
 	HandshakeErr      error
 	NodeCreatedSent   int
 	ArchiveCopiesDone int
+	// RegistrationsFailed counts rows whose node_created was marked
+	// permanently FAILED this pass (EVENT_UUID_CONFLICT).
+	RegistrationsFailed int
 	// ArchiveCopiesFailed counts rows whose archive copy was marked
 	// permanently FAILED this pass (ErrArchiveConflict /
 	// ErrLocalCopyMismatch): retrying can't fix them, an operator has to.
@@ -219,13 +222,12 @@ func Drain(ctx context.Context, client drainClient, store *queue.Store, agentID 
 		}
 		var payload branchdam.NodeCreatedPayload
 		if err := json.Unmarshal([]byte(r.NodeCreatedPayloadJSON), &payload); err != nil {
-			// A malformed stored payload can never succeed -- but there is
-			// no FAILED state for node_created (see queue.StatusFailed's
-			// doc comment); record the error and let it keep retrying
-			// (harmlessly, always failing the same way) rather than
-			// inventing a new terminal state this package's tests don't
-			// cover. A malformed payload here would be this package's own
-			// bug (it wrote the JSON), not a transient server condition.
+			// A malformed stored payload can never succeed -- but the
+			// FAILED state for node_created is only for a refused event
+			// UUID; record the error and let it keep retrying
+			// (harmlessly, always failing the same way). A malformed payload
+			// here would be this package's own bug (it wrote the JSON), not
+			// a transient server condition.
 			_ = store.MarkNodeCreatedAttempt(ctx, r.NodeUUID, fmt.Sprintf("decode stored payload: %v", err), backoffFor(r.NodeCreatedAttempts+1, nowT))
 			continue
 		}
@@ -246,6 +248,8 @@ func Drain(ctx context.Context, client drainClient, store *queue.Store, agentID 
 				slog.Warn("ingest: drain: the server refused the event UUID; not retrying", "node", r.NodeUUID, "reason", reason)
 				if markErr := store.MarkNodeCreatedFailed(ctx, r.NodeUUID, reason); markErr != nil {
 					slog.Warn("ingest: drain: could not mark the registration failed", "node", r.NodeUUID, "err", markErr)
+				} else {
+					stats.RegistrationsFailed++
 				}
 				continue
 			}

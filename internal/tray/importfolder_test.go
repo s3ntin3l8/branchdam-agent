@@ -268,3 +268,20 @@ func TestTriggerIngestInPlaceDeferredNotice(t *testing.T) {
 		t.Errorf("notice = %q", got)
 	}
 }
+
+func TestHandleImportFolderRefusesBeforePickerWhenQuitting(t *testing.T) {
+	r := NewRunner(&fakeIngester{}, nil, "")
+	r.SetQuitting()
+	pickDir := func(context.Context) (string, error) {
+		t.Error("the picker opened on a quitting tray")
+		return "", nil
+	}
+	var notes []string
+	notify := func(_ context.Context, msg string) { notes = append(notes, msg) }
+	if handleImportFolder(context.Background(), r, pickDir, notify) {
+		t.Error("handleImportFolder = true, want false")
+	}
+	if len(notes) != 1 || notes[0] != ErrQuitting.Error() {
+		t.Errorf("notes = %q", notes)
+	}
+}

@@ -33,7 +33,7 @@ One `queue_nodes` row per file queued for archiving, with three independent stat
 
 | Step | Values | What it means |
 |---|---|---|
-| `node_created` | `PENDING` → `SUBMITTED` | `EVENT_NODE_CREATED` was accepted (202) against the row's Tier-0 container path. `SUBMITTED` means *enqueued* server-side, not *applied* -- branchDAM's own drainer applies it asynchronously (contract gap 3: no feedback channel). |
+| `node_created` | `PENDING` → `SUBMITTED` \| `FAILED` | `EVENT_NODE_CREATED` was accepted (202) against the row's Tier-0 container path. `SUBMITTED` means *enqueued* server-side, not *applied* -- branchDAM's own drainer applies it asynchronously (contract gap 3: no feedback channel). `FAILED` is terminal and reached only by `409 EVENT_UUID_CONFLICT`; `queue-drain -retry-failed` re-queues it under a new event UUID. |
 | `archive_copy` | `PENDING` → `DONE` \| `FAILED` | The row's local edit copy has been copied into the final Tier-3 archive path and cache-defeating-verified against the hash computed at ingest time. `FAILED` is terminal: a different file already occupies the archive path (it is never overwritten), or the local copy no longer matches its queued hash. A row whose archive copy failed never reaches `rebase`. |
 | `rebase` | `PENDING` → `DONE` \| `FAILED` | `POST /api/v1/agent/rebase` moved the tracked node's `file_path` from the Tier-0 path to the real Tier-3 path. `FAILED` is terminal (a classified-fatal server error, e.g. the node was `ARCHIVED`) -- Drain never retries it on its own; `queue-drain -retry-failed` re-queues it. |
 
@@ -170,7 +170,7 @@ schedules the next attempt at `2s * 2^(attempts-1)`, capped at 5 minutes (`backo
 next-attempt timestamps that turn repeated calls (`queue-drain -watch`, a cron job, or the tray's
 own `offline.drainIntervalSecs` timer, issue #32) into backoff rather than a tight retry loop.
 
-`node_created` retries indefinitely, and so does `archive_copy` for every failure that can clear by
+`node_created` retries indefinitely for every failure but one (`409 EVENT_UUID_CONFLICT`, below), and so does `archive_copy` for every failure that can clear by
 itself (network down, NAS unmounted). `archive_copy` turns terminal `FAILED` only for the cases
 retrying can't fix -- a different file at the archive path, a local copy that no longer matches its
 queued hash (edited in place before or during the copy: the copy hashes the bytes as it reads them,
@@ -522,7 +522,8 @@ the file is **Deferred** instead: the copy is kept, the card is not ejected, and
 the only retry.
 
 The queue is on by default: with `offline.queueDbPath` empty it is `queue.db` in the agent's config
-directory (next to `config.yaml`; `config.Config.QueueDBPath()` resolves it), and
+directory (the agent config directory, next to the default `config.yaml`;
+`config.Config.QueueDBPath()` resolves it), and
 `offline.queueEnabled: false` turns it off. `offline.tier0ContainerRoot` is required only in NAS
 mode with an explicit `queueDbPath` (the tray refuses to start, and a settings reload is refused,
 without it); NAS mode on the default queue keeps its online ingest and simply has no offline

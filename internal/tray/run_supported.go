@@ -522,7 +522,8 @@ func Run(
 			// stops it so the deferred quit can complete.
 			r.cancelResortPlan()
 			quitRequested = true
-			quitItem.SetTitle("Quitting after this import...")
+			_, _, ingesting := r.Busy()
+			quitItem.SetTitle(quitWaitTitle(ingesting))
 			return true
 		}
 
