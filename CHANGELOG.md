@@ -1,5 +1,69 @@
 # Changelog
 
+## [1.31.0](https://github.com/s3ntin3l8/branchdam-agent/compare/v1.30.0...v1.31.0) (2026-12-26)
+
+
+### Features
+
+* **ingest:** send ratings and flags from local sidecars ([da159d0](https://github.com/s3ntin3l8/branchdam-agent/commit/da159d00d10c0ff59ca1c5c5f2408433216a1b7d))
+* **ingest:** support the device setting hide and review ([f0c95c5](https://github.com/s3ntin3l8/branchdam-agent/commit/f0c95c5ba66201f98cbcb296b43ea36d3ea83fea))
+* **ingest:** upload an edit inbox folder ([3019fe2](https://github.com/s3ntin3l8/branchdam-agent/commit/3019fe2eef18192a4ea64379f4331d51c9a37cb0))
+* **luminar:** send colour labels, and correct the journal mode in the docs ([00d3478](https://github.com/s3ntin3l8/branchdam-agent/commit/00d347828e02c3b9c0f207d647e179b1559acaae))
+* **tray:** act on handshake capabilities and minClientVersion, and classify tus error codes ([54cc4bf](https://github.com/s3ntin3l8/branchdam-agent/commit/54cc4bf1a098e23cad2a142cc88a80bb54aeb9f4))
+* **tray:** handle the ACCOUNT_DISABLED agent error code ([683c9ed](https://github.com/s3ntin3l8/branchdam-agent/commit/683c9ed47e27623e96f28c57081749a53695ad0a))
+* **ui:** free up space by releasing local copies ([bb6255b](https://github.com/s3ntin3l8/branchdam-agent/commit/bb6255b70e10f35e37e12a781d24d393e8fc8207))
+
+
+### Bug Fixes
+
+* **autostart:** do not start or stop a tray when toggling start-on-login on macOS ([948b6c5](https://github.com/s3ntin3l8/branchdam-agent/commit/948b6c574e0af72b3b4f6f0b5273193367560707))
+* **branchdam:** bound the JSON and attestation response reads ([b1c2056](https://github.com/s3ntin3l8/branchdam-agent/commit/b1c20565ee9d3c32fb986ed56d6f8b306c701b87))
+* **branchdam:** classify the PATH_RESERVED and PATH_CONFLICT rebase codes as fatal ([7591d67](https://github.com/s3ntin3l8/branchdam-agent/commit/7591d670bd198091d6456611e561447995d93745))
+* **branchdam:** require the node uuid and hash in a single-request upload answer ([8b62f61](https://github.com/s3ntin3l8/branchdam-agent/commit/8b62f61b0124596a14cb1493d388bdb1e1341b87))
+* **branchdam:** use the server's real error codes in the retry classification ([2812c49](https://github.com/s3ntin3l8/branchdam-agent/commit/2812c49c5aafefc393473b826982b72ac7a815d5))
+* **config:** keep ${VAR} placeholders when a list setting is saved ([ee46458](https://github.com/s3ntin3l8/branchdam-agent/commit/ee46458a2461ddb6730b0e3afb1f9973372d453f))
+* **config:** warn about unknown keys in config.yaml ([f7c43b7](https://github.com/s3ntin3l8/branchdam-agent/commit/f7c43b767c3d0a31ee75b2245b5d1ab26dbef572))
+* **ingest:** a large archive copy must not outlive the drain pass deadline and wedge the queue ([e386fcc](https://github.com/s3ntin3l8/branchdam-agent/commit/e386fcc493cfabd419fa72fb98096d0a0a618424))
+* **ingest:** a local read error in a queued upload must not count as an unreachable server ([41f4655](https://github.com/s3ntin3l8/branchdam-agent/commit/41f4655c6877ce6012637560a75fef364b75194e))
+* **ingest:** do not cut a large card off after 10 minutes on the command line ([79f544c](https://github.com/s3ntin3l8/branchdam-agent/commit/79f544c78dff0d2f2dda7f72f4d4f1e095fef1a7))
+* **ingest:** do not report a mass deletion when the edit volume is gone but its folder remains ([79adbee](https://github.com/s3ntin3l8/branchdam-agent/commit/79adbee155856ee232d4e2ad5027ab55bd59035a))
+* **ingest:** do not treat another copy's Tier-0 staging node as proof that a file is archived ([5075260](https://github.com/s3ntin3l8/branchdam-agent/commit/50752607879521101dcd31f144803a256d62cf15))
+* **ingest:** give an IMG_1.CR3.xmp sidecar its master's collision suffix in NAS and offline modes ([79b68c2](https://github.com/s3ntin3l8/branchdam-agent/commit/79b68c29559cc83377fd6150fed0e23633b39e92)), refs [#594](https://github.com/s3ntin3l8/branchdam-agent/issues/594)
+* **ingest:** hold the row while a local copy is moved, so the deletion sweep cannot trash the server's node ([b811f3c](https://github.com/s3ntin3l8/branchdam-agent/commit/b811f3cce20b736014ca3820d750db7dce1cc4d4))
+* **ingest:** keep a local copy the server asked to remove until its archive copy is done ([edef2ba](https://github.com/s3ntin3l8/branchdam-agent/commit/edef2ba0e5d6b07153d650636018c13ebe50a1d4))
+* **ingest:** name server.baseUrl when an upload is held because the server redirects ([18cf66e](https://github.com/s3ntin3l8/branchdam-agent/commit/18cf66e50be5aa91a01a03961ec7ffa9f889cc94))
+* **ingest:** read the camera serial from the same tags as the server ([38c7423](https://github.com/s3ntin3l8/branchdam-agent/commit/38c742390e380acc8fafecc25aaf7c77c5cccaf0)), refs [#613](https://github.com/s3ntin3l8/branchdam-agent/issues/613)
+* **ingest:** refuse to archive into an unmounted archive root ([696c62f](https://github.com/s3ntin3l8/branchdam-agent/commit/696c62feb8a11931a6fefe61dff0495578253acf))
+* **ingest:** repair a FAILED archive copy on offline re-ingest ([1c95a09](https://github.com/s3ntin3l8/branchdam-agent/commit/1c95a095a5ba315053f070bcf6cda2a0230343bf))
+* **ingest:** strip the Pixel .RAW-NN marker in the naming.Stem port ([b5ff4de](https://github.com/s3ntin3l8/branchdam-agent/commit/b5ff4deb6725a08d7884a02860e2d7c8a604a8d7))
+* **ingest:** write NAS-mode copies to a temp name so a killed ingest leaves no truncated master ([8b805f2](https://github.com/s3ntin3l8/branchdam-agent/commit/8b805f238b5d858cdacc33072adacffc49a2b3d1))
+* **luminar:** do not pair a derivative with a same-named source in another folder ([b3d2736](https://github.com/s3ntin3l8/branchdam-agent/commit/b3d27360067da69d582f4ca4bf17ddd0a28b7fc0))
+* **luminar:** do not report untouched or only rotated photos as edited ([e818c13](https://github.com/s3ntin3l8/branchdam-agent/commit/e818c136486acf2653337565a05b645a7ef3c173))
+* **luminar:** escape the catalog path when building the SQLite URI ([2d58439](https://github.com/s3ntin3l8/branchdam-agent/commit/2d58439478538e880e2215897f1919bfa1e5b0ff))
+* **luminar:** wait briefly when the catalog is locked ([73fa165](https://github.com/s3ntin3l8/branchdam-agent/commit/73fa1654b06333ac4fccf7f853b8bd4b631888e0)), refs [#617](https://github.com/s3ntin3l8/branchdam-agent/issues/617)
+* **nodeindex:** carry content-hash progress across passes so later and large files resolve ([3f4d7f3](https://github.com/s3ntin3l8/branchdam-agent/commit/3f4d7f370e04e15504fc83462e4f06f7090c8501))
+* **nodeindex:** do not let one slow in-budget file block every later path ([9b235ec](https://github.com/s3ntin3l8/branchdam-agent/commit/9b235ec7bbfbd2f8a5f1961ebc135a3393d1f753))
+* **nodeindex:** treat an unreadable file as unresolved instead of aborting the sync ([3fb0693](https://github.com/s3ntin3l8/branchdam-agent/commit/3fb0693395a8838d8e942504f49eec2856f7f60e))
+* **queue:** opening a new queue.db from two processes at once must not fail ([919b375](https://github.com/s3ntin3l8/branchdam-agent/commit/919b3750f5fa618cf5e965025f79f721d7d3998e)), refs [#615](https://github.com/s3ntin3l8/branchdam-agent/issues/615)
+* **resolve:** do not lose the whole pass when hashing outlasts the 30 s timeout ([02dafd0](https://github.com/s3ntin3l8/branchdam-agent/commit/02dafd07fd786b913aa6428f196504bd3d6614d8))
+* **resolve:** keep the render hook running after one failed manifest ([8fcf5a1](https://github.com/s3ntin3l8/branchdam-agent/commit/8fcf5a1e42c9b704a748135f6c12aa85c68b2cec))
+* **resolve:** skip a timeline item without a media path instead of failing the sync ([9ff224a](https://github.com/s3ntin3l8/branchdam-agent/commit/9ff224a0371a3697ddda7dc98ce52ca6d19db6af)), refs [#619](https://github.com/s3ntin3l8/branchdam-agent/issues/619)
+* **tray:** bind the single-instance port before touching the session token or the queue ([15fbb7d](https://github.com/s3ntin3l8/branchdam-agent/commit/15fbb7d0596747c7776e14cff5e828fb298f3316))
+* **tray:** do not auto-import every card from a drive letter after "Always auto-import" on Windows ([17264ae](https://github.com/s3ntin3l8/branchdam-agent/commit/17264ae4de5a15d258ff450f4a7e9e72e2c954a4))
+* **tray:** do not let a detector restart cancel a detected import that is already copying ([e7299c5](https://github.com/s3ntin3l8/branchdam-agent/commit/e7299c5fb9479969a0bd7d3492a6eb2fe2aab949))
+* **tray:** enable "Ingest now" on Windows when no card folders are configured ([030819b](https://github.com/s3ntin3l8/branchdam-agent/commit/030819bebd9155ad34b04ec4bfa0d914d1a14931))
+* **tray:** honour pause for an import that has not started copying ([d0b56fc](https://github.com/s3ntin3l8/branchdam-agent/commit/d0b56fc8c624407c5fefd04f81075de750b0c4e6))
+* **tray:** keep offering a card whose import prompt was interrupted by a settings save ([6b52443](https://github.com/s3ntin3l8/branchdam-agent/commit/6b524438166d27e4a0d64f17e4d31d57e4cc8f76))
+* **tray:** notice a card swapped while another import is running ([12a5673](https://github.com/s3ntin3l8/branchdam-agent/commit/12a56736d7eb30f892e859bed6f6ff3754fc0821))
+* **tray:** pick up the server's naming template after an offline start ([ca97432](https://github.com/s3ntin3l8/branchdam-agent/commit/ca974326da3fe33e054a5cc62e2f089fc918b4ae))
+* **tray:** relaunch after an update even when a window request is still open ([0035b03](https://github.com/s3ntin3l8/branchdam-agent/commit/0035b0398e9a725666f46d2c758476c077f3d69f))
+* **tray:** send "Also trash on server?" only for the copies the prompt counted ([f3bb5cc](https://github.com/s3ntin3l8/branchdam-agent/commit/f3bb5cc572993a27df917726bb62190f2e922332))
+* **tray:** show that Quit is waiting for the running import ([9d01af0](https://github.com/s3ntin3l8/branchdam-agent/commit/9d01af0425ae8ee407083f8e8f68b2bc77ec5fc6)), refs [#607](https://github.com/s3ntin3l8/branchdam-agent/issues/607)
+* **tray:** tell the user when an import fails or its prompt expires ([368facb](https://github.com/s3ntin3l8/branchdam-agent/commit/368facb03dde5ac45d19b4db59d510c6cae66347))
+* **ui:** bound the tray API response read in the window process ([746cbe7](https://github.com/s3ntin3l8/branchdam-agent/commit/746cbe7c44ad9363a686638e6c7831cda0462813))
+* **ui:** do not reload the settings form over a half-typed field ([ef53280](https://github.com/s3ntin3l8/branchdam-agent/commit/ef532809d852d6e4bc8bccdffa131d6f70cdc478))
+* **ui:** label the settings fields and announce errors for assistive technology ([7d90de8](https://github.com/s3ntin3l8/branchdam-agent/commit/7d90de8de12598e9487e47edce52e8c995d7428a))
+
 ## [1.30.0](https://github.com/s3ntin3l8/branchdam-agent/compare/v1.29.1...v1.30.0) (2026-12-23)
 
 
