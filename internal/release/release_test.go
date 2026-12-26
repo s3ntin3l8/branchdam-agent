@@ -57,7 +57,12 @@ type fixture struct {
 
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
-	dir := t.TempDir()
+	// Plan reports resolved paths; a temp dir may be a link (macOS) or a
+	// short name (Windows).
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	f := &fixture{t: t, root: filepath.Join(dir, "edit"), trash: filepath.Join(dir, "trash"),
 		server: &fakeServer{nodes: map[string]branchdam.NodeStatusEntry{}}}
 	for _, d := range []string{f.root, f.trash} {

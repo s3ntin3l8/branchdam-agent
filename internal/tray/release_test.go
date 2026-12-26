@@ -2,9 +2,11 @@ package tray
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -97,7 +99,11 @@ func TestReleaseRoutes(t *testing.T) {
 			t.Errorf("%s: code %d", bad, rec.Code)
 		}
 	}
-	rec := post("/api/actions/release-plan", `{"paths":["/e/a"]}`)
+	body, err := json.Marshal(map[string][]string{"paths": {filepath.Join(t.TempDir(), "a")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := post("/api/actions/release-plan", string(body))
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"planId":"1"`) || !strings.Contains(rec.Body.String(), `"bytes":7`) {
 		t.Errorf("plan: %d %s", rec.Code, rec.Body)
 	}

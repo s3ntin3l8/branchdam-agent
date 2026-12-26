@@ -247,10 +247,15 @@ func (r *run) expand(ctx context.Context, selection []string, rep *Report) ([]st
 			if err != nil {
 				return nil, fmt.Errorf("release: %w", err)
 			}
-			if rel, err = filepath.Rel(r.root, filepath.Join(parent, filepath.Base(abs))); err != nil || !filepath.IsLocal(rel) {
+			if rel, err = filepath.Rel(r.root, filepath.Join(parent, filepath.Base(abs))); err != nil {
 				rep.keep(abs, "outside the edit folder")
 				continue
 			}
+		}
+		// Outside any branch, so every way to the Join below is checked.
+		if !filepath.IsLocal(rel) {
+			rep.keep(abs, "outside the edit folder")
+			continue
 		}
 		at := filepath.Join(r.root, rel)
 		info, err := os.Lstat(at)
