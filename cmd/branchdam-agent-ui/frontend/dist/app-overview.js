@@ -621,6 +621,13 @@ function renderOverview(status, settings) {
   }
   healthEl.appendChild(grid);
 
+  const failedEvents = failedEventsText(status.failedEventsCount);
+  if (failedEvents) {
+    const note = document.createElement("p");
+    note.innerHTML = pill(failedEvents, "warn");
+    healthEl.insertBefore(note, grid);
+  }
+
   if (status.paused) {
     const pausedTile = document.createElement("p");
     pausedTile.innerHTML = pill("paused — nothing runs automatically until you resume", "warn");

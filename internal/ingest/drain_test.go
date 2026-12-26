@@ -983,3 +983,18 @@ func TestDrainFailsRowWhenLocalCopyWasEdited(t *testing.T) {
 		t.Errorf("ArchiveCopyStatus = %q, want FAILED", rec.ArchiveCopyStatus)
 	}
 }
+
+func TestDrainReportsFailedEventsCount(t *testing.T) {
+	client := &fakeDrainClient{
+		handshakeFn: func() (*branchdam.HandshakeResponse, error) {
+			return &branchdam.HandshakeResponse{OK: true, FailedEventsCount: 7}, nil
+		},
+	}
+	stats, err := Drain(context.Background(), client, openStoreT(t), "agent-1", fixedNow(time.Unix(1_800_000_000, 0)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stats.FailedEventsCount != 7 {
+		t.Errorf("FailedEventsCount = %d, want 7", stats.FailedEventsCount)
+	}
+}

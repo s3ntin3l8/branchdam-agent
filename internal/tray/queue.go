@@ -77,6 +77,10 @@ type DrainSummary struct {
 	// trashed node this pass (terminal, not a failure).
 	UploadsTrashed int
 	Remaining      int
+	// FailedEventsCount mirrors ingest.DrainStats.FailedEventsCount.
+	// Runner.TriggerDrain keeps the last value when a newer pass's
+	// handshake failed.
+	FailedEventsCount int64
 	// ServerSpaceKnown is set when the pass's handshake carried the
 	// server's ingestTarget; ServerFreeBytes/ServerTotalBytes/
 	// ServerLowSpace are then its figures. StorageFull mirrors

@@ -171,6 +171,7 @@ func (d *queueDrainer) Drain(ctx context.Context) (tray.DrainSummary, error) {
 		UploadsFailed:       stats.UploadsFailed,
 		UploadsTrashed:      stats.UploadsTrashed,
 		Remaining:           stats.Remaining,
+		FailedEventsCount:   stats.FailedEventsCount,
 		ServerSpaceKnown:    stats.ServerSpaceKnown,
 		ServerFreeBytes:     stats.ServerFreeBytes,
 		ServerTotalBytes:    stats.ServerTotalBytes,

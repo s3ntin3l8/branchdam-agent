@@ -92,6 +92,14 @@ function pill(text, kind) {
   return `<span class="pill ${kind}">${escapeHtml(text)}</span>`;
 }
 
+// failedEventsText is the notice for events the server marked permanently
+// FAILED (status.failedEventsCount); "" when there are none.
+function failedEventsText(count) {
+  if (!(count > 0)) return "";
+  const [noun, them] = count === 1 ? ["event", "it"] : ["events", "them"];
+  return `${count} ${noun} from this device failed on the server. A server admin can re-queue ${them} under Processing, "Agent events".`;
+}
+
 // FIELD_LABELS gives every dotted config key missingRequiredFields
 // (cmd/branchdam-agent/settings.go) can produce a human label, for
 // renderSetupBanner below and for the "required" markers on the Settings
@@ -199,6 +207,8 @@ function renderServer(status) {
   if (status.updateRequired) rows.push(["Update", raw(pill(status.updateRequired, "warn"))]);
   const lastHandshake = fmtTime(status.lastHandshakeAt);
   if (lastHandshake) rows.push(["Last successful handshake", lastHandshake]);
+  const failedEvents = failedEventsText(status.failedEventsCount);
+  if (failedEvents) rows.push(["Failed events", raw(pill(failedEvents, "warn"))]);
   if (status.paused) rows.push(["Paused", raw(pill("yes — resume from Storage & ingest or the tray menu", "warn"))]);
 
   const container = byId("server-body");
