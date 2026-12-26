@@ -636,10 +636,21 @@ func (a *App) OpenInbox() error {
 // server). Returns the raw {"sent", "err"} JSON. One POST per copy, so it
 // uses passClient like drain and prune.
 func (a *App) AnswerDeletedCopies(rowIDs []string, trash bool) (string, error) {
+	return a.answerDeletedCopies(rowIDs, trash, false)
+}
+
+// ReviewDeletedCopies is AnswerDeletedCopies' "Hide and review" answer
+// (scope review), offered while status.deletedCopiesReview is true.
+func (a *App) ReviewDeletedCopies(rowIDs []string) (string, error) {
+	return a.answerDeletedCopies(rowIDs, false, true)
+}
+
+func (a *App) answerDeletedCopies(rowIDs []string, trash, review bool) (string, error) {
 	reqBody, err := json.Marshal(struct {
 		Trash  bool     `json:"trash"`
+		Review bool     `json:"review,omitempty"`
 		RowIDs []string `json:"rowIds"`
-	}{Trash: trash, RowIDs: rowIDs})
+	}{Trash: trash, Review: review, RowIDs: rowIDs})
 	if err != nil {
 		return "", err
 	}

@@ -63,7 +63,7 @@ type ActionRunner interface {
 	UploadMode() bool
 	FailedQueueRows(ctx context.Context, limit int) ([]FailedQueueRow, error)
 	RetryFailedQueueRows(ctx context.Context, nodeUUID string) (QueueRetryCounts, error)
-	AnswerDeletedCopies(ctx context.Context, rowIDs []string, trash bool) (int, error)
+	AnswerDeletedCopies(ctx context.Context, rowIDs []string, answer LocalDeleteAnswer) (int, error)
 	OpenInboxPage() error
 }
 
@@ -1362,6 +1362,8 @@ type deletedCopiesAnswerRequest struct {
 	// "here" (Keep on server). A pointer so a body without it is rejected
 	// rather than read as Keep.
 	Trash *bool `json:"trash"`
+	// Review true sends "review" (Hide and review); trash must be false.
+	Review bool `json:"review,omitempty"`
 	// RowIDs are the listed copies (status.deletedCopies[].rowId) the
 	// answer covers. Required, so an answer never reaches an unlisted copy.
 	RowIDs []string `json:"rowIds"`
@@ -1396,12 +1398,23 @@ func (s *StatusServer) handleActionDeletedCopiesAnswer(w http.ResponseWriter, r 
 		http.Error(w, "rowIds (the listed copies) is required", http.StatusBadRequest)
 		return
 	}
+	if req.Review && *req.Trash {
+		http.Error(w, "trash and review cannot both be true", http.StatusBadRequest)
+		return
+	}
+	answer := LocalDeleteKeep
+	switch {
+	case req.Review:
+		answer = LocalDeleteReview
+	case *req.Trash:
+		answer = LocalDeleteTrash
+	}
 	// One POST per listed copy over the branchdam client's own timeouts:
 	// bound the whole answer, and keep a window that gave up waiting from
 	// aborting the send loop part-way (like a drain or prune click).
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), drainPruneClickTimeout)
 	defer cancel()
-	n, err := s.Actions.AnswerDeletedCopies(ctx, req.RowIDs, *req.Trash)
+	n, err := s.Actions.AnswerDeletedCopies(ctx, req.RowIDs, answer)
 	res := deletedCopiesAnswerResult{Sent: n}
 	if err != nil {
 		res.Err = err.Error()

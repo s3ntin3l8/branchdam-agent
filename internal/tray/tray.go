@@ -416,6 +416,8 @@ type Status struct {
 	// the server has not been told about yet (waiting on the operator's
 	// answer to "Also trash on server?", or a send to retry).
 	DeletedCopies []DeletedCopy `json:"deletedCopies,omitempty"`
+	// DeletedCopiesReview offers "Hide and review" for DeletedCopies.
+	DeletedCopiesReview bool `json:"deletedCopiesReview,omitempty"`
 	// LastRemoval is the last pass that removed (or kept) local edit copies
 	// of assets the server trashed everywhere.
 	LastRemoval *RemovalSummary `json:"lastRemoval,omitempty"`

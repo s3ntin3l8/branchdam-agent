@@ -471,17 +471,19 @@ func TestHandleActionQueueRetry(t *testing.T) {
 
 func TestHandleActionDeletedCopiesAnswer(t *testing.T) {
 	for _, tc := range []struct {
-		name      string
-		body      string
-		wantCode  int
-		wantTrash *bool
+		name     string
+		body     string
+		wantCode int
+		want     LocalDeleteAnswer
 	}{
-		{"trash", `{"trash":true,"rowIds":["r1"]}`, http.StatusOK, ptrBool(true)},
-		{"keep", `{"trash":false,"rowIds":["r1"]}`, http.StatusOK, ptrBool(false)},
-		{"missing is not keep", `{"rowIds":["r1"]}`, http.StatusBadRequest, nil},
-		{"no rows", `{"trash":true}`, http.StatusBadRequest, nil},
-		{"empty rows", `{"trash":true,"rowIds":[]}`, http.StatusBadRequest, nil},
-		{"bad json", `x`, http.StatusBadRequest, nil},
+		{"trash", `{"trash":true,"rowIds":["r1"]}`, http.StatusOK, LocalDeleteTrash},
+		{"keep", `{"trash":false,"rowIds":["r1"]}`, http.StatusOK, LocalDeleteKeep},
+		{"review", `{"trash":false,"review":true,"rowIds":["r1"]}`, http.StatusOK, LocalDeleteReview},
+		{"trash and review", `{"trash":true,"review":true,"rowIds":["r1"]}`, http.StatusBadRequest, LocalDeleteLater},
+		{"missing is not keep", `{"rowIds":["r1"]}`, http.StatusBadRequest, LocalDeleteLater},
+		{"no rows", `{"trash":true}`, http.StatusBadRequest, LocalDeleteLater},
+		{"empty rows", `{"trash":true,"rowIds":[]}`, http.StatusBadRequest, LocalDeleteLater},
+		{"bad json", `x`, http.StatusBadRequest, LocalDeleteLater},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a := &spyActions{answerSent: 2}
@@ -491,12 +493,12 @@ func TestHandleActionDeletedCopiesAnswer(t *testing.T) {
 				t.Fatalf("status = %d (%s), want %d", rec.Code, rec.Body.String(), tc.wantCode)
 			}
 			switch {
-			case tc.wantTrash == nil && a.answerTrash != nil:
-				t.Errorf("a rejected request reached AnswerDeletedCopies(%v)", *a.answerTrash)
-			case tc.wantTrash != nil && (a.answerTrash == nil || *a.answerTrash != *tc.wantTrash):
-				t.Errorf("AnswerDeletedCopies got %v, want %v", a.answerTrash, *tc.wantTrash)
+			case tc.want == LocalDeleteLater && a.answer != nil:
+				t.Errorf("a rejected request reached AnswerDeletedCopies(%v)", *a.answer)
+			case tc.want != LocalDeleteLater && (a.answer == nil || *a.answer != tc.want):
+				t.Errorf("AnswerDeletedCopies got %v, want %v", a.answer, tc.want)
 			}
-			if tc.wantTrash != nil {
+			if tc.want != LocalDeleteLater {
 				var got deletedCopiesAnswerResult
 				_ = json.Unmarshal(rec.Body.Bytes(), &got)
 				if !slices.Equal(a.answerRows, []string{"r1"}) {
@@ -518,8 +520,6 @@ func TestHandleActionDeletedCopiesAnswer(t *testing.T) {
 		t.Errorf("failed answer = %d %+v, want 200 with err", rec.Code, got)
 	}
 }
-
-func ptrBool(b bool) *bool { return &b }
 
 func ptr(s string) *string { return &s }
 

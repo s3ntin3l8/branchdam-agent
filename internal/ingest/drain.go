@@ -75,9 +75,11 @@ type drainClient interface {
 type DrainStats struct {
 	HandshakeOK   bool
 	ServerVersion string
-	// DeleteDefault is the handshake's per-device delete default ("" from
-	// an older server).
+	// DeleteDefault and DeleteAction are the handshake's per-device delete
+	// settings, "" from a server that predates them; localdelete.Action
+	// picks between them.
 	DeleteDefault string
+	DeleteAction  string
 	// PendingRemovals is the handshake's pendingRemovalsCount: removals the
 	// server queued for this device.
 	PendingRemovals   int
@@ -196,6 +198,7 @@ func Drain(ctx context.Context, client drainClient, store *queue.Store, agentID 
 			drainOpts.holdFullLocationID = t.StorageLocationID
 		}
 		stats.DeleteDefault = hs.DeleteDefault
+		stats.DeleteAction = hs.DeleteAction
 		stats.PendingRemovals = hs.PendingRemovalsCount
 	}
 

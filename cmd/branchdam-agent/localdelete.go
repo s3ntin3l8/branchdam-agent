@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"sync"
 	"time"
 
@@ -11,12 +13,16 @@ import (
 	"github.com/s3ntin3l8/branchdam-agent/internal/tray"
 )
 
-// deleteDefaultHolder carries the delete default of the latest successful
-// handshake from the drain pass to the local-deletion reporter.
+// deleteDefaultHolder carries the delete setting of the latest successful
+// handshake (deleteAction, else deleteDefault) from the drain pass to the
+// local-deletion reporter.
 type deleteDefaultHolder struct {
 	mu    sync.Mutex
 	value string
 	known bool
+	// review is true when the handshake sent deleteAction: only such a
+	// server accepts scope review.
+	review bool
 	// pendingRemovals is the last handshake's pendingRemovalsCount.
 	pendingRemovals int
 
@@ -52,9 +58,10 @@ func (h *deleteDefaultHolder) getPendingRemovals() int {
 	return h.pendingRemovals
 }
 
-func (h *deleteDefaultHolder) set(v string) {
+func (h *deleteDefaultHolder) set(deleteAction, deleteDefault string) {
 	h.mu.Lock()
-	h.value, h.known = v, true
+	h.value, h.known = localdelete.Action(deleteAction, deleteDefault), true
+	h.review = deleteAction != ""
 	h.mu.Unlock()
 }
 
@@ -62,6 +69,12 @@ func (h *deleteDefaultHolder) get() (string, bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.value, h.known
+}
+
+func (h *deleteDefaultHolder) reviewSupported() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.review
 }
 
 // localDeleteReporter implements tray.LocalDeleteReporter over
@@ -94,11 +107,26 @@ func (l *localDeleteReporter) Sweep(ctx context.Context) (tray.LocalDeleteSweep,
 		Sent:     res.Sent,
 		Awaiting: toTrayCopies(res.Awaiting),
 		Ask:      res.Ask,
+		Review:   l.defaults.reviewSupported(),
 	}, err
 }
 
-func (l *localDeleteReporter) Answer(ctx context.Context, rowIDs []string, trash bool) (int, error) {
-	return localdelete.Answer(ctx, l.client, l.store, l.agentID, l.editRoot(), rowIDs, trash)
+func (l *localDeleteReporter) Answer(ctx context.Context, rowIDs []string, answer tray.LocalDeleteAnswer) (int, error) {
+	var scope string
+	switch answer {
+	case tray.LocalDeleteTrash:
+		scope = branchdam.DeleteScopeEverywhere
+	case tray.LocalDeleteKeep:
+		scope = branchdam.DeleteScopeHere
+	case tray.LocalDeleteReview:
+		if !l.defaults.reviewSupported() {
+			return 0, errors.New("the server does not offer hide and review")
+		}
+		scope = branchdam.DeleteScopeReview
+	default:
+		return 0, fmt.Errorf("unknown deleted-copy answer %d", answer)
+	}
+	return localdelete.Answer(ctx, l.client, l.store, l.agentID, l.editRoot(), rowIDs, scope)
 }
 
 func (l *localDeleteReporter) Pending(ctx context.Context) ([]tray.DeletedCopy, error) {

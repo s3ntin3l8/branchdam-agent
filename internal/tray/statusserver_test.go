@@ -185,7 +185,7 @@ func TestStatusJSONListsDeletedCopiesUntilAnswered(t *testing.T) {
 		}
 		return view.Status["deletedCopies"]
 	}
-	runner.SetLocalDeleteReporter(reporter, func(context.Context, int) LocalDeleteAnswer {
+	runner.SetLocalDeleteReporter(reporter, func(context.Context, int, bool) LocalDeleteAnswer {
 		var got []map[string]string
 		if err := json.Unmarshal(deletedCopiesJSON(), &got); err != nil {
 			t.Fatalf("decode deletedCopies while awaiting answer: %v", err)
@@ -202,7 +202,7 @@ func TestStatusJSONListsDeletedCopiesUntilAnswered(t *testing.T) {
 	})
 
 	runner.TriggerLocalDeleteSweep(context.Background())
-	if len(reporter.answers) != 1 || reporter.answers[0] {
+	if len(reporter.answers) != 1 || reporter.answers[0] != LocalDeleteKeep {
 		t.Fatalf("answers = %v, want one keep", reporter.answers)
 	}
 	if got := deletedCopiesJSON(); got != nil {

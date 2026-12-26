@@ -1,1 +1,1 @@
-branchdam dbff3de2781207987eb2543995d8d5f65cb26967 feat(agent): add apiVersion, capabilities and minClientVersion to the handshake
+branchdam f4f481a8ccbef71c31d4ae260269b27173088929 feat(agent): device deletes can hide a file and put it up for review

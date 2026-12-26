@@ -48,7 +48,7 @@ func TestUnavailableRootHoldsEarlierDeletions(t *testing.T) {
 	if err != nil || len(res.Awaiting) != 1 || res.Ask {
 		t.Fatalf("Sweep = %+v, %v; want the earlier deletion kept, not sent", res, err)
 	}
-	if n, err := Answer(ctx, p, f.store, "agent", f.root, pendingIDs(t, f.store), true); !errors.Is(err, errRootUnavailable) || n != 0 {
+	if n, err := Answer(ctx, p, f.store, "agent", f.root, pendingIDs(t, f.store), branchdam.DeleteScopeEverywhere); !errors.Is(err, errRootUnavailable) || n != 0 {
 		t.Fatalf("Answer = %d, %v; want errRootUnavailable", n, err)
 	}
 	if len(p.sent) != 0 {
@@ -86,7 +86,7 @@ func TestEmptiedRootAfterDetectionSendsNothing(t *testing.T) {
 					t.Fatalf("Sweep(%s) = %+v, %v; want nothing sent", def, res, err)
 				}
 			}
-			if n, err := Answer(ctx, p, f.store, "agent", f.root, pendingIDs(t, f.store), true); !errors.Is(err, errRootUnavailable) || n != 0 {
+			if n, err := Answer(ctx, p, f.store, "agent", f.root, pendingIDs(t, f.store), branchdam.DeleteScopeEverywhere); !errors.Is(err, errRootUnavailable) || n != 0 {
 				t.Fatalf("Answer = %d, %v; want errRootUnavailable", n, err)
 			}
 			srv := &fakeRemovalServer{pending: []branchdam.Removal{{ID: 1, NodeUUID: "uuid-" + names[0]}}}
@@ -112,7 +112,7 @@ func TestAnswerSkipsReturnedFile(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(f.root, "a.jpg"), []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	n, err := Answer(ctx, p, f.store, "agent", f.root, pendingIDs(t, f.store), true)
+	n, err := Answer(ctx, p, f.store, "agent", f.root, pendingIDs(t, f.store), branchdam.DeleteScopeEverywhere)
 	if err != nil || n != 1 || len(p.sent) != 1 || p.sent[0].NodeUUID != "uuid-b.jpg" {
 		t.Fatalf("Answer = %d, %v, sent %+v; want only b", n, err, p.sent)
 	}
@@ -222,7 +222,7 @@ func TestMassDeletionStaysHeldUntilAnswered(t *testing.T) {
 	if n, err := f.store.CollectGarbage(ctx, time.Now().Add(200*24*time.Hour), queue.GCRetention); err != nil || n != 0 {
 		t.Fatalf("CollectGarbage = %d, %v; want 0", n, err)
 	}
-	if n, err := Answer(ctx, p, f.store, "agent", f.root, pendingIDs(t, f.store), true); err != nil || n != 23 {
+	if n, err := Answer(ctx, p, f.store, "agent", f.root, pendingIDs(t, f.store), branchdam.DeleteScopeEverywhere); err != nil || n != 23 {
 		t.Fatalf("Answer = %d, %v; want 23", n, err)
 	}
 }

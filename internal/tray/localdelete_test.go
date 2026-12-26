@@ -11,20 +11,21 @@ import (
 type fakeLocalDeleteReporter struct {
 	awaiting []DeletedCopy
 	ask      bool
-	answers  []bool
+	answers  []LocalDeleteAnswer
 	rows     [][]string
+	review   bool
 }
 
 func (f *fakeLocalDeleteReporter) Sweep(context.Context) (LocalDeleteSweep, error) {
-	return LocalDeleteSweep{Awaiting: f.awaiting, Ask: f.ask}, nil
+	return LocalDeleteSweep{Awaiting: f.awaiting, Ask: f.ask, Review: f.review}, nil
 }
 
 func (f *fakeLocalDeleteReporter) Pending(context.Context) ([]DeletedCopy, error) {
 	return f.awaiting, nil
 }
 
-func (f *fakeLocalDeleteReporter) Answer(_ context.Context, rowIDs []string, trash bool) (int, error) {
-	f.answers = append(f.answers, trash)
+func (f *fakeLocalDeleteReporter) Answer(_ context.Context, rowIDs []string, answer LocalDeleteAnswer) (int, error) {
+	f.answers = append(f.answers, answer)
 	f.rows = append(f.rows, rowIDs)
 	n := len(f.awaiting)
 	f.awaiting = nil
@@ -36,7 +37,7 @@ func TestLocalDeleteAskWaitsForAnswer(t *testing.T) {
 	rep := &fakeLocalDeleteReporter{ask: true, awaiting: []DeletedCopy{{NodeUUID: "u1", FileName: "a.jpg"}}}
 	answer := LocalDeleteLater
 	prompts := 0
-	r.SetLocalDeleteReporter(rep, func(_ context.Context, n int) LocalDeleteAnswer {
+	r.SetLocalDeleteReporter(rep, func(_ context.Context, n int, _ bool) LocalDeleteAnswer {
 		prompts++
 		if n != len(rep.awaiting) {
 			t.Errorf("prompt n = %d, want %d", n, len(rep.awaiting))
@@ -62,7 +63,7 @@ func TestLocalDeleteAskWaitsForAnswer(t *testing.T) {
 	rep.awaiting = append(rep.awaiting, DeletedCopy{NodeUUID: "u2"})
 	answer = LocalDeleteTrash
 	r.TriggerLocalDeleteSweep(context.Background())
-	if len(rep.answers) != 1 || !rep.answers[0] {
+	if len(rep.answers) != 1 || rep.answers[0] != LocalDeleteTrash {
 		t.Fatalf("answers = %v, want one trash", rep.answers)
 	}
 	if got := r.Status(UpdateStatus{}).DeletedCopies; len(got) != 0 {
@@ -99,25 +100,25 @@ func TestRemovalSummaryOnStatus(t *testing.T) {
 
 func TestRunnerAnswerDeletedCopies(t *testing.T) {
 	r := NewRunner(&fakeIngester{}, nil, "")
-	if _, err := r.AnswerDeletedCopies(context.Background(), []string{"u1"}, true); err == nil {
+	if _, err := r.AnswerDeletedCopies(context.Background(), []string{"u1"}, LocalDeleteTrash); err == nil {
 		t.Error("no reporter: want an error")
 	}
 	rep := &fakeLocalDeleteReporter{awaiting: []DeletedCopy{{NodeUUID: "u1", FileName: "a.jpg"}}}
 	r.SetLocalDeleteReporter(rep, nil)
 	r.paused.Store(true)
-	if _, err := r.AnswerDeletedCopies(context.Background(), []string{"u1"}, true); err == nil {
+	if _, err := r.AnswerDeletedCopies(context.Background(), []string{"u1"}, LocalDeleteTrash); err == nil {
 		t.Error("paused: want an error, and no send")
 	}
 	r.paused.Store(false)
 	if len(rep.answers) != 0 {
 		t.Errorf("paused answer reached the reporter: %v", rep.answers)
 	}
-	n, err := r.AnswerDeletedCopies(context.Background(), []string{"u1"}, false)
+	n, err := r.AnswerDeletedCopies(context.Background(), []string{"u1"}, LocalDeleteKeep)
 	if err != nil || n != 1 {
 		t.Fatalf("AnswerDeletedCopies = %d, %v; want 1, nil", n, err)
 	}
-	if len(rep.answers) != 1 || rep.answers[0] {
-		t.Errorf("answers = %v, want [false] (keep on server)", rep.answers)
+	if len(rep.answers) != 1 || rep.answers[0] != LocalDeleteKeep {
+		t.Errorf("answers = %v, want keep on server", rep.answers)
 	}
 	if got := r.DeletedCopies(); len(got) != 0 {
 		t.Errorf("DeletedCopies after answer = %v, want empty", got)
@@ -138,7 +139,7 @@ func (p *partialReporter) Sweep(ctx context.Context) (LocalDeleteSweep, error) {
 	return p.fakeLocalDeleteReporter.Sweep(ctx)
 }
 
-func (p *partialReporter) Answer(context.Context, []string, bool) (int, error) {
+func (p *partialReporter) Answer(context.Context, []string, LocalDeleteAnswer) (int, error) {
 	p.awaiting = p.left
 	return 1, context.DeadlineExceeded
 }
@@ -149,7 +150,7 @@ func TestAnswerDeletedCopiesRefreshesWithoutSweeping(t *testing.T) {
 	rep := &partialReporter{left: left}
 	rep.awaiting = []DeletedCopy{{NodeUUID: "u1"}, left[0]}
 	r.SetLocalDeleteReporter(rep, nil)
-	n, err := r.AnswerDeletedCopies(context.Background(), []string{"u1"}, false)
+	n, err := r.AnswerDeletedCopies(context.Background(), []string{"u1"}, LocalDeleteKeep)
 	if err == nil || n != 1 {
 		t.Fatalf("AnswerDeletedCopies = %d, %v; want 1 and the send error", n, err)
 	}
@@ -166,7 +167,7 @@ func TestAnswerDeletedCopiesRefusesWhileSweepRuns(t *testing.T) {
 	rep := &fakeLocalDeleteReporter{awaiting: []DeletedCopy{{NodeUUID: "u1"}}}
 	r.SetLocalDeleteReporter(rep, nil)
 	r.localDelete.running = true
-	if _, err := r.AnswerDeletedCopies(context.Background(), []string{"u1"}, true); !errors.Is(err, errLocalDeleteBusy) {
+	if _, err := r.AnswerDeletedCopies(context.Background(), []string{"u1"}, LocalDeleteTrash); !errors.Is(err, errLocalDeleteBusy) {
 		t.Fatalf("err = %v, want errLocalDeleteBusy", err)
 	}
 	if len(rep.answers) != 0 {
@@ -178,12 +179,28 @@ func TestAnswerDeletedCopiesRefusesWhileSweepRuns(t *testing.T) {
 func TestLocalDeletePromptAnswersOnlyTheCountedCopies(t *testing.T) {
 	r := NewRunner(&fakeIngester{}, nil, "")
 	rep := &fakeLocalDeleteReporter{ask: true, awaiting: []DeletedCopy{{RowID: "r1"}, {RowID: "r2"}}}
-	r.SetLocalDeleteReporter(rep, func(context.Context, int) LocalDeleteAnswer {
+	r.SetLocalDeleteReporter(rep, func(context.Context, int, bool) LocalDeleteAnswer {
 		rep.awaiting = append(rep.awaiting, DeletedCopy{RowID: "r3"})
 		return LocalDeleteTrash
 	})
 	r.TriggerLocalDeleteSweep(context.Background())
 	if len(rep.rows) != 1 || !slices.Equal(rep.rows[0], []string{"r1", "r2"}) {
 		t.Fatalf("answered rows = %v, want [r1 r2]", rep.rows)
+	}
+}
+
+func TestLocalDeletePromptOffersReviewWhenTheServerDoes(t *testing.T) {
+	for _, review := range []bool{true, false} {
+		r := NewRunner(&fakeIngester{}, nil, "")
+		rep := &fakeLocalDeleteReporter{ask: true, review: review, awaiting: []DeletedCopy{{RowID: "r1"}}}
+		offered := !review
+		r.SetLocalDeleteReporter(rep, func(_ context.Context, _ int, got bool) LocalDeleteAnswer {
+			offered = got
+			return LocalDeleteLater
+		})
+		r.TriggerLocalDeleteSweep(context.Background())
+		if offered != review || r.Status(UpdateStatus{}).DeletedCopiesReview != review {
+			t.Errorf("review = %v: prompt offered %v, status %v", review, offered, r.DeletedCopiesReview())
+		}
 	}
 }

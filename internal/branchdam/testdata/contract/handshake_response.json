@@ -2,7 +2,7 @@
   "ok": true,
   "serverId": "0f8b6c1e-4d2a-4b7e-9a35-2c6f1d8e7a90",
   "serverVersion": "1.2.3",
-  "apiVersion": 1,
+  "apiVersion": 2,
   "capabilities": [
     "upload",
     "tusUpload",
@@ -22,6 +22,7 @@
   "pendingRemovalsCount": 3,
   "namingTemplate": "{yyyy}/{yyyy}-{mm}-{dd}_{camera_model}/{original_name}",
   "deleteDefault": "ask",
+  "deleteAction": "hide_and_review",
   "currentKeyId": 7,
   "pendingRotation": {
     "keyId": 8,

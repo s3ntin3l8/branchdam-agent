@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"errors"
 	"os"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/ncruces/zenity"
@@ -45,6 +47,9 @@ func fakeDialogFuncs() dialogFuncs {
 		},
 		question: func(title, message, okLabel, cancelLabel, extraButton string, icon zenity.DialogIcon) error {
 			return nil
+		},
+		list: func(title, message string, items []string, okLabel, cancelLabel string) (string, error) {
+			return items[0], nil
 		},
 		notify: func(title, message string) error { return nil },
 	}
@@ -410,5 +415,28 @@ func TestRunDialogCmdBadFlag(t *testing.T) {
 	got := runDialogCmd([]string{"-nope"}, dlg)
 	if got != 2 {
 		t.Errorf("got exit %d, want 2", got)
+	}
+}
+
+func TestRunDialogCmdList(t *testing.T) {
+	dlg := fakeDialogFuncs()
+	var gotItems []string
+	dlg.list = func(_, _ string, items []string, _, _ string) (string, error) {
+		gotItems = items
+		return items[1], nil
+	}
+	var code int
+	out := captureStdout(t, func() {
+		code = runDialogCmd([]string{"-kind", "list", "-message", "M", "-item", "a", "-item", "b"}, dlg)
+	})
+	if code != dialogExitOK || strings.TrimSpace(out) != "b" || !slices.Equal(gotItems, []string{"a", "b"}) {
+		t.Errorf("exit %d, out %q, items %v", code, out, gotItems)
+	}
+	dlg.list = func(_, _ string, _ []string, _, _ string) (string, error) { return "", zenity.ErrCanceled }
+	if got := runDialogCmd([]string{"-kind", "list", "-item", "a"}, dlg); got != dialogExitCanceled {
+		t.Errorf("canceled: exit %d", got)
+	}
+	if got := runDialogCmd([]string{"-kind", "list"}, dlg); got != 2 {
+		t.Errorf("no items: exit %d, want 2", got)
 	}
 }

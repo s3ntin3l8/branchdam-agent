@@ -157,20 +157,39 @@ func Pending(ctx context.Context, store *queue.Store) ([]Item, error) {
 	return items, nil
 }
 
-// ScopeFor maps a handshake delete default to the scope to send; ok is
-// false for "ask" and for an absent or unknown default.
+// Action picks the delete setting to apply from a handshake: deleteAction
+// when it is a value this client knows, else deleteDefault (an older server
+// sends no deleteAction).
+func Action(deleteAction, deleteDefault string) string {
+	switch deleteAction {
+	case branchdam.DeleteDefaultIgnore, branchdam.DeleteDefaultTrash, branchdam.DeleteDefaultAsk, branchdam.DeleteActionHideAndReview:
+		return deleteAction
+	}
+	// deleteDefault never carries hide_and_review; never let it reach a
+	// server that did not offer it in deleteAction.
+	if deleteDefault == branchdam.DeleteActionHideAndReview {
+		return branchdam.DeleteDefaultAsk
+	}
+	return deleteDefault
+}
+
+// ScopeFor maps a delete setting (see Action) to the scope to send; ok is
+// false for "ask" and for an absent or unknown setting.
 func ScopeFor(deleteDefault string) (scope string, ok bool) {
 	switch deleteDefault {
 	case branchdam.DeleteDefaultTrash:
 		return branchdam.DeleteScopeEverywhere, true
 	case branchdam.DeleteDefaultIgnore:
 		return branchdam.DeleteScopeHere, true
+	case branchdam.DeleteActionHideAndReview:
+		return branchdam.DeleteScopeReview, true
 	}
 	return "", false
 }
 
 // Sweep detects deleted copies under root and applies deleteDefault:
 // "trash" reports each with scope everywhere, "ignore" with scope here,
+// "hide_and_review" with scope review,
 // "ask" reports nothing and leaves the items in Awaiting until Answer. With
 // no default (an older server) nothing is sent and that is logged. A held
 // mass deletion waits for Answer under every default. Nothing is sent while
@@ -232,16 +251,12 @@ func Sweep(ctx context.Context, client Poster, store *queue.Store, agentID, root
 }
 
 // Answer reports the pending deletions named by rowIDs (Item.RowID) with
-// scope, the operator's answer to an "ask" prompt: trash=true sends
-// everywhere, false sends here. rowIDs are the rows the operator was shown:
+// scope, the operator's answer to an "ask" prompt (a DeleteScope*; send
+// DeleteScopeReview only to a server that sent deleteAction). rowIDs are the rows the operator was shown:
 // a deletion detected since stays pending, and one no longer pending is
 // ignored. It sends nothing while root is unavailable, and skips a file that
 // is back.
-func Answer(ctx context.Context, client Poster, store *queue.Store, agentID, root string, rowIDs []string, trash bool) (int, error) {
-	scope := branchdam.DeleteScopeHere
-	if trash {
-		scope = branchdam.DeleteScopeEverywhere
-	}
+func Answer(ctx context.Context, client Poster, store *queue.Store, agentID, root string, rowIDs []string, scope string) (int, error) {
 	if root != "" {
 		if err := checkRoot(ctx, store, root); err != nil {
 			return 0, err

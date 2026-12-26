@@ -1,0 +1,21 @@
+{
+  "catalog": {
+    "app": "xmp-sidecar",
+    "key": "1a3c5e7f9b2d4f6a8c0e2b4d6f8a0c2e"
+  },
+  "complete": true,
+  "items": [
+    {
+      "nodeUuid": "11111111-1111-4111-8111-111111111111",
+      "rating": 4,
+      "pick": "reject",
+      "colorLabel": "Green",
+      "edit": {
+        "editedAt": 1797718673,
+        "tools": [
+          "lc:settings"
+        ]
+      }
+    }
+  ]
+}

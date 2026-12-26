@@ -337,7 +337,7 @@ type spyActions struct {
 	failedLimit      int
 	retryCounts      QueueRetryCounts
 	retryErr         error
-	answerTrash      *bool
+	answer           *LocalDeleteAnswer
 	answerRows       []string
 	answerSent       int
 	answerErr        error
@@ -390,9 +390,9 @@ func (a *spyActions) RetryFailedQueueRows(_ context.Context, nodeUUID string) (Q
 	a.retryNodeUUID = &nodeUUID
 	return a.retryCounts, a.retryErr
 }
-func (a *spyActions) AnswerDeletedCopies(_ context.Context, rowIDs []string, trash bool) (int, error) {
+func (a *spyActions) AnswerDeletedCopies(_ context.Context, rowIDs []string, answer LocalDeleteAnswer) (int, error) {
 	a.answerRows = rowIDs
-	a.answerTrash = &trash
+	a.answer = &answer
 	return a.answerSent, a.answerErr
 }
 func (a *spyActions) TriggerDrain(_ context.Context) (DrainSummary, bool) {

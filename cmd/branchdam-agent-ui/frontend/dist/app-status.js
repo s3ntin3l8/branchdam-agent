@@ -757,10 +757,11 @@ function renderFailedRows(holder) {
 // renderDeletedCopies lists local edit copies deleted on this workstation
 // that the server has not been told about (status.deletedCopies), each by
 // file name and path, with "Trash on server" (scope everywhere) / "Keep on
-// server" (scope here) buttons. Both answer the listed copies only (by
+// server" (scope here) buttons, plus "Hide and review" (scope review) when
+// review is true. All answer the listed copies only (by
 // rowId), so one deleted since this render is not included; the list
 // clears when the next status poll no longer carries them. Absent while the list is empty.
-function renderDeletedCopies(holder, copies) {
+function renderDeletedCopies(holder, copies, review) {
   holder.innerHTML = "";
   if (!copies || !copies.length) return;
   const heading = document.createElement("h3");
@@ -773,14 +774,14 @@ function renderDeletedCopies(holder, copies) {
   for (const c of copies) {
     holder.appendChild(actionButtonRow(c.fileName || c.nodeUuid, escapeHtml(c.localPath || ""), [], false, `deleted:${c.nodeUuid}`));
   }
-  const answer = (label, busyText, key, trash) => ({
+  const answer = (label, busyText, key, call) => ({
     label,
     busyText,
     busy: inFlightActions.has(key),
     run: async (statusEl) => {
       const app = getApp();
       if (!app) return;
-      const result = await runTracked(key, () => app.AnswerDeletedCopies(copies.map((c) => c.rowId), trash));
+      const result = await runTracked(key, () => call(app, copies.map((c) => c.rowId)));
       if (result.err) {
         setFieldStatus(statusEl, result.err, "error");
       } else {
@@ -789,12 +790,14 @@ function renderDeletedCopies(holder, copies) {
       await poll();
     },
   });
-  holder.appendChild(
-    actionButtonRow("Deleted copy actions", "", [
-      answer("Trash on server", "Sending…", "deletedCopies:trash", true),
-      answer("Keep on server", "Sending…", "deletedCopies:keep", false),
-    ], true, "deleted"),
-  );
+  const answers = [
+    answer("Trash on server", "Sending…", "deletedCopies:trash", (app, ids) => app.AnswerDeletedCopies(ids, true)),
+    answer("Keep on server", "Sending…", "deletedCopies:keep", (app, ids) => app.AnswerDeletedCopies(ids, false)),
+  ];
+  if (review) {
+    answers.push(answer("Hide and review", "Sending…", "deletedCopies:review", (app, ids) => app.ReviewDeletedCopies(ids)));
+  }
+  holder.appendChild(actionButtonRow("Deleted copy actions", "", answers, true, "deleted"));
 }
 
 // renderEditInbox shows the edit inbox folder (status.editInbox): what is
@@ -940,7 +943,7 @@ function renderQueue(status, settings) {
   const deleted = document.createElement("div");
   deleted.id = "queue-deleted-copies";
   container.appendChild(deleted);
-  renderDeletedCopies(deleted, status.deletedCopies);
+  renderDeletedCopies(deleted, status.deletedCopies, status.deletedCopiesReview);
 
   const holder = document.createElement("div");
   holder.id = "queue-failed";
