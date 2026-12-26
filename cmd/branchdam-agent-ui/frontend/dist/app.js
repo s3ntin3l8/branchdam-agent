@@ -47,7 +47,6 @@ function renderPanels(status, settings, view) {
   renderQueue(status, view.settings);
   renderEditInbox(status);
   renderIntegrations(status);
-  renderHooks(status);
   renderSelfUpdate(status, view.settings);
   renderDetectedDrives(status);
 }

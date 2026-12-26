@@ -172,20 +172,16 @@ rather than a further trim: (1) `Sync timeout`, the one field this section calls
 one per-integration field the window has no control for at all", moved into
 `renderIntegrationBlock` as a `Sync timeout` select once v1.9.0 closed that gap, leaving nothing in
 this menu the Wails window didn't already cover; (2) a separate, independent registry
-(`internal/tray/hooks.go`'s `HookDescriptors()`) built its OWN top-level `DaVinci Resolve` item
-(see "DaVinci Resolve hook installer" below, also removed) with the identical title as this menu's
+(the render-hook installer's, since removed) built its OWN top-level `DaVinci Resolve` item
+(see "DaVinci Resolve render hook" below, also removed) with the identical title as this menu's
 own `DaVinci Resolve` catalog-sync item -- two indistinguishable flat top-level siblings, a
 regression that slipped past CI because every menu-building file in `internal/tray` is
 `//go:build windows || darwin` and never compiles on the Linux required check. Both the status
 line and the "Sync now" action this section used to describe now live only in the Wails window's
 `renderIntegrations` (see "Status page" and "Native app UI" below); the friendly
 "Luminar Neo"/"DaVinci Resolve" names those surfaces render come from a new
-`IntegrationStatus.Title`/`HookStatus.Title` (populated from the same `Integrations()`/
-`HookDescriptors()` registries this section references) with a `DisplayName()` fallback to the raw
-ID, guarded by `internal/tray/registry_test.go`'s `TestRegistryTitlesAreUnique` (asserted per
-registry, not across their union -- see that test's own doc comment for why "DaVinci Resolve"
-legitimately appearing in both a separately-headed "Integrations" and "Hooks" section is not
-the bug #211/this note describes).
+`IntegrationStatus.Title` (populated from the `Integrations()` registry) with a `DisplayName()`
+fallback to the raw ID, guarded by `internal/tray/registry_test.go`'s `TestRegistryTitlesAreUnique`.
 
 **Slimmed by issue #211**, same reasoning as the Advanced menu above: Enabled, Dry run, the
 catalog path/database URL, "Sync every", and Resolve's path rewrites all moved to the Wails
@@ -288,7 +284,7 @@ attempt; it is additive and display-only.
 `GET /api/status`, `GET`/`POST /api/settings`, `POST /api/settings/integration-path`,
 `POST /api/settings/integration-rewrites`, `POST /api/settings/path-mappings`,
 `POST /api/settings/archive-mapping`, `POST /api/settings/tier0-location`, and
-`POST /api/actions/{ingest,drain,prune,sync,hook-install,hook-reveal,pause,test-connection,check-update,apply-update}`,
+`POST /api/actions/{ingest,drain,prune,sync,pause,test-connection,check-update,apply-update}`,
 plus the window-action routes `POST /api/actions/{ingest-start,cancel-ingest,queue-retry,rollback-update,deleted-copies-answer}`
 and `GET /api/queue/failed` (see the window actions note below).
 `POST /api/settings`'s value
@@ -315,12 +311,10 @@ a package of its own, separate from `internal/tray`, specifically so `cmd/branch
 (below) can read the token without pulling in `fyne.io/systray` -- a process with no tray menu has
 no business depending on it.
 
-**The catalog-sync and Resolve-hook actions live only in the Wails window** (`renderIntegrations`'
-"Sync now" or its background timer, `renderHooks`' "Install"/"Reveal") -- the tray's own
-"Integrations menu"/"DaVinci Resolve hook installer" menus that used to offer the same actions are
-gone (see those sections above), and so is the HTML page that used to render their read-only
-mirror. `branchdam-agent resolve-hook -install` remains available headlessly, for a workstation
-that never runs the tray or the window at all. The `(dry run — nothing was emitted)` marker
+**The catalog-sync actions live only in the Wails window** (`renderIntegrations`' "Sync now" or its
+background timer) -- the tray's own "Integrations menu" that used to offer them is gone (see that
+section above), and so is the HTML page that used to render their read-only mirror.
+The `(dry run — nothing was emitted)` marker
 `renderIntegrations` shows is driven by `SyncSummary.DryRun` -- the flag as it was **at the time
 that pass ran** -- not by the config's current dry-run checkbox, for the same "actively misleading"
 reason issue #61 originally called out: those two can disagree (a pass runs under dry-run, the
@@ -334,7 +328,7 @@ rather than inside it: on macOS both `fyne.io/systray` and Wails need to own the
 `NSApplication` main run loop, and only one process can hold that loop, so the window talks to the
 tray over the loopback `/api/*` surface above instead of sharing a process with it. **This window is
 now the sole settings/status surface** -- the tray's own browsable status page is gone (see "Status
-page" above) and its per-integration/per-hook submenus are gone too (see the sections above); the
+page" above) and its per-integration submenus are gone too (see the sections above); the
 tray itself is reduced to detection, ingest/drain/prune triggers, and the "Advanced" (config-file)
 and "Open branchDAM" items.
 
@@ -353,21 +347,16 @@ two separate top-level groups:
 |---|---|---|
 | Server | Server & identity | Connection status |
 | Storage & ingest | Storage & naming | Ingest, Offline queue, Watch directories |
-| Integrations | App integrations | Sync status, Render hooks |
+| Integrations | App integrations | Sync status |
 | Behavior | Behavior | *(none)* |
 | Self-update | Update settings | Update status |
 
 > **Superseded:** the offline queue settings are now editable in the Settings window's Advanced
 > panel (issue #408); see [`tray-settings-inventory.md`](tray-settings-inventory.md).
 
-Two groupings worth explaining: the offline queue has no form field anywhere (config-file only),
+One grouping worth explaining: the offline queue has no form field anywhere (config-file only),
 and its backlog counts are ingest-pipeline state, not server reachability, so it joins Storage &
-ingest rather than Server. Hooks folds into the Integrations panel but keeps its own `<h2>Render hooks</h2>`
-heading rather than merging into one list -- `internal/tray/registry_test.go`'s own doc comment
-explains that `Integrations()` and `HookDescriptors()` legitimately both title an entry "DaVinci
-Resolve," safe only because each renders under its own separately-headed section; merging them here
-would reconstruct the exact unheaded-siblings bug (#187) that motivated that registry test in the
-first place.
+ingest rather than Server.
 
 The window always opens on the Server panel, with no persistence of the last-viewed category across
 reopens -- simpler, and it keeps steering a first-run operator back to setup rather than wherever
@@ -418,48 +407,38 @@ hardware-verification gate (items 13/14 below passing on real Windows/macOS hard
 slimming) was explicitly waived by the user for that pass -- see that issue for the full reasoning;
 this is a personal test environment, not a production rollout.
 
-### Integrations/hooks actions (Track 3e)
+### Integrations actions (Track 3e)
 
 The "App integrations" section's `renderIntegrationBlock` (Track 3d, above) covers
 *configuring* an integration; it has no way to run one. This adds the missing action surface, in
-the read-only live-status "Sync status"/"Render hooks" sections rather than the settings form -- these
-are Runner actions with a live result to show (a `SyncSummary`/`HookState`), not a config value to
+the read-only live-status "Sync status" section rather than the settings form -- a sync is a
+Runner action with a live result to show (a `SyncSummary`), not a config value to
 persist, matching how `internal/tray/integrationsmenu.go`'s own "Sync now" is a menu action wired
 straight into `run_supported.go`'s select loop rather than a `Settings` mutation.
 
-- **`renderIntegrations`** (`app-status.js`) and **`renderHooks`** (`app-overview.js`) were rebuilt from innerHTML table strings into
+- **`renderIntegrations`** (`app-status.js`) was rebuilt from innerHTML table strings into
   real DOM (`actionButtonRow`), matching the settings form's own `renderTextField`/
   `renderCheckboxField` precedent -- a button needs a real `addEventListener`, and Wails' default
-  CSP blocks inline `onclick` handlers. Both still re-render on every 5s status poll, same as
+  CSP blocks inline `onclick` handlers. It still re-renders on every 5s status poll, same as
   before.
 - **"Sync now"** (one button per `Integrations()` registry entry, disabled when `!Registered`) calls
   the new `App.TriggerSync(id)`, which POSTs `/api/actions/sync` (already wired server-side since
   PR #209/#210's ActionRunner) -- mirrors the tray's own "Sync now" item exactly, including the
   "skipped -- already running" case (`Ran: false`) surfaced instead of misreported as an empty
   success.
-- **"Install"** (one button per `HookDescriptors()` entry) calls the new
-  `App.TriggerHookInstall(id)`, POSTing the already-wired `/api/actions/hook-install`.
-- **"Reveal"** calls the new `App.RevealHook(id)`, POSTing a brand-new route,
-  `POST /api/actions/hook-reveal` (`internal/tray/statusapi.go`), backed by the already-existing
-  `Runner.RevealHook` -- the one Runner action with an HTTP-reachable counterpart that had never
-  been wired to a route at all before this PR. `ActionRunner` gained `RevealHook(id HookID) error`
-  accordingly (`*Runner` already satisfied it with zero changes). Unlike Sync/Install, a successful
-  Reveal never mutates any state worth re-polling for (`Runner.RevealHook`'s own doc comment), so
-  its click handler never calls `poll()` at all.
-- **Sync/Install only call `poll()` on a clean success (`Ran: true`, no `Err`)**, to refresh their
+- **A sync only calls `poll()` on a clean success (`Ran: true`, no `Err`)**, to refresh its
   row immediately rather than waiting up to `POLL_INTERVAL_MS`. A skipped pass (`Ran: false`) or a
-  failed one deliberately do NOT poll: `renderIntegrations`/`renderHooks` fully rebuild their
+  failed one deliberately does NOT poll: `renderIntegrations` fully rebuilds its
   container from the fresh status on every poll, and a skipped pass never updates `LastSync` at
   all -- polling right after would silently erase the "Skipped -- already running" message with a
   rebuilt row showing the stale, unchanged prior summary. The message is left standing until the
   next natural 5s poll tick instead.
-- **Every action button disables itself and shows a busy label ("Syncing…"/"Installing…"/
-  "Opening…") while its request is in flight**, because `handleActionSync`/
-  `handleActionHookInstall` both run synchronously to completion server-side (their own doc
-  comments) -- a real sync or hook install pass can take real time, and a double-click during that
+- **Every action button disables itself and shows a busy label ("Syncing…") while its request is in
+  flight**, because `handleActionSync` runs synchronously to completion server-side -- a real sync
+  can take real time, and a double-click during that
   window must not race a second call. This busy state is tracked in a module-level
-  `inFlightActions` set keyed by `"sync:<id>"`/`"hookInstall:<id>"`, not just the clicked button's
-  own DOM node: `renderIntegrations`/`renderHooks` fully rebuild their container on every 5s poll,
+  `inFlightActions` set keyed by `"sync:<id>"`, not just the clicked button's
+  own DOM node: `renderIntegrations` fully rebuilds its container on every 5s poll,
   so a sync slower than 5s would otherwise show a fresh, clickable button on the next tick while the
   original request was still running server-side (correctness wasn't at risk either way -- the
   server itself serializes and reports "Skipped -- already running" for a concurrent second call --
@@ -615,43 +594,14 @@ prompt-free.) Like macOS, it is never paired silently:
    old in-memory credentials until it is restarted or reloads its config, because the fallback writes
    `config.yaml` directly.
 
-## DaVinci Resolve hook menu (issue #68, removed in v1.9.0)
+## DaVinci Resolve render hook (removed)
 
-**Deleted entirely in v1.9.0** (`internal/tray/hooksmenu.go`), for the same reason as the
-Integrations menu above: the Wails window's `renderHooks` already covered "Install"/"Reveal", and
-this menu's own top-level item -- titled "DaVinci Resolve", same as the Integrations menu's own
-Resolve entry two paragraphs below -- was one half of the #187 duplicate-title regression that
-motivated removing both menus rather than continuing to slim them independently. The paragraphs
-below describe the menu as it shipped through v1.8.0; kept as history.
-
-A separate top-level menu, sibling to the Integrations menu's own top-level items rather than
-nested under it: `internal/tray.HookDescriptors()`'s compile-time registry (DaVinci Resolve's
-render hook today) is what `newHooksMenu` builds items from, mirroring `Integrations()`'s own "menu
-built once, no rebuild path" constraint.
-
-- **"Install / update render hook"** -- a `Runner` action (`Runner.TriggerHookInstall`), wired
-  directly into `run_supported.go`'s own select loop with its own worker goroutine + done channel,
-  exactly like "Sync now": `TriggerHookInstall` does a real (small, atomic) file write, which would
-  freeze the whole menu including Quit if run inline. Bounded by `hookInstallClickTimeout` (2
-  minutes, matching `drainPruneClickTimeout` rather than the much larger
-  `integrationSyncClickTimeout` -- a script write is a small, local-or-LAN operation, not a
-  third-party catalog read).
-- **"Reveal Scripts folder"** -- `Runner.RevealHook`, a fire-and-forget OS shell-out via the
-  registered `HookInstaller.Reveal()`. Unlike Install, this needs no done channel or select-loop
-  case at all: it mutates no state any submenu's own `sync()` renders, matching the same
-  "discard the shell-out error" pattern `cmd/branchdam-agent/settings.go`'s `openWithDefaultApp`
-  callers use.
-- **No config-driven items** -- a hook has no `CatalogSyncConfig` and no menu-editable
-  `integrations.resolve.scriptsDir` override (it is set in the Settings window, `SettingsView.ResolveScriptsDir`), so `hookSubmenu` has no
-  `dispatch()` goroutine and no shared-`menuActionCh` involvement at all, unlike
-  `integrationSubmenu`.
-
-The disabled status line's wording is deliberately identical to the status page's own DaVinci
-Resolve section (`hookStatusLine` in `hooksmenu.go`), so the menu and the status page never disagree
-about what a given `HookState` means.
-
-**Unverified on real hardware**, same caveat as the Integrations menu above: native Windows/macOS
-CI executes the Go tests, but hosted runners cannot validate actual tray/menu rendering.
+The agent used to install a Python script (`branchdam_render_hook.py`) into Resolve's
+`Scripts/Utility` folder, first from a tray menu (issues #60 and #68), then from the window and the
+`resolve-hook` subcommand. All of it is gone: Resolve reserves Python scripting for the Studio edition
+since version 21.1, and the script had never been verified in a real Resolve. Timelines are read from
+the project database instead, see [`resolve-projectdb.md`](resolve-projectdb.md). An already installed
+copy is left in place; delete it by hand.
 
 ## Startup diagnostics and first-run setup
 
@@ -1108,8 +1058,8 @@ A live-refresh via TUF is the proper long-term answer but is out of scope here.
 - **The hardened `/api/*` surface (see Status page above) has one consumer so far** --
   `cmd/branchdam-agent-ui`. It now exercises `GET /api/status`, `GET`/`POST /api/settings`,
   `POST /api/settings/integration-{path,rewrites}` (the Settings section, Track 3d), and
-  `POST /api/actions/{sync,hook-install,hook-reveal,test-connection,check-update,apply-update}`
-  (the Integrations/hooks, server, and self-update buttons, Track 3e). The window also carries
+  `POST /api/actions/{sync,test-connection,check-update,apply-update}`
+  (the Integrations, server, and self-update buttons, Track 3e). The window also carries
   every tray-menu action (audit item A12): **Storage & ingest** has "Ingest now" and "Import from
   folder…" (`POST /api/actions/ingest-start`, which returns 202 at once and runs each volume
   through `Runner.TriggerIngest` -- behind `Runner.gate`, honouring the pause gate, never
@@ -1207,20 +1157,8 @@ to say "verified."
    with "Dry run" on -- confirm a sync pass fires on its own (no menu click) roughly once a minute,
    the Wails window's "last sync" timestamp advances each time, and the `(dry run)` marker is present
    throughout since no real POST should ever leave the workstation.
-9. Resolve hook install, headless: run `branchdam-agent resolve-hook -install` with no `-dir`
-   override -- confirm it installs into
-   `%APPDATA%\Blackmagic Design\DaVinci Resolve\Support\Fusion\Scripts\Utility\`, and opening the
-   script from Resolve's own Workspace ▸ Scripts ▸ Utility menu actually runs it.
-10. DaVinci Resolve hook menu (**superseded:** the tray menu was removed in v1.9.0 -- run these
-    checks with "Install"/"Reveal" under Render hooks in the window; see
-    [`tray-settings-inventory.md`](tray-settings-inventory.md)) (issue #68): open the top-level "DaVinci Resolve" item (a sibling of
-    the Integrations menu's own items) -- confirm the disabled status line matches whatever item 9
-    just installed, click "Install / update render hook" and confirm the status line updates to
-    "installed and up to date" without a tray restart (state is cached and refreshed only by this
-    click -- see the DaVinci Resolve hook menu section above), and click "Reveal Scripts folder" and
-    confirm Explorer opens the correct directory. Also confirm a rapid double-click on "Install /
-    update render hook" shows the "(skipped just now -- already running)" note rather than running
-    two installs concurrently or silently dropping the second click.
+9. (Removed: Resolve hook install.)
+10. (Removed: DaVinci Resolve hook menu.)
 11. Native app UI status window (`cmd/branchdam-agent-ui`, Track 3c): with the tray running, launch
     `branchdam-agent-ui.exe` from wherever the installer placed it (`$INSTDIR`, alongside the tray --
     see item 15 for verifying the installer actually put it there) -- confirm a window opens
@@ -1255,7 +1193,7 @@ to say "verified."
     rather than running a real `Apply` against a real release). Uninstall and confirm
     `branchdam-agent-ui.exe`, its shortcut, and any `.previous`/`.previous.version` sidecar files are
     all gone, matching the existing two-binary cleanup.
-15. Native app UI integrations/hooks actions (Track 3e): in the same window as item 11, with a
+15. Native app UI integrations actions (Track 3e): in the same window as item 11, with a
     catalog integration configured and enabled, click "Sync now" in the Integrations section --
     confirm the button disables and shows "Syncing…", the row updates with the real links/annotations count
     once it completes, and the Wails window (if open) shows the identical result (both
@@ -1266,10 +1204,7 @@ to say "verified."
     already running" and leaves that message on screen (rather than the row silently reverting to
     the pre-click summary on the next 5s poll -- the skip/error branches deliberately do NOT call
     `poll()`, since a skipped pass never updates `LastSync` and a rebuilt row would otherwise show
-    nothing changed). In the Render hooks section, click "Install" and
-    confirm the row transitions to "up to date" without a tray restart, then click "Reveal" and
-    confirm Explorer opens the correct Scripts folder -- confirm Reveal does NOT change the row's
-    install-state pill (it never mutates `HookState`).
+    nothing changed).
 16. Tray "Open branchDAM" wiring (issue #211): with no window open, click the tray's own "Open
     branchDAM" item (the only "show me things" item left in the tray) -- confirm the native window opens within a
     couple seconds, showing live status. Click it again while the window is still open -- confirm
@@ -1324,18 +1259,8 @@ to say "verified."
 9. Integrations menu (**superseded**, see Windows item 7): same as Windows item 7 -- confirm the `-kind file` picker renders correctly
    via `osascript`, including when the tray is launched by launchd rather than from Finder.
 10. Timer-driven sync: same as Windows item 8.
-11. Resolve hook install, admin-rights path (headless): `branchdam-agent resolve-hook -install` with
-    no `-dir` override targets the per-user
-    `~/Library/Application Support/Blackmagic Design/DaVinci Resolve/Fusion/Scripts/Utility/` path
-    first (no admin rights needed) -- confirm that succeeds, then separately confirm the
-    ADMIN-RIGHTS path by running
-    `branchdam-agent resolve-hook -install -dir "/Library/Application Support/Blackmagic Design/DaVinci Resolve/Fusion/Scripts/Utility"`
-    without `sudo` and confirming it fails with a permissions error (not a silent no-op), then with
-    `sudo` and confirming it succeeds. Confirm Resolve picks up the script from whichever location it
-    ends up in via Workspace ▸ Scripts ▸ Utility.
-12. DaVinci Resolve hook menu (**superseded**, see Windows item 10): same as Windows item 10 -- additionally confirm "Reveal Scripts
-    folder" opens the per-user path via `osascript`/Finder, including when the tray is launched by
-    launchd rather than from Finder.
+11. (Removed: Resolve hook install, admin-rights path.)
+12. (Removed: DaVinci Resolve hook menu.)
 13. Native app UI status window: same as Windows item 11 -- additionally confirm the window has no
     Dock tile/Cmd-Tab entry suppression issue of its own (it is a normal windowed app, not
     `LSUIElement=1` like the tray) and that it opens with `Wails`' Cocoa/WebKit backend without
@@ -1349,7 +1274,7 @@ to say "verified."
     genuinely open question this repo can't resolve without a real Mac (see the Native app UI
     section's "Packaging (Track 3f)" for why). Trigger a self-update and confirm both binaries in
     the bundle end up on the new version together.
-16. Native app UI integrations/hooks actions: same as Windows item 15.
+16. Native app UI integrations actions: same as Windows item 15.
 17. Tray "Open branchDAM" wiring: same as Windows item 16 -- additionally confirm launching the UI
     binary by its full `Contents/MacOS/branchdam-agent-ui` path (never via `open -a` or a Finder
     double-click, since it's not the bundle's `CFBundleExecutable`) doesn't hit a Gatekeeper

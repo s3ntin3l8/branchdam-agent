@@ -353,12 +353,6 @@ type IntegrationsConfig struct {
 	// XMP configures sending ratings and flags from the .xmp sidecars under
 	// ingest.localEditRoot (internal/xmpsync). On by default.
 	XMP XMPSyncConfig `yaml:"xmp"`
-	// Resolve carries DaVinci Resolve render-hook installer state only --
-	// unlike Luminar, the render hook (hooks/resolve/) is a Python script
-	// running inside Resolve's own interpreter with no config read and no
-	// runtime knobs (see hooks/resolve/README.md), so there is no
-	// CatalogSyncConfig-shaped entry for it.
-	Resolve ResolveHookConfig `yaml:"resolve"`
 	// ResolveDB configures the DaVinci Resolve Project Server database
 	// watcher (internal/resolve). Reads the same schema the Scripting API
 	// uses, but via direct PostgreSQL/SQLite query — no Studio license
@@ -460,15 +454,6 @@ func (x XMPSyncConfig) TimeoutSecsOrDefault() int {
 		return DefaultXMPTimeoutSecs
 	}
 	return x.TimeoutSecs
-}
-
-// ResolveHookConfig configures the DaVinci Resolve render-hook installer
-// (internal/resolvehook).
-type ResolveHookConfig struct {
-	// ScriptsDir overrides the auto-detected candidate list of Resolve
-	// Scripts/Utility directories. Empty (the default) means "use the
-	// per-OS candidate list" -- see internal/resolvehook.CandidateDirs.
-	ScriptsDir string `yaml:"scriptsDir"`
 }
 
 // ResolveDBConfig configures the DaVinci Resolve Project Server database
@@ -1075,7 +1060,6 @@ func (c Config) Validate() []Problem {
 	checkPlaceholder("integrations.nodeIndexPath", c.Integrations.NodeIndexPath)
 	checkPlaceholder("integrations.luminar.catalogPath", c.Integrations.Luminar.CatalogPath)
 	checkPlaceholder("integrations.applephotos.catalogPath", c.Integrations.ApplePhotos.CatalogPath)
-	checkPlaceholder("integrations.resolve.scriptsDir", c.Integrations.Resolve.ScriptsDir)
 	checkPlaceholder("integrations.resolvedb.databaseUrl", c.Integrations.ResolveDB.DatabaseURL)
 	for i, m := range c.PathMappings {
 		checkPlaceholder(fmt.Sprintf("pathMappings[%d].workstationPath", i), m.WorkstationPath)

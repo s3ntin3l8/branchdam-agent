@@ -25,8 +25,7 @@ to graduate.
 
 **v1.9.0 update:** `internal/tray/integrationsmenu.go` and
 `internal/tray/hooksmenu.go` are gone entirely, not just slimmed -- the
-Wails window's `renderIntegrations`/`renderHooks` (live status, "Sync
-now"/"Install"/"Reveal" actions) and `renderIntegrationBlock` (config
+Wails window's `renderIntegrations` (live status, "Sync now") and `renderIntegrationBlock` (config
 fields) now cover everything those two tray files did. `timeoutSecs`, the
 one field the window didn't yet have when the note above was written, is
 now `renderIntegrationBlock`'s own "Sync timeout" select, writing the same
@@ -131,7 +130,6 @@ Issue #408 moved the last hand-edit-only keys into the window's **Advanced** pan
 | `prune.minAgeHours` | `SetInt` | ≥ 0 (0 = default 24 h) | live |
 | `prune.intervalMinutes` | `SetInt` | ≥ 0 | restart |
 | `selfUpdate.repo` | `SetString` | empty (default) or `^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$` | restart |
-| `integrations.resolve.scriptsDir` | `SetString` | empty (auto-detect) or an existing directory (a missing path or a file is refused before `config.Patch`). Shown as **Resolve scripts folder** with a Browse button in the Integrations panel (`SettingsView.ResolveScriptsDir`); the reload re-detects the DaVinci Resolve hook against the new folder (#410) | live |
 | `tray.statusAddr` | `SetString` | empty (default) or `host:port` with a loopback host (`127.0.0.0/8`, `::1`, `localhost`) and a port from 1 to 65535. A new address must also be bindable now (a short listen probe), since a bind failure at the next start is fatal. Until that restart the window and the MCP server keep reaching the tray on the address it actually bound: the tray writes it to `status.addr` (0600, atomic) beside `session.token` once it has bound, and removes it on clean shutdown; the file is written only when the session token exists; the window, the MCP server and `pair -deeplink` dial that file's address. They fall back to `config.yaml`'s `tray.statusAddr` (then the default) only when no such file exists. A recorded non-loopback address is never dialled: the MCP server returns a "not a loopback host:port" error, `pair -deeplink` does not forward and uses its in-process confirmation, and the window uses `config.DefaultStatusAddr` without consulting `config.yaml` | restart |
 
 "Restart" keys are in `restartRequiredKeys`, so after a save the window shows "takes effect after the agent restarts".

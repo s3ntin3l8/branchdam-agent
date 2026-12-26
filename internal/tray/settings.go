@@ -135,7 +135,6 @@ type SettingsView struct {
 	// server's default.
 	UploadTargetLocationID int64
 	ExiftoolPath           string // ingest.exiftoolPath
-	ResolveScriptsDir      string // integrations.resolve.scriptsDir ("" = auto-detect)
 	// AutoImportPaths is ingest.autoImportPaths: volume paths, labels or
 	// "volume:XXXX-XXXX" serials (Windows) that skip the card-detection
 	// prompt. Also appended to by the IngestGate's "Always auto-import"
@@ -186,7 +185,7 @@ type IntegrationView struct {
 	// it's built by Snapshot() and serialized straight to JSON, untagged
 	// (this struct carries no json: tags at all, matching SettingsView), so
 	// the Settings form's own JS falls back to iv.Title || iv.ID exactly
-	// the way renderIntegrations/renderHooks already do for the live-status
+	// the way renderIntegrations already does for the live-status
 	// side (app.js). Empty for an IntegrationView built directly in a test
 	// literal, same fallback-on-empty convention as Title elsewhere in this
 	// package.

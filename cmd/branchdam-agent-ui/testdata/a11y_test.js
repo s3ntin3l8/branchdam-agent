@@ -154,8 +154,10 @@ const status = {
   missingFields: ["agentId"],
   queueStatus: { Configured: true, PruneEnabled: true, Counts: { Failed: 1 } },
   deletedCopies: [{ rowId: "n1", nodeUuid: "n1", fileName: "a.jpg", localPath: "/local/a.jpg" }],
-  integrations: [{ ID: "luminar", Title: "Same title", Registered: true }],
-  hooks: [{ ID: "resolve", Title: "Same title" }],
+  integrations: [
+    { ID: "luminar", Title: "Same title", Registered: true },
+    { ID: "resolvedb", Title: "Same title", Registered: true },
+  ],
   selfUpdate: { Enabled: true, CurrentVersion: "1.0.0" },
 };
 

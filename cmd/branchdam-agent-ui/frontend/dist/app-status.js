@@ -957,9 +957,9 @@ function renderQueue(status, settings) {
 }
 
 // inFlightActions holds "kind:id" keys (e.g. "sync:luminar") for every
-// TriggerSync/TriggerHookInstall call still awaiting its response --
+// TriggerSync call still awaiting its response --
 // module-level and shared across renders, not per-row state, because
-// renderIntegrations/renderHooks fully rebuild their container's DOM on
+// renderIntegrations fully rebuilds its container's DOM on
 // EVERY 5s status poll: without this, a sync slower than 5s would show a
 // fresh, clickable "Sync now" button on the next poll tick while the
 // original click's request is still in flight server-side (a Hermes
@@ -1004,7 +1004,7 @@ function refreshEnabledByID(sv) {
 // only reacting to a click on this particular DOM instance.
 // hideLabel (4th arg): true for a row whose `id` exists only to give the
 // row an aria-label (e.g. "Server actions", "Update actions" -- filler text
-// that isn't a proper row title the way an integration/hook's own Title
+// that isn't a proper row title the way an integration's own Title
 // is), so the visible <label> collapses to .sr-only instead of taking a
 // full 160px+ indent for nothing. The row itself still carries the same
 // text as an aria-label either way, so it stays announced to assistive
@@ -1036,8 +1036,8 @@ function actionButtonRow(id, detailHtml, buttons, hideLabel, scope = id) {
   if (alreadyBusy) setFieldStatus(status, alreadyBusy.busyText ?? "Working…");
 
   // buttons are wrapped in one .row-actions element, occupying a single
-  // grid cell -- renderHooks passes TWO buttons (Install, Reveal) into
-  // one call here, and a grid can't place multiple same-tag siblings into
+  // grid cell -- a row can have several buttons, and a grid can't place
+  // multiple same-tag siblings into
   // one named column without a common wrapper. .row-actions also gives
   // a button descriptor's `primary: true` the filled brand styling in
   // style.css (the card's one main forward action); every other button is

@@ -163,23 +163,6 @@ func (r *Runner) Status(selfUpdate UpdateStatus) Status {
 		}
 		integrations = append(integrations, st)
 	}
-
-	// Built under the same lock, same reasoning as integrations above:
-	// r.hookState is read map entries here, not a copied whole-map
-	// reference, so a concurrent TriggerHookInstall write could otherwise
-	// race this read. Ranges over HookDescriptors() rather than Hooks()
-	// (which the menu-building code used to prefer, back when the ID was
-	// all a tray menu item needed) so Title is available to populate
-	// HookStatus.Title -- same ID set and order, just with titles attached.
-	hooks := make([]HookStatus, 0, len(HookDescriptors()))
-	for _, d := range HookDescriptors() {
-		id := d.ID
-		hs := HookStatus{ID: id, Title: d.Title, Registered: r.hookInstallers[id] != nil}
-		if s, ok := r.hookState[id]; ok {
-			hs.State = s
-		}
-		hooks = append(hooks, hs)
-	}
 	r.mu.Unlock()
 
 	var prog *ingest.ProgressEvent
@@ -254,7 +237,6 @@ func (r *Runner) Status(selfUpdate UpdateStatus) Status {
 		InFlightDrain:           inFlightDrain,
 		InFlightPrune:           inFlightPrune,
 		Integrations:            integrations,
-		Hooks:                   hooks,
 		ConfigIncomplete:        configIncomplete,
 		UploadMode:              uploadMode,
 		MissingFields:           missingFields,

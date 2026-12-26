@@ -18,7 +18,7 @@ The workstation companion agent for [branchDAM](https://github.com/s3ntin3l8/bra
   - **Skylum Luminar Neo**: `luminar-sync` reads a local `.luminarneo` catalog and infers derived-file->source links from filename convention.
   - **Apple Photos (macOS)**: `applephotos-sync` reads the Photos library read-only and links each edited photo's full-size render to its original, and each Live Photo's video half to its still (`-live-photos`, default on), all resolved by BLAKE3 through `check-content` (needs Full Disk Access).
   - **XMP sidecars**: sends the ratings, flags, colour labels and edit state in `.xmp` sidecars under the local edit folder (`integrations.xmp.enabled`, on by default; sidecars are only read).
-  - **DaVinci Resolve**: Post-render Python hook (`hooks/resolve/`) writes `.dam.json` sidecars for confidence-1.00 timeline-to-export lineage.
+  - **DaVinci Resolve**: reads timelines from the project database (a PostgreSQL project server or a local SQLite database, read-only) and links each timeline to its source clips at confidence 1.00. Works with the free edition.
   - **Local Mirror Pruning**: `prune` safely reclaims local edit scratch space once branchDAM confirms the master archive copy is hash-verified.
   - **30-Day Trash Buffer Lifecycle**: Deleted assets (`EVENT_NODE_DELETED`) are safely isolated in branchDAM's `.trash/` buffer on the server, purging Immich galleries immediately while preserving master files for 30 days.
 
@@ -484,9 +484,8 @@ go run ./cmd/branchdam-agent tray -config config.yaml
 
 Starts the tray icon (windows/darwin) plus an embedded JSON status endpoint (default
 `http://127.0.0.1:38080/`, loopback-only -- see `tray.statusAddr` in `config.example.yaml`)
-reporting configured watch directories, the local scratch directory, queue status, each catalog
-integration's config/last-sync state, and the DaVinci Resolve render hook's installed state -- see
-"Open branchDAM" below for the actual settings/status UI. The
+reporting configured watch directories, the local scratch directory, queue status, and each catalog
+integration's config/last-sync state -- see "Open branchDAM" below for the actual settings/status UI. The
 tray menu's "Ingest now" and its automatic card-insertion trigger both call the same
 `internal/ingest.Engine.IngestCard` the headless `ingest` subcommand uses. "Ingest now" ingests
 each card volume currently mounted under `ingest.cardRoots` (honouring `ingest.requireDCIM`), never
@@ -553,23 +552,12 @@ without this endpoint returns an actionable sync error; there is no legacy event
 database URL field is masked and not prefilled, so credentials are not shown on screen or in the
 JSON status output. See [Resolve validation](docs/resolve-projectdb.md) before live deployment.
 
-**DaVinci Resolve render hook.** An installer, not a sync integration, since the hook itself runs
-inside Resolve's own Python interpreter and takes no config beyond an optional
-`integrations.resolve.scriptsDir` override (see [`hooks/resolve/README.md`](hooks/resolve/README.md)).
-The branchDAM window's **Integrations** panel shows whether it is installed, with **Install** and
-**Reveal** buttons, so no terminal is needed.
-
-Installing always targets the most-writable candidate directory (the per-user `Scripts/Utility`
-folder on macOS, so an unprivileged operator never hits `EACCES` against the admin-owned
-system-wide one) unless the hook is already installed somewhere else, in which case it reinstalls
-in place. The status is cached: it is checked at tray startup and again after an install or a settings
-reload, never on every status poll, since a filesystem stat plus a checksum read on a
-possibly-networked `scriptsDir` could otherwise stall it. The same install logic is also available
-headlessly, for a workstation that never runs the tray:
-
-```sh
-branchdam-agent resolve-hook -install [-dir <path>] [-config <path>]
-```
+**The DaVinci Resolve render hook was removed.** It was a Python script, and Resolve reserves Python
+scripting for the Studio edition since version 21.1. The database sync above needs no scripting. It
+links timelines to their clips, but not a rendered file to its timeline. If you installed the hook,
+you can delete `branchdam_render_hook.py` from Resolve's `Fusion/Scripts/Utility` folder and an
+`integrations.resolve` section from `config.yaml` (it is ignored with a warning). branchDAM still
+reads `.dam.json` manifests that other tools write.
 
 On Linux, `tray` builds and runs, but immediately returns an error (`tray: unsupported on this
 platform`) -- the tray is scoped to Windows/macOS; a Linux workstation still has the fully-tested
@@ -598,8 +586,7 @@ immediately; the window says when one only takes effect after a restart (`tray.s
 sets `pathMappings` by picking which server location the archive folder is (with a "Custom mappings"
 editor for the rest). The window's Advanced
 panel covers the remaining tuning keys (poll/drain intervals, the offline queue, prune, the update
-repository, the status server address, exiftool), so every key, including the DaVinci Resolve scripts folder
-(`integrations.resolve.scriptsDir`), can be edited in the window (see
+repository, the status server address, exiftool), so every key can be edited in the window (see
 [`docs/tray-settings-inventory.md`](docs/tray-settings-inventory.md)). `config.yaml` stays
 hand-editable: the tray's own "Advanced" submenu keeps "Open config.yaml" and "Reveal config
 folder". See
@@ -647,13 +634,6 @@ See [`CONTRIBUTING.md`](CONTRIBUTING.md) for local development setup, testing (`
 - This project follows the [s3ntin3l8 Global Security Policy](https://github.com/s3ntin3l8/.github/blob/main/SECURITY.md).
 - Security scans (CodeQL) and dependency reviews are automated in the CI pipeline.
 - `detect-secrets` runs in pre-commit and CI against `.secrets.baseline`.
-
-## Workstation hooks
-
-`hooks/` holds standalone scripts that run on a workstation outside this repo's Go
-service, for tools that don't have their own agent client. See
-[`hooks/resolve/README.md`](hooks/resolve/README.md) for the DaVinci Resolve
-post-render `.dam.json` hook.
 
 ## Releases
 

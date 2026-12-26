@@ -260,8 +260,6 @@ func TestAPIRoutesRequireToken(t *testing.T) {
 		{http.MethodPost, "/api/actions/drain"},
 		{http.MethodPost, "/api/actions/prune"},
 		{http.MethodPost, "/api/actions/sync"},
-		{http.MethodPost, "/api/actions/hook-install"},
-		{http.MethodPost, "/api/actions/hook-reveal"},
 		{http.MethodPost, "/api/actions/pause"},
 		{http.MethodPost, "/api/actions/test-connection"},
 		{http.MethodPost, "/api/actions/check-update"},
@@ -315,11 +313,8 @@ type spyActions struct {
 	pruneRan      bool
 	syncSummary   SyncSummary
 	syncRan       bool
-	hookState     HookState
-	hookRan       bool
 	probeResult   ProbeResult
 	probeRan      bool
-	revealErr     error
 	paused        bool
 
 	// ingest-start / cancel / failed-row state (window actions).
@@ -347,8 +342,6 @@ type spyActions struct {
 
 	lastCardPath string
 	lastSyncID   IntegrationID
-	lastHookID   HookID
-	lastRevealID HookID
 }
 
 func (a *spyActions) TriggerIngest(ctx context.Context, cardPath string) IngestSummary {
@@ -407,16 +400,8 @@ func (a *spyActions) TriggerSync(_ context.Context, id IntegrationID) (SyncSumma
 	a.lastSyncID = id
 	return a.syncSummary, a.syncRan
 }
-func (a *spyActions) TriggerHookInstall(_ context.Context, id HookID) (HookState, bool) {
-	a.lastHookID = id
-	return a.hookState, a.hookRan
-}
 func (a *spyActions) TriggerServerProbe(_ context.Context) (ProbeResult, bool) {
 	return a.probeResult, a.probeRan
-}
-func (a *spyActions) RevealHook(id HookID) error {
-	a.lastRevealID = id
-	return a.revealErr
 }
 func (a *spyActions) Paused() bool     { return a.paused }
 func (a *spyActions) SetPaused(v bool) { a.paused = v }

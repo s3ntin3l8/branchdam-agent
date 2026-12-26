@@ -17,7 +17,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/s3ntin3l8/branchdam-agent/hooks/resolve"
 	"github.com/s3ntin3l8/branchdam-agent/internal/autostart"
 	"github.com/s3ntin3l8/branchdam-agent/internal/branchdam"
 	"github.com/s3ntin3l8/branchdam-agent/internal/config"
@@ -25,7 +24,6 @@ import (
 	"github.com/s3ntin3l8/branchdam-agent/internal/ingest"
 	"github.com/s3ntin3l8/branchdam-agent/internal/prune"
 	"github.com/s3ntin3l8/branchdam-agent/internal/queue"
-	"github.com/s3ntin3l8/branchdam-agent/internal/resolvehook"
 	"github.com/s3ntin3l8/branchdam-agent/internal/tray"
 )
 
@@ -42,15 +40,6 @@ type configSettings struct {
 	// reload() builds bounds queued uploads and archive copies with it,
 	// not with a pass deadline.
 	lifetime context.Context //nolint:containedctx // the process lifetime, handed to the drainer
-
-	// resolveInstaller is the DaVinci Resolve render-hook installer
-	// (issue #60) registered on Runner at startup. reload() calls
-	// SetScriptsDir on it when integrations.resolve.scriptsDir changes
-	// and refreshes Runner.hookState via Runner.RefreshHookState -- the
-	// settings-reload invalidation seam for issue #154 / audit F-17. Nil
-	// in tests that don't register a hook installer; reload() short-
-	// circuits on a nil installer so those tests don't need to wire one.
-	resolveInstaller *resolveHookInstaller
 
 	// applied is the whole config this process started with -- the
 	// baseline restartRequiredKeys diffs against for every key that,
@@ -165,19 +154,6 @@ func restartRequiredKeys(applied, cfg config.Config) []string {
 	add("selfUpdate.checkIntervalHours", applied.SelfUpdate.CheckIntervalHoursOrDefault() != cfg.SelfUpdate.CheckIntervalHoursOrDefault())
 	add("selfUpdate.repo", applied.SelfUpdate.RepoOrDefault() != cfg.SelfUpdate.RepoOrDefault())
 	return keys
-}
-
-// SetResolveInstaller wires the DaVinci Resolve render-hook installer
-// registered on Runner at startup. reload() uses it to update the
-// installer's scriptsDir override and re-Detect against the new dir on
-// every settings change -- the seam for issue #154 / audit F-17 (hook
-// state cache refresh after settings change). Called once from
-// runTrayCmd, after the installer has been created. Left nil in tests
-// that don't register a hook installer; reload() short-circuits.
-func (s *configSettings) SetResolveInstaller(installer *resolveHookInstaller) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.resolveInstaller = installer
 }
 
 // SetQueueStore wires the queue.db handle reload() needs to rebuild
@@ -315,7 +291,6 @@ func (s *configSettings) Snapshot() tray.SettingsView {
 		ResumableUploadMinBytes:   cfg.Ingest.ResumableUploadMinBytes,
 		UploadTargetLocationID:    cfg.Ingest.UploadTargetLocationID,
 		ExiftoolPath:              cfg.Ingest.ExiftoolPath,
-		ResolveScriptsDir:         cfg.Integrations.Resolve.ScriptsDir,
 		AutoImportPaths:           cfg.Ingest.AutoImportPaths,
 		StrictConfigPermissions:   cfg.StrictConfigPermissions,
 		QueueDBPath:               cfg.Offline.QueueDBPath,
@@ -608,41 +583,6 @@ func (s *configSettings) validateStringChange(key, v string) error {
 		if err := tier0Problem(cfg); err != nil {
 			return err
 		}
-	case "integrations.resolve.scriptsDir":
-		// Empty means auto-detect (resolvehook.CandidateDirs). Otherwise
-		// it must be an existing directory: the installer writes into it
-		// and does not create it.
-		if v != "" {
-			// Only an absolute path with no ".." substring reaches the
-			// filesystem. Do not drop this as redundant with the stat
-			// below: it is the sanitizer that closed CodeQL go/path-injection
-			// alert #23 on that os.Stat. It is deliberately stricter than a
-			// segment check, so a real folder named "Resolve..backup" is
-			// refused too. The value is operator-typed (or picked in the
-			// Browse dialog) and is stat'ed, never joined onto another root,
-			// so a traversal segment has no legitimate use.
-			if !filepath.IsAbs(v) || strings.Contains(v, "..") {
-				return fmt.Errorf("integrations.resolve.scriptsDir %q must be an absolute path without \"..\"", v)
-			}
-			v = filepath.Clean(v)
-			fi, err := os.Stat(v)
-			if err != nil {
-				return fmt.Errorf("integrations.resolve.scriptsDir %q: %w", v, err)
-			}
-			if !fi.IsDir() {
-				return fmt.Errorf("integrations.resolve.scriptsDir %q is not a directory", v)
-			}
-			// The installer writes into it: refuse a folder the agent cannot
-			// write (e.g. the macOS system-wide Resolve folder) now, not at
-			// the next "Install / update render hook".
-			probe, err := os.CreateTemp(v, ".branchdam-write-check-*")
-			if err != nil {
-				return fmt.Errorf("integrations.resolve.scriptsDir %q must be writable by the agent: %w", v, err)
-			}
-			_ = probe.Close()
-			_ = os.Remove(probe.Name())
-		}
-		cfg.Integrations.Resolve.ScriptsDir = v
 	case "selfUpdate.repo":
 		if v != "" && !selfUpdateRepoRe.MatchString(v) {
 			return fmt.Errorf("selfUpdate.repo %q must be a GitHub \"owner/name\" slug", v)
@@ -1118,13 +1058,6 @@ func patchValueForStringKey(key, value string) (any, error) {
 		// the same trimmed form here so a validated value and a persisted
 		// value can never differ (Hermes review finding on this PR).
 		return strings.TrimSpace(value), nil
-	case "integrations.resolve.scriptsDir":
-		// validateStringChange stats the cleaned path; persist that same
-		// form so "/x/Utility/" never lands in config.yaml as typed.
-		if value == "" {
-			return value, nil
-		}
-		return filepath.Clean(value), nil
 	default:
 		return value, nil
 	}
@@ -1278,7 +1211,6 @@ func (s *configSettings) reload() error {
 	engine := ingest.NewEngine(client, newCfg.AgentID, newCfg.Ingest, newCfg.PathMappings)
 
 	s.mu.Lock()
-	oldResolveScriptsDir := s.cfg.Integrations.Resolve.ScriptsDir
 	s.cfg = newCfg
 	s.client = client
 	s.applyServerLocationsLocked(locations, newCfg.Server.BaseURL)
@@ -1286,7 +1218,6 @@ func (s *configSettings) reload() error {
 	s.restartRequired = len(s.restartKeys) > 0
 	queueStore := s.queueStore
 	deleteDefaults, deletePrompt := s.deleteDefaults, s.deletePrompt
-	resolveInstaller := s.resolveInstaller
 	s.mu.Unlock()
 
 	if queueStore != nil {
@@ -1347,32 +1278,6 @@ func (s *configSettings) reload() error {
 		// has neither the last confirmed database scope nor a way to
 		// persist a new one until process restart.
 		wireResolveSyncer(s.runner, resolveSyncer)
-	}
-
-	// Hook-state cache refresh on settings change (issue #154 / audit
-	// F-17): if the operator edited integrations.resolve.scriptsDir (the
-	// only field the DaVinci Resolve hook installer reads from config),
-	// re-Detect against the new candidate dirs and seed Runner.hookState
-	// with the fresh snapshot -- otherwise the status page's "installed
-	// and up to date" / "not installed" line keeps showing the prior
-	// detect's result until the next tray restart, even though the
-	// installer's own view has changed. Also push the new scriptsDir
-	// into the installer so a subsequent TriggerHookInstall targets the
-	// new directory rather than the startup-captured one. Set first,
-	// then read candidateDirs() from the installer (single source of
-	// truth) -- avoids a parallel resolveHookCandidateDirs call here
-	// that could drift from the installer's own view if scriptsDir
-	// handling ever grows a normalization step.
-	if resolveInstaller != nil && newCfg.Integrations.Resolve.ScriptsDir != oldResolveScriptsDir {
-		resolveInstaller.SetScriptsDir(newCfg.Integrations.Resolve.ScriptsDir)
-		detected := resolvehook.Detect(resolveInstaller.candidateDirs(), resolve.FileName, resolve.SourceSHA256)
-		s.runner.RefreshHookState(tray.HookResolve, tray.HookState{
-			At:        time.Now(),
-			Dir:       detected.Dir,
-			Path:      detected.Path,
-			Installed: detected.Installed,
-			UpToDate:  detected.UpToDate,
-		})
 	}
 
 	if queueStore != nil {
@@ -1473,8 +1378,7 @@ func rejectCardAsCardRoot(roots []string) error {
 		expanded := filepath.Clean(config.ExpandEnv(root))
 		// Only an absolute path with no ".." substring reaches the
 		// filesystem; anything else is accepted unchecked. This is the
-		// CodeQL go/path-injection sanitizer, as for resolve.scriptsDir
-		// above -- do not drop it.
+		// CodeQL go/path-injection sanitizer -- do not drop it.
 		if !filepath.IsAbs(expanded) || strings.Contains(expanded, "..") {
 			continue
 		}

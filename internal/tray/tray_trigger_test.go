@@ -402,66 +402,6 @@ func TestTriggerSyncNeverBlocksOnIngestGate(t *testing.T) {
 	close(release)
 }
 
-func TestTriggerHookInstallRunsAndRecordsState(t *testing.T) {
-	r := NewRunner(&fakeIngester{}, nil, "")
-	fh := &fakeHookInstaller{state: HookState{Dir: "/scripts", Installed: true, UpToDate: true}}
-	r.SetHookInstallers(map[HookID]HookInstaller{HookResolve: fh})
-
-	state, ran := r.TriggerHookInstall(context.Background(), HookResolve)
-	if !ran {
-		t.Fatal("expected TriggerHookInstall to run when an installer is configured and idle")
-	}
-	if !state.Installed || !state.UpToDate {
-		t.Errorf("got %+v", state)
-	}
-	if state.At.IsZero() {
-		t.Error("expected TriggerHookInstall to stamp At, not leave it to the installer")
-	}
-
-	st := r.Status(UpdateStatus{})
-	hs, ok := st.Hook(HookResolve)
-	if !ok {
-		t.Fatal("expected a HookStatus entry for HookResolve")
-	}
-	if !hs.Registered {
-		t.Error("expected Registered=true once an installer is wired")
-	}
-	if hs.State == nil || !hs.State.Installed {
-		t.Errorf("expected Status to reflect the install result, got %+v", hs.State)
-	}
-}
-
-func TestTriggerHookInstallSkipsWhenNotRegistered(t *testing.T) {
-	r := NewRunner(&fakeIngester{}, nil, "")
-	_, ran := r.TriggerHookInstall(context.Background(), HookResolve)
-	if ran {
-		t.Error("expected TriggerHookInstall to report ran=false when no installer is wired")
-	}
-}
-
-func TestTriggerHookInstallSkipsConcurrentPass(t *testing.T) {
-	fh := &fakeHookInstaller{started: make(chan struct{}), release: make(chan struct{})}
-	r := NewRunner(&fakeIngester{}, nil, "")
-	r.SetHookInstallers(map[HookID]HookInstaller{HookResolve: fh})
-
-	done := make(chan struct{})
-	go func() {
-		r.TriggerHookInstall(context.Background(), HookResolve)
-		close(done)
-	}()
-	<-fh.started
-
-	if _, ran := r.TriggerHookInstall(context.Background(), HookResolve); ran {
-		t.Error("expected a second TriggerHookInstall for the SAME id to skip (ran=false) while an install is already running")
-	}
-
-	close(fh.release)
-	<-done
-	if fh.calls != 1 {
-		t.Errorf("expected exactly 1 Install call, got %d", fh.calls)
-	}
-}
-
 // TestTriggerDrainInFlightDrainStaysFalseWhenNotConfigured is the
 // regression test for the Hermes review on #123: the periodic drain
 // timer (cmd/branchdam-agent/tray.go:214) runs unconditionally, so on

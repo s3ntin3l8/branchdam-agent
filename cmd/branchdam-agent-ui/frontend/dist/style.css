@@ -576,9 +576,8 @@ details.custom-mappings[open] > summary {
    row label, a free-text detail blurb, one or more action buttons, and a
    status message -- distinct from .field-row's label/marker/input/browse
    shape above, so it gets its own column template rather than trying to
-   force one grid to fit both (renderHooks alone passes two buttons --
-   Install, Reveal -- into one row, which no single named "browse" column
-   could hold). Same reasoning as .field-row above for dropping a fixed
+   force one grid to fit both (a row can carry several buttons, which no
+   single named "browse" column could hold). Same reasoning as .field-row above for dropping a fixed
    "status" column: .field-status auto-places onto its own row spanning
    detail+actions, so the detail blurb (a sync summary, an error) gets the
    room a reserved side column used to take from it. */

@@ -402,8 +402,6 @@ integrations:
     dryRun: false
     syncIntervalMinutes: 15
     timeoutSecs: 45
-  resolve:
-    scriptsDir: "/custom/Scripts/Utility"
 `
 	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
@@ -421,9 +419,6 @@ integrations:
 	}
 	if cfg.Integrations.Luminar.SyncIntervalMinutes != 15 || cfg.Integrations.Luminar.TimeoutSecs != 45 {
 		t.Errorf("got %+v", cfg.Integrations.Luminar)
-	}
-	if cfg.Integrations.Resolve.ScriptsDir != "/custom/Scripts/Utility" {
-		t.Errorf("got %q", cfg.Integrations.Resolve.ScriptsDir)
 	}
 }
 

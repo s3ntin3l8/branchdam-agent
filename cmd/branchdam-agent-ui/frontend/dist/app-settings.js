@@ -1249,8 +1249,8 @@ function renderIntegrationBlock(iv) {
   block.className = "integration-block";
 
   const h3 = document.createElement("h3");
-  // iv.Title || iv.ID: same fallback renderIntegrations/renderHooks use
-  // for the live-status side (i.Title || i.ID / h.Title || h.ID below) --
+  // iv.Title || iv.ID: same fallback renderIntegrations uses
+  // for the live-status side (i.Title || i.ID) --
   // untagged Go field, so a Title-less snapshot (older agent, test
   // literal) still renders the raw ID instead of going blank (issue #221).
   h3.textContent = iv.Title || iv.ID;
@@ -1565,19 +1565,6 @@ function renderSettingsForm(sv) {
 
   const integrationsContainer = byId("settings-integrations-config");
   integrationsContainer.innerHTML = "";
-  integrationsContainer.appendChild(
-    renderTextField(
-      {
-        key: "integrations.resolve.scriptsDir",
-        label: "Resolve scripts folder",
-        get: (s) => s.ResolveScriptsDir,
-        browseDir: true,
-        placeholder: () => "(auto-detect)",
-        note: "Where the DaVinci Resolve render hook is installed (its Scripts/Utility folder). Empty auto-detects it; set this if Resolve is installed somewhere unusual. Must be an existing folder the agent can write to.",
-      },
-      sv,
-    ),
-  );
   const integrations = sv.Integrations ?? [];
   if (!integrations.length) {
     const empty = document.createElement("p");

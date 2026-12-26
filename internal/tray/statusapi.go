@@ -28,9 +28,9 @@ import (
 // directly -- so a test can inject a fake without constructing a real
 // Runner's watch dirs, gates, and queue reader. *Runner satisfies it:
 // TriggerIngest/TriggerIngestNoWait/TriggerDrain/TriggerPrune/
-// TriggerSync/TriggerHookInstall/RevealHook/Paused/SetPaused are all
-// safe to call concurrently from an HTTP handler goroutine (see each
-// method's own doc comment for its serialization mechanism).
+// TriggerSync/Paused/SetPaused are all safe to call concurrently from an
+// HTTP handler goroutine (see each method's own doc comment for its
+// serialization mechanism).
 //
 // The window's ingest controls (POST /api/actions/ingest-start and
 // /api/actions/cancel-ingest) and its failed-rows list
@@ -49,9 +49,7 @@ type ActionRunner interface {
 	TriggerDrain(ctx context.Context) (DrainSummary, bool)
 	TriggerPrune(ctx context.Context) (PruneSummary, bool)
 	TriggerSync(ctx context.Context, id IntegrationID) (SyncSummary, bool)
-	TriggerHookInstall(ctx context.Context, id HookID) (HookState, bool)
 	TriggerServerProbe(ctx context.Context) (ProbeResult, bool)
-	RevealHook(id HookID) error
 	Paused() bool
 	SetPaused(v bool)
 	Quitting() bool
@@ -278,8 +276,6 @@ func (s *StatusServer) registerAPIRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/actions/drain", s.withAPIAuth(s.handleActionDrain))
 	mux.HandleFunc("POST /api/actions/prune", s.withAPIAuth(s.handleActionPrune))
 	mux.HandleFunc("POST /api/actions/sync", s.withAPIAuth(s.handleActionSync))
-	mux.HandleFunc("POST /api/actions/hook-install", s.withAPIAuth(s.handleActionHookInstall))
-	mux.HandleFunc("POST /api/actions/hook-reveal", s.withAPIAuth(s.handleActionHookReveal))
 	mux.HandleFunc("POST /api/actions/pause", s.withAPIAuth(s.handleActionPause))
 	mux.HandleFunc("POST /api/actions/test-connection", s.withAPIAuth(s.handleActionTestConnection))
 	mux.HandleFunc("POST /api/actions/check-update", s.withAPIAuth(s.handleActionCheckUpdate))
@@ -392,9 +388,8 @@ func (s *StatusServer) handleAPISettingsPost(w http.ResponseWriter, r *http.Requ
 // idValueSettingsRequest is the body shape shared by
 // /api/settings/integration-path and /api/settings/integration-rewrites --
 // both select their target purely by integration ID, mirroring
-// idActionRequest's own by-ID convention for /api/actions/sync and
-// /api/actions/hook-install. Neither route fits settingsPatchRequest's
-// generic dotted-key shape: SetIntegrationPath resolves the actual key
+// idActionRequest's own by-ID convention for /api/actions/sync. Neither
+// route fits settingsPatchRequest's generic dotted-key shape: SetIntegrationPath resolves the actual key
 // itself (catalogPath vs. databaseUrl), and SetIntegrationRewrites parses
 // Value into a structured value SetString never handles.
 type idValueSettingsRequest struct {
@@ -815,8 +810,7 @@ func (s *StatusServer) handleActionPrune(w http.ResponseWriter, r *http.Request)
 	s.writeJSON(w, http.StatusOK, newPruneActionResult(summary, ran))
 }
 
-// idActionRequest is the body shape shared by /api/actions/sync and
-// /api/actions/hook-install -- both select their target purely by ID.
+// idActionRequest is /api/actions/sync's body shape: the target integration ID.
 type idActionRequest struct {
 	ID string `json:"id"`
 }
@@ -887,77 +881,6 @@ func (s *StatusServer) handleActionSync(w http.ResponseWriter, r *http.Request) 
 	}
 	summary, ran := s.Actions.TriggerSync(context.WithoutCancel(r.Context()), IntegrationID(req.ID))
 	s.writeJSON(w, http.StatusOK, newSyncActionResult(summary, ran))
-}
-
-type hookInstallActionResult struct {
-	Ran       bool      `json:"ran"`
-	At        time.Time `json:"at,omitempty"`
-	Dir       string    `json:"dir,omitempty"`
-	Path      string    `json:"path,omitempty"`
-	Installed bool      `json:"installed,omitempty"`
-	UpToDate  bool      `json:"upToDate,omitempty"`
-	Err       string    `json:"err,omitempty"`
-}
-
-func newHookInstallActionResult(state HookState, ran bool) hookInstallActionResult {
-	return hookInstallActionResult{
-		Ran:       ran,
-		At:        state.At,
-		Dir:       state.Dir,
-		Path:      state.Path,
-		Installed: state.Installed,
-		UpToDate:  state.UpToDate,
-		Err:       errString(state.Err),
-	}
-}
-
-func (s *StatusServer) handleActionHookInstall(w http.ResponseWriter, r *http.Request) {
-	if s.Actions == nil {
-		http.Error(w, "actions not configured", http.StatusServiceUnavailable)
-		return
-	}
-	var req idActionRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, "invalid request body: "+err.Error(), http.StatusBadRequest)
-		return
-	}
-	if req.ID == "" {
-		http.Error(w, "id is required", http.StatusBadRequest)
-		return
-	}
-	state, ran := s.Actions.TriggerHookInstall(context.WithoutCancel(r.Context()), HookID(req.ID))
-	s.writeJSON(w, http.StatusOK, newHookInstallActionResult(state, ran))
-}
-
-// hookRevealActionResult is deliberately just an Err field -- RevealHook
-// itself returns nothing to report on success (see its own doc comment:
-// "fire-and-forget", no state mutation), so there is no summary shape to
-// mirror the way newHookInstallActionResult mirrors HookState.
-type hookRevealActionResult struct {
-	Err string `json:"err,omitempty"`
-}
-
-// handleActionHookReveal has no context.WithoutCancel call, unlike every
-// other action handler in this file: RevealHook takes no ctx parameter at
-// all (it's a synchronous, near-instant OS shell-out -- see its own doc
-// comment), so there is nothing here for a canceled request context to cut
-// short in the first place.
-func (s *StatusServer) handleActionHookReveal(w http.ResponseWriter, r *http.Request) {
-	if s.Actions == nil {
-		http.Error(w, "actions not configured", http.StatusServiceUnavailable)
-		return
-	}
-	var req idActionRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, "invalid request body: "+err.Error(), http.StatusBadRequest)
-		return
-	}
-	if req.ID == "" {
-		http.Error(w, "id is required", http.StatusBadRequest)
-		return
-	}
-	err := s.Actions.RevealHook(HookID(req.ID))
-	s.writeJSON(w, http.StatusOK, hookRevealActionResult{Err: errString(err)})
 }
 
 // pauseActionRequest/-Result drive the SESSION-ONLY pause gate

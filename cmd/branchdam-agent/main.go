@@ -129,8 +129,6 @@ func run(args []string) int {
 		return runReleaseCmd(args[1:])
 	case "resort":
 		return runResortCmd(args[1:])
-	case "resolve-hook":
-		return runResolveHookCmd(args[1:])
 	case "tray":
 		return runTrayCmd(args[1:])
 	case "update":
@@ -173,7 +171,6 @@ func usage() {
 	fmt.Fprintln(os.Stderr, "  prune         delete offline-ingested files' LocalEditRoot mirror once the server confirms them verified (-dry-run to preview)")
 	fmt.Fprintln(os.Stderr, "  resort        re-sort local edit copies to the server's current paths: -root <dir> plans, -apply <plan.json> moves")
 	fmt.Fprintln(os.Stderr, "  release       free space: remove local edit copies the server holds: [-dry-run] [-yes] <folder or file>...")
-	fmt.Fprintln(os.Stderr, "  resolve-hook  detect or install DaVinci Resolve's render hook into its Scripts/Utility folder (-install; -dir to override autodetection)")
 	fmt.Fprintln(os.Stderr, "  tray          run the tray-resident shell (windows/darwin only) over the same ingest core")
 	fmt.Fprintln(os.Stderr, "  update        check for (and optionally apply) a newer release (-check, -yes; requires selfUpdate.enabled)")
 	fmt.Fprintln(os.Stderr, "  init          write a starter config.yaml to get started (-force to overwrite an existing one)")

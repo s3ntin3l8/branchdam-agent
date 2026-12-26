@@ -282,15 +282,6 @@ integrations:
     # Defaults to 1800 (30 minutes) when <= 0.
     timeoutSecs: 0
 
-  # DaVinci Resolve carries installer state only -- the render hook
-  # (hooks/resolve/) is a Python script running inside Resolve's own
-  # interpreter, with no config read and no runtime knobs.
-  resolve:
-    # Optional override of the auto-detected Scripts/Utility directory list.
-    # Empty means "use the per-OS candidate list" -- see
-    # internal/resolvehook.CandidateDirs.
-    scriptsDir: ""
-
   # Resolve Project Server/local database integration. Connections are
   # forced read-only. A live pass synchronously reconciles one complete
   # timeline snapshot; removed unreviewed edges become inactive for audit.

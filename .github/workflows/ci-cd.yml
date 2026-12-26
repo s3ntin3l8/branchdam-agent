@@ -84,7 +84,6 @@ jobs:
               - 'Makefile'
               - 'cmd/**'
               - 'internal/**'
-              - 'hooks/**'
               - 'third_party/**'
               - 'tools/**'
               - 'installer/**'

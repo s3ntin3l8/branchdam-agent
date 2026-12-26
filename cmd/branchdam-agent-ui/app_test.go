@@ -660,81 +660,6 @@ func TestApplyUpdatePostsToActionRoute(t *testing.T) {
 	}
 }
 
-func TestTriggerHookInstallPostsID(t *testing.T) {
-	withTempAgentDir(t)
-	if _, err := sessiontoken.Generate(); err != nil {
-		t.Fatal(err)
-	}
-
-	var gotBody []byte
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost || r.URL.Path != "/api/actions/hook-install" {
-			t.Errorf("method/path = %s %s, want POST /api/actions/hook-install", r.Method, r.URL.Path)
-		}
-		gotBody, _ = io.ReadAll(r.Body)
-		_, _ = w.Write([]byte(`{"Installed":true}`))
-	}))
-	defer srv.Close()
-	withStatusServerAddr(t, strings.TrimPrefix(srv.URL, "http://"))
-
-	a := newTestApp(t)
-	got, err := a.TriggerHookInstall("resolve")
-	if err != nil {
-		t.Fatalf("TriggerHookInstall: %v", err)
-	}
-	if !strings.Contains(string(gotBody), `"id":"resolve"`) {
-		t.Errorf("request body = %s, want id field", gotBody)
-	}
-	if !strings.Contains(got, `"Installed":true`) {
-		t.Errorf("TriggerHookInstall() = %q, want the agent's raw response body passed through", got)
-	}
-}
-
-func TestRevealHookPostsIDAndReturnsNilOnSuccess(t *testing.T) {
-	withTempAgentDir(t)
-	if _, err := sessiontoken.Generate(); err != nil {
-		t.Fatal(err)
-	}
-
-	var gotBody []byte
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost || r.URL.Path != "/api/actions/hook-reveal" {
-			t.Errorf("method/path = %s %s, want POST /api/actions/hook-reveal", r.Method, r.URL.Path)
-		}
-		gotBody, _ = io.ReadAll(r.Body)
-		_, _ = w.Write([]byte(`{}`))
-	}))
-	defer srv.Close()
-	withStatusServerAddr(t, strings.TrimPrefix(srv.URL, "http://"))
-
-	a := newTestApp(t)
-	if err := a.RevealHook("resolve"); err != nil {
-		t.Fatalf("RevealHook: %v", err)
-	}
-	if !strings.Contains(string(gotBody), `"id":"resolve"`) {
-		t.Errorf("request body = %s, want id field", gotBody)
-	}
-}
-
-func TestRevealHookSurfacesAgentErrField(t *testing.T) {
-	withTempAgentDir(t)
-	if _, err := sessiontoken.Generate(); err != nil {
-		t.Fatal(err)
-	}
-
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(`{"err":"no Scripts folder found"}`))
-	}))
-	defer srv.Close()
-	withStatusServerAddr(t, strings.TrimPrefix(srv.URL, "http://"))
-
-	a := newTestApp(t)
-	err := a.RevealHook("resolve")
-	if err == nil || !strings.Contains(err.Error(), "no Scripts folder found") {
-		t.Errorf("RevealHook() error = %v, want it to surface the agent's err field", err)
-	}
-}
-
 func TestPickFilesBeforeStartupErrors(t *testing.T) {
 	a := NewApp() // Startup never called -- a.ctx stays nil
 	if _, err := a.PickFiles("Pick files"); err == nil {
@@ -800,8 +725,8 @@ func TestIntegrationBlockWritesSyncTimeoutKey(t *testing.T) {
 // TestIntegrationBlockRendersFriendlyTitle guards issue #221: the Settings
 // form's per-integration heading must render iv.Title ("Luminar Neo",
 // "DaVinci Resolve"), falling back to the raw iv.ID only when Title is
-// empty -- the same iv.Title || iv.ID pattern renderIntegrations/
-// renderHooks already use for the live-status side of this same window.
+// empty -- the same iv.Title || iv.ID pattern renderIntegrations
+// already uses for the live-status side of this same window.
 // tray.IntegrationView carries no json: struct tags (see that type's own
 // doc comment), so this is the only guard on the fallback itself: a Go
 // test asserting the Go struct field is non-empty would prove nothing

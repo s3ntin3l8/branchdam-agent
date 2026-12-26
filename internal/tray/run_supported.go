@@ -46,7 +46,7 @@ type applyResult struct {
 // its error -- settingsMenu is the sole producer today (see onReady
 // below), routed through one worker goroutine/channel so a plain func()
 // error is no longer enough to route a result back to the RIGHT lastErr
-// field. Before the per-integration/per-hook tray submenus were removed
+// field. Before the per-integration tray submenus were removed
 // in favor of the Wails window's equivalent actions (issue #211's
 // follow-through), integrationsMenu and each of its per-registry-entry
 // integrationSubmenus fed this same channel; the pair-of-funcs shape is
@@ -174,7 +174,7 @@ func Run(
 		// See menuAction's own doc comment for why the worker never calls
 		// report itself.
 		//
-		// Prior to the per-integration/per-hook tray submenus being
+		// Prior to the per-integration tray submenus being
 		// removed in favor of the Wails window's equivalent actions
 		// (issue #211's follow-through), Integrations' own
 		// checkbox/catalog-path/interval clicks fed this same channel

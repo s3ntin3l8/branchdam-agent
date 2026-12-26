@@ -271,13 +271,11 @@ func TestValidateIntegrationsPlaceholders(t *testing.T) {
 	cfg := Config{Integrations: IntegrationsConfig{
 		NodeIndexPath: "${TEST_UNSET_INTEGRATIONS_VAR_XYZ}",
 		Luminar:       CatalogSyncConfig{CatalogPath: "${TEST_UNSET_INTEGRATIONS_VAR_XYZ}"},
-		Resolve:       ResolveHookConfig{ScriptsDir: "${TEST_UNSET_INTEGRATIONS_VAR_XYZ}"},
 	}}
 	problems := cfg.Validate()
 	wantFields := map[string]bool{
 		"integrations.nodeIndexPath":       false,
 		"integrations.luminar.catalogPath": false,
-		"integrations.resolve.scriptsDir":  false,
 	}
 	for _, p := range problems {
 		if _, ok := wantFields[p.Field]; ok {

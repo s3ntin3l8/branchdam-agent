@@ -30,7 +30,6 @@ func TestJSONErrFieldsRenderAsStrings(t *testing.T) {
 		{"PruneSummary", PruneSummary{Err: boom}, "Err"},
 		{"QueueStatus", QueueStatus{Err: boom}, "Err"},
 		{"SyncSummary", SyncSummary{Err: boom}, "Err"},
-		{"HookState", HookState{Err: boom}, "Err"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -73,7 +72,6 @@ func TestJSONErrFieldOmittedWhenNil(t *testing.T) {
 		{"PruneSummary", PruneSummary{}, "Err"},
 		{"QueueStatus", QueueStatus{}, "Err"},
 		{"SyncSummary", SyncSummary{}, "Err"},
-		{"HookState", HookState{}, "Err"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

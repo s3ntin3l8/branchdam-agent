@@ -66,23 +66,6 @@ func TestStatusSurfacesQueueReadError(t *testing.T) {
 	}
 }
 
-func TestStatusHooksOrderedByRegistry(t *testing.T) {
-	r := NewRunner(&fakeIngester{}, nil, "")
-	st := r.Status(UpdateStatus{})
-	registry := Hooks()
-	if len(st.Hooks) != len(registry) {
-		t.Fatalf("got %d HookStatus entries, want %d (one per registry entry)", len(st.Hooks), len(registry))
-	}
-	for i, id := range registry {
-		if st.Hooks[i].ID != id {
-			t.Errorf("Hooks[%d].ID = %q, want %q (registry order)", i, st.Hooks[i].ID, id)
-		}
-		if st.Hooks[i].Registered {
-			t.Errorf("Hooks[%d]: expected Registered=false with no installers wired", i)
-		}
-	}
-}
-
 func TestStatusIntegrationsOrderedByRegistry(t *testing.T) {
 	r := NewRunner(&fakeIngester{}, nil, "")
 	st := r.Status(UpdateStatus{})
