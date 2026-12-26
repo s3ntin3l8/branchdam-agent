@@ -412,6 +412,9 @@ type Status struct {
 	// ServerStorage is the server's ingest-disk free space from the last
 	// drain pass's handshake, shown next to ScratchUsage.
 	ServerStorage ServerStorage `json:"serverStorage"`
+	// FailedEventsCount is how many of this device's events the server
+	// marked permanently FAILED, as of the last successful handshake.
+	FailedEventsCount int64 `json:"failedEventsCount,omitempty"`
 	// DeletedCopies lists local edit copies deleted on this workstation that
 	// the server has not been told about yet (waiting on the operator's
 	// answer to "Also trash on server?", or a send to retry).

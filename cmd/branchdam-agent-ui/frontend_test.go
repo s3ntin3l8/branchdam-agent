@@ -375,7 +375,7 @@ let ingestSpeedRunKey = null;
 	b.WriteString(extractJSConst(t, src, "INGEST_SPEED_WINDOW_MS"))
 	for _, fn := range []string{
 		"escapeHtml", "raw", "cell", "fmtBytes", "fmtDuration", "baseName",
-		"pill", "table", "actionButtonRow",
+		"pill", "table", "actionButtonRow", "failedEventsText",
 		"recordIngestSample", "ingestBusyRows", "cancelIngestButton", "pauseIngestButton",
 		"renderIngest", "ingestTile", "cardDetectionMain", "cardMountSetupText", "renderOverview",
 	} {

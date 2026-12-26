@@ -224,3 +224,20 @@ func TestQueueCountsReaderFailedRowsAndRetry(t *testing.T) {
 		t.Errorf("rows still failed after retrying all: %+v", rows)
 	}
 }
+
+func TestQueueDrainerCopiesFailedEventsCount(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true,"serverVersion":"0.5.0","serverTimeUnix":1,"pendingEventsCount":0,"failedEventsCount":2}`))
+	}))
+	defer srv.Close()
+
+	d := &queueDrainer{client: branchdam.New(srv.URL, "test-key"), store: openTestQueueStore(t), agentID: "agent-01"}
+	summary, err := d.Drain(context.Background())
+	if err != nil {
+		t.Fatalf("Drain: %v", err)
+	}
+	if summary.FailedEventsCount != 2 {
+		t.Errorf("FailedEventsCount = %d, want 2", summary.FailedEventsCount)
+	}
+}

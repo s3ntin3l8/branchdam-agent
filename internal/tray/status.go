@@ -196,8 +196,10 @@ func (r *Runner) Status(selfUpdate UpdateStatus) Status {
 	}
 
 	var lastHandshakeAt time.Time
+	var failedEvents int64
 	if lastDrain != nil {
 		lastHandshakeAt = lastDrain.LastHandshakeAt
+		failedEvents = lastDrain.FailedEventsCount
 	}
 
 	detectedDrives := []ingest.RemovableDrive{}
@@ -219,6 +221,7 @@ func (r *Runner) Status(selfUpdate UpdateStatus) Status {
 		LastRemoval:             r.LastRemoval(),
 		ScratchUsage:            scratchUsage,
 		ServerStorage:           serverStorageOf(lastDrain),
+		FailedEventsCount:       failedEvents,
 		QueueStatus:             qs,
 		EditInbox:               inbox,
 		LastIngest:              last,

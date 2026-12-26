@@ -592,6 +592,10 @@ func (r *Runner) TriggerDrain(ctx context.Context) (summary DrainSummary, ran bo
 	if summary.LastHandshakeAt.IsZero() && r.lastDrain != nil && !r.lastDrain.LastHandshakeAt.IsZero() {
 		summary.LastHandshakeAt = r.lastDrain.LastHandshakeAt
 	}
+	// A failed handshake says nothing about the server's failed events.
+	if !summary.HandshakeOK && r.lastDrain != nil {
+		summary.FailedEventsCount = r.lastDrain.FailedEventsCount
+	}
 	r.lastDrain = &summary
 	r.mu.Unlock()
 	r.noteAccountState(summary.AccountDisabled, summary.HandshakeOK)

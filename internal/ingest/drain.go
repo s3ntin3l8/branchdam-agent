@@ -82,7 +82,10 @@ type DrainStats struct {
 	DeleteAction  string
 	// PendingRemovals is the handshake's pendingRemovalsCount: removals the
 	// server queued for this device.
-	PendingRemovals   int
+	PendingRemovals int
+	// FailedEventsCount is the handshake's failedEventsCount: events from
+	// this device the server marked permanently FAILED.
+	FailedEventsCount int64
 	HandshakeErr      error
 	NodeCreatedSent   int
 	ArchiveCopiesDone int
@@ -203,6 +206,7 @@ func Drain(ctx context.Context, client drainClient, store *queue.Store, agentID 
 		stats.DeleteDefault = hs.DeleteDefault
 		stats.DeleteAction = hs.DeleteAction
 		stats.PendingRemovals = hs.PendingRemovalsCount
+		stats.FailedEventsCount = hs.FailedEventsCount
 	}
 
 	rows, err := store.Pending(ctx)
