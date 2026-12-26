@@ -496,3 +496,19 @@ func TestSidecarRowsAreRecorded(t *testing.T) {
 		t.Errorf("sweep reported %v", got)
 	}
 }
+
+func TestSelectionThroughALinkedEditRoot(t *testing.T) {
+	f := newFixture(t)
+	a := f.ingested("d/A.jpg", "aaaa")
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(f.root, link); err != nil {
+		t.Skip("no symlinks")
+	}
+	f.opts.EditRoot = link
+	for _, sel := range []string{link, filepath.Join(link, "d"), filepath.Join(link, "d", "A.jpg"), a} {
+		plan, err := Plan(context.Background(), f.opts, []string{sel})
+		if err != nil || len(plan.Items) != 1 || len(plan.Kept) != 0 {
+			t.Errorf("%s: plan %+v, err %v", sel, plan, err)
+		}
+	}
+}

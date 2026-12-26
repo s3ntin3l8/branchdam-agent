@@ -235,16 +235,30 @@ func (r *run) expand(ctx context.Context, selection []string, rep *Report) ([]st
 		if err != nil {
 			return nil, fmt.Errorf("release: %s: %w", sel, err)
 		}
-		info, err := os.Lstat(abs)
-		if err != nil {
-			return nil, fmt.Errorf("release: %w", err)
-		}
 		resolved, err := filepath.EvalSymlinks(abs)
 		if err != nil {
 			return nil, fmt.Errorf("release: %w", err)
 		}
+		// Only a path rebuilt from the edit root and a local remainder is
+		// opened. The last element stays as it is, so a link is still seen.
+		rel := "."
+		if resolved != r.root {
+			parent, err := filepath.EvalSymlinks(filepath.Dir(abs))
+			if err != nil {
+				return nil, fmt.Errorf("release: %w", err)
+			}
+			if rel, err = filepath.Rel(r.root, filepath.Join(parent, filepath.Base(abs))); err != nil || !filepath.IsLocal(rel) {
+				rep.keep(abs, "outside the edit folder")
+				continue
+			}
+		}
+		at := filepath.Join(r.root, rel)
+		info, err := os.Lstat(at)
+		if err != nil {
+			return nil, fmt.Errorf("release: %w", err)
+		}
 		// The edit root itself may be a link; anything else selected may not.
-		if info.Mode()&fs.ModeSymlink != 0 && resolved != r.root {
+		if info.Mode()&fs.ModeSymlink != 0 {
 			reason := "a symbolic link"
 			if !within(r.root, resolved) {
 				reason = "a symbolic link that points outside the edit folder"
@@ -252,18 +266,11 @@ func (r *run) expand(ctx context.Context, selection []string, rep *Report) ([]st
 			rep.keep(abs, reason)
 			continue
 		}
-		if !within(r.root, resolved) {
-			rep.keep(abs, "outside the edit folder")
-			continue
-		}
-		if info, err = os.Lstat(resolved); err != nil {
-			return nil, fmt.Errorf("release: %w", err)
-		}
 		if !info.IsDir() {
-			take(resolved, info.Mode())
+			take(at, info.Mode())
 			continue
 		}
-		err = filepath.WalkDir(resolved, func(p string, d fs.DirEntry, err error) error {
+		err = filepath.WalkDir(at, func(p string, d fs.DirEntry, err error) error {
 			if cerr := ctx.Err(); cerr != nil {
 				return cerr
 			}
@@ -274,7 +281,7 @@ func (r *run) expand(ctx context.Context, selection []string, rep *Report) ([]st
 				}
 				return nil
 			}
-			if p != resolved && strings.HasPrefix(d.Name(), ".") {
+			if p != at && strings.HasPrefix(d.Name(), ".") {
 				if d.IsDir() {
 					return fs.SkipDir
 				}
