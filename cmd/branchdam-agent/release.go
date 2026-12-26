@@ -148,6 +148,11 @@ func runRelease(ctx context.Context, in io.Reader, w io.Writer, opts release.Opt
 	done, err := release.Apply(ctx, opts, plan)
 	if done != nil {
 		printKept(w, done)
+		for _, it := range done.Items {
+			if it.Warning != "" {
+				_, _ = fmt.Fprintf(w, "warning %s: %s\n", it.Path, it.Warning)
+			}
+		}
 		_, _ = fmt.Fprintf(w, "released %d files (%d bytes)\n", len(done.Items), done.Bytes)
 		if len(done.Items) > done.FinalCount {
 			_, _ = fmt.Fprintln(w, "files in the system trash still use space until it is emptied")

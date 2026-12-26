@@ -232,6 +232,8 @@ func TestWindowActionBindingsHitTheirRoutes(t *testing.T) {
 		{"trash deleted copies", func(a *App) (string, error) { return a.AnswerDeletedCopies([]string{"r1"}, true) }, http.MethodPost, "/api/actions/deleted-copies-answer", `{"trash":true,"rowIds":["r1"]}`},
 		{"keep deleted copies", func(a *App) (string, error) { return a.AnswerDeletedCopies([]string{"r1"}, false) }, http.MethodPost, "/api/actions/deleted-copies-answer", `{"trash":false,"rowIds":["r1"]}`},
 		{"review deleted copies", func(a *App) (string, error) { return a.ReviewDeletedCopies([]string{"r1"}) }, http.MethodPost, "/api/actions/deleted-copies-answer", `{"trash":false,"review":true,"rowIds":["r1"]}`},
+		{"release plan", func(a *App) (string, error) { return a.ReleasePlan([]string{"/e/d"}) }, http.MethodPost, "/api/actions/release-plan", `{"paths":["/e/d"]}`},
+		{"release apply", func(a *App) (string, error) { return a.ReleaseApply("p1") }, http.MethodPost, "/api/actions/release-apply", `{"planId":"p1"}`},
 		{"retry all", (*App).RetryAllFailed, http.MethodPost, "/api/actions/queue-retry", `{"all":true}`},
 	}
 	for _, tc := range tests {

@@ -28,9 +28,11 @@ left empty are removed, never the edit root or the edit inbox folder.
 ## Why it is never reported as deleted
 
 Before a file goes, its `queue.db` rows are marked `AGENT_REMOVED`, so the local-deletion sweep
-skips them even if the agent stops midway. A released `.xmp` that the sidecar sync had sent is
-recorded in `xmp-released/` beside the config, and the sync keeps sending its values; without that
-a complete snapshot would remove them on the server.
+skips them even if the agent stops midway, and a sweep already running asks for the row's state
+again before it reports. A released `.xmp` the sidecar sync had read is recorded in `xmp-released/`
+beside the config, and the sync keeps sending its values; without that a complete snapshot would
+remove them on the server. When the server skips any item of a snapshot (unknown node or invalid),
+no sidecar in it counts as sent; an unknown node is also sent again on the next pass.
 
 ## Trash
 

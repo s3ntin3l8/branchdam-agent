@@ -306,6 +306,47 @@ func TestKeptWhenChangedAfterTheCheck(t *testing.T) {
 	}
 }
 
+// Size and mtime are each compared: here only the size differs.
+func TestKeptWhenOnlyTheSizeChanged(t *testing.T) {
+	f := newFixture(t)
+	a := f.ingested("A.jpg", "aaaa")
+	f.opts.beforeDelete = func(p string) {
+		info, err := os.Stat(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Truncate(p, 2); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(p, info.ModTime(), info.ModTime()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, done := f.release()
+	f.wantKept(done, a, "changed since it was checked")
+}
+
+// A sidecar that cannot be removed is a warning on the released file, which is
+// not also listed as kept.
+func TestSidecarThatStaysIsAWarning(t *testing.T) {
+	f := newFixture(t)
+	a := f.ingested("A.jpg", "aaaa")
+	xmp := f.write("A.xmp", "e")
+	f.server.nodes["x"] = verified(hashOf(t, "e"))
+	trash := f.opts.Trash
+	f.opts.Trash = func(p string) error {
+		if p == xmp {
+			return os.ErrPermission
+		}
+		return trash(p)
+	}
+	_, done := f.release()
+	if exists(a) || !exists(xmp) || len(done.Kept) != 0 || len(done.Items) != 1 ||
+		!strings.Contains(done.Items[0].Warning, "A.xmp stays") {
+		t.Errorf("done %+v", done)
+	}
+}
+
 func TestKeptWhenChangedSinceThePlan(t *testing.T) {
 	f := newFixture(t)
 	a := f.ingested("A.jpg", "aaaa")

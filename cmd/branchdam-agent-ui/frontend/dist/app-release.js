@@ -54,7 +54,8 @@ function renderReleaseReport(holder, report, done) {
   holder.appendChild(summary);
   holder.appendChild(releaseList(done ? "Released" : "To release", (report.items ?? []).map((it) => {
     const extra = it.sidecars?.length ? ` + ${it.sidecars.length} sidecar` : "";
-    return `${it.path}${extra} — ${fmtBytes(it.size + (it.sidecarBytes ?? 0))}`;
+    const warning = it.warning ? ` (${it.warning})` : "";
+    return `${it.path}${extra} — ${fmtBytes(it.size + (it.sidecarBytes ?? 0))}${warning}`;
   })));
   holder.appendChild(releaseList("Kept", (report.kept ?? []).map((k) => `${k.path} — ${k.reason}`)));
 }
@@ -124,7 +125,11 @@ async function planRelease(paths, statusEl, result) {
         }
         setFieldStatus(rowStatus, "Releasing…");
         const done = await releaseCall(app.ReleaseApply(plan.planId));
-        if (done.report) renderReleaseReport(result, done.report, true);
+        // What the plan already kept stays on the list and in the count.
+        if (done.report) {
+          done.report.kept = [...(plan.report.kept ?? []), ...(done.report.kept ?? [])];
+          renderReleaseReport(result, done.report, true);
+        }
         if (done.err) setFieldStatus(statusEl, done.err, "error");
         else setFieldStatus(statusEl, releaseSummary(done.report, true), "saved");
       },

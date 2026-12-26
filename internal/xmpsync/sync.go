@@ -265,8 +265,16 @@ func (s *Syncer) Sync(ctx context.Context) (Stats, error) {
 			}
 			return stats, fmt.Errorf("xmpsync: post catalog snapshot: %w", err)
 		}
+		// The server does not say which items it skipped, so none counts
+		// as sent. An unknown node is not an acceptance: the mark never
+		// equals a digest, so the next pass sends again.
+		unapplied := "unapplied:" + digest
+		retried := st.Posted == unapplied
 		st.Posted = digest
-		clean := total.SkippedInvalid == 0
+		if total.SkippedUnknownNode > 0 {
+			st.Posted = unapplied
+		}
+		clean := total.SkippedInvalid == 0 && total.SkippedUnknownNode == 0
 		st.Clean = &clean
 		if clean {
 			markSent(st.Entries, covered)
@@ -274,8 +282,8 @@ func (s *Syncer) Sync(ctx context.Context) (Stats, error) {
 		stats.Skipped = total.SkippedUnknownNode + total.SkippedInvalid
 		stats.Removed = total.Removed
 		// The server no longer has a node we named, perhaps a remembered
-		// one: look them all up again next pass.
-		if total.SkippedUnknownNode > 0 {
+		// one: look them all up again next pass, once per snapshot.
+		if total.SkippedUnknownNode > 0 && !retried {
 			st.Entries = recheckAll(st.Entries)
 		}
 		slog.Info("xmp-sync: posted catalog snapshot", "items", len(items), "complete", complete,

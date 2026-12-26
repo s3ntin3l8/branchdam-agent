@@ -46,11 +46,13 @@ func (l Ledger) Sent(rel string, size int64, mtime time.Time) (node string, ok b
 	return e.Node, true
 }
 
-// Keep records what the sidecar at rel says, before the agent removes it. A
-// sidecar the sync sent nothing for needs no record.
+// Keep records what the sidecar at rel says, before the agent removes it.
+// One without values or a node is recorded too, so that an edit root emptied
+// by releases still reads as expected. A sidecar the sync never saw needs no
+// record.
 func (l Ledger) Keep(rel string) error {
 	e, ok := loadState(l.StatePath, l.Key).Entries[rel]
-	if !ok || e.Node == "" || e.Values == (Values{}) {
+	if !ok {
 		return nil
 	}
 	data, err := json.Marshal(released{Key: l.Key, Rel: rel, Node: e.Node, Mtime: e.Mtime, Values: e.Values})
@@ -123,6 +125,9 @@ func addReleased(byNode map[string]found, present []sidecar, records map[string]
 		live[node] = true
 	}
 	for _, r := range records {
+		if r.Node == "" || r.Values == (Values{}) {
+			continue // nothing to send
+		}
 		if prev, ok := byNode[r.Node]; live[r.Node] || (ok && prev.mtime >= r.Mtime) {
 			continue
 		}

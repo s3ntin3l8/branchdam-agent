@@ -74,6 +74,8 @@ type Item struct {
 	// Final is set when there is no system trash for the file: removing it
 	// cannot be undone.
 	Final bool `json:"final,omitempty"`
+	// Warning says what of a released file stayed behind (a sidecar).
+	Warning string `json:"warning,omitempty"`
 
 	hash string
 }
@@ -650,7 +652,7 @@ func Apply(ctx context.Context, opts Options, plan *Report) (*Report, error) {
 			break
 		}
 		done, reason, err := r.releaseOne(ctx, it)
-		if reason != "" {
+		if reason != "" && done.Path == "" {
 			rep.keep(it.Path, reason)
 		}
 		if done.Path != "" {
@@ -667,7 +669,7 @@ func Apply(ctx context.Context, opts Options, plan *Report) (*Report, error) {
 }
 
 // releaseOne removes one planned file and the sidecars no other file needs.
-// done is zero when the file stayed.
+// done is zero when the file stayed, and reason says why.
 func (r *run) releaseOne(ctx context.Context, it Item) (done Item, reason string, err error) {
 	c, reason, err := r.check(ctx, it.Path)
 	if err != nil || reason != "" {
@@ -754,13 +756,13 @@ func (r *run) releaseOne(ctx context.Context, it Item) (done Item, reason string
 	for i, s := range sidecars {
 		if err := r.removeSidecar(s); err != nil {
 			r.undo(ctx, sidecarClaims[i])
-			reason = fmt.Sprintf("released, but its sidecar %s stays: %v", filepath.Base(s.path), err)
+			done.Warning = fmt.Sprintf("its sidecar %s stays: %v", filepath.Base(s.path), err)
 			continue
 		}
 		done.Sidecars = append(done.Sidecars, s.path)
 		done.SidecarBytes += s.info.Size()
 	}
-	return done, reason, nil
+	return done, "", nil
 }
 
 // claims are the queue rows this release marked as the agent's own removal.

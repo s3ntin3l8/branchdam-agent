@@ -735,6 +735,13 @@ func TestRevealHookSurfacesAgentErrField(t *testing.T) {
 	}
 }
 
+func TestPickFilesBeforeStartupErrors(t *testing.T) {
+	a := NewApp() // Startup never called -- a.ctx stays nil
+	if _, err := a.PickFiles("Pick files"); err == nil {
+		t.Fatal("PickFiles succeeded with a nil ctx, want an error")
+	}
+}
+
 func TestPickDirectoryBeforeStartupErrors(t *testing.T) {
 	a := NewApp() // Startup never called -- a.ctx stays nil
 	if _, err := a.PickDirectory("Pick a folder"); err == nil {

@@ -1,6 +1,9 @@
 package queue
 
-import "context"
+import (
+	"context"
+	"fmt"
+)
 
 // RowsForRelease returns every row that may stand for the local file named
 // name with content fullHash: a local_path ending in that name (ASCII case
@@ -23,4 +26,15 @@ func (s *Store) ClaimLocalCopyRemoval(ctx context.Context, nodeUUID string) (cla
 		return false, false, err
 	}
 	return false, state == LocalCopyMoving, nil
+}
+
+// AwaitsDeletionReport reports whether the row's deletion is still to be
+// reported (DELETED or DELETED_HELD). A sender asks after it found the file
+// gone: a release that removed it has claimed the row before that.
+func (s *Store) AwaitsDeletionReport(ctx context.Context, nodeUUID string) (bool, error) {
+	var n int
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM queue_nodes WHERE node_uuid = ? AND `+deletedSQL, nodeUUID).Scan(&n); err != nil {
+		return false, fmt.Errorf("queue: deletion state of %s: %w", nodeUUID, err)
+	}
+	return n > 0, nil
 }

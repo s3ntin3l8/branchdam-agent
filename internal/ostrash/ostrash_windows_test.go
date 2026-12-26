@@ -66,3 +66,12 @@ func findRecycleRecord(t *testing.T, volume, name string) string {
 	t.Fatalf("%s is not in the Recycle Bin on %s (%d records checked)", name, volume, len(records))
 	return ""
 }
+
+func TestAvailable(t *testing.T) {
+	if !Available(filepath.Join(t.TempDir(), "a.jpg")) {
+		t.Error("the temp folder's fixed drive: want true")
+	}
+	if Available(`\\server\share\a.jpg`) {
+		t.Error("a network share: want false")
+	}
+}
