@@ -17,6 +17,9 @@ type state struct {
 	Server string `json:"server,omitempty"`
 	// Posted is the digest of the last snapshot the server accepted.
 	Posted string `json:"posted,omitempty"`
+	// Clean says whether the server took every item of Posted. Nil for a
+	// state written before it was recorded: that snapshot is sent again.
+	Clean *bool `json:"clean,omitempty"`
 	// Entries is keyed on the sidecar's path relative to the root.
 	Entries map[string]entry `json:"entries,omitempty"`
 }
@@ -35,6 +38,9 @@ type entry struct {
 	// Recheck asks for Node to be looked up again although the media file
 	// is unchanged.
 	Recheck bool `json:"recheck,omitempty"`
+	// Sent is set once the server has accepted what this version of the
+	// sidecar says. Release removes a sidecar on the strength of it.
+	Sent bool `json:"sent,omitempty"`
 }
 
 // remembers reports whether Node was found for media as it is now.
@@ -80,11 +86,15 @@ func saveState(path string, st state) error {
 	if err != nil {
 		return err
 	}
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	f, err := os.CreateTemp(dir, filepath.Base(path)+".tmp-*")
+	return writeAtomic(path, data)
+}
+
+// writeAtomic replaces path (0600) through a temp file in its directory.
+func writeAtomic(path string, data []byte) error {
+	f, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".tmp-*")
 	if err != nil {
 		return err
 	}

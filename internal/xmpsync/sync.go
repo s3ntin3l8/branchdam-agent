@@ -123,6 +123,10 @@ func (s *Syncer) Sync(ctx context.Context) (Stats, error) {
 		if len(st.Entries) == 0 {
 			return stats, nil
 		}
+		// Every sidecar ever seen was released: empty is expected.
+		if allReleased(st.Entries, loadReleased(s.StatePath, key)) {
+			return stats, nil
+		}
 		return stats, err
 	}
 	if err != nil {
@@ -134,10 +138,16 @@ func (s *Syncer) Sync(ctx context.Context) (Stats, error) {
 	prior := st
 	if st.Server != s.Server {
 		st.Entries = recheckAll(st.Entries)
+		for rel, e := range st.Entries {
+			e.Sent = false // accepted by the other server
+			st.Entries[rel] = e
+		}
 	}
 
 	next := make(map[string]entry, len(sidecars))
 	byNode := map[string]found{}
+	// covered are the sidecars whose values this pass's snapshot stands for.
+	var covered []string
 	for _, sc := range sidecars {
 		e, had := st.Entries[sc.rel]
 		if !had || e.Size != sc.size || e.Mtime != sc.mtime {
@@ -156,7 +166,7 @@ func (s *Syncer) Sync(ctx context.Context) (Stats, error) {
 				// Keep the old values; the old stamp makes the next
 				// pass read the file again.
 			} else {
-				e.Size, e.Mtime, e.Values = sc.size, sc.mtime, v
+				e.Size, e.Mtime, e.Values, e.Sent = sc.size, sc.mtime, v, false
 			}
 		}
 		if e.Values == (Values{}) {
@@ -172,7 +182,11 @@ func (s *Syncer) Sync(ctx context.Context) (Stats, error) {
 				media = prev
 			}
 		}
+		was := e.Node
 		node, determined := s.resolve(media, &e)
+		if e.Node != was {
+			e.Sent = false
+		}
 		next[sc.rel] = e
 		if !determined {
 			complete = false
@@ -185,11 +199,21 @@ func (s *Syncer) Sync(ctx context.Context) (Stats, error) {
 			}
 			continue
 		}
+		if e.Size == sc.size && e.Mtime == sc.mtime {
+			covered = append(covered, sc.rel)
+		}
 		if prev, ok := byNode[node]; ok && prev.mtime >= e.Mtime {
 			continue
 		}
 		byNode[node] = found{item: item(node, e), mtime: e.Mtime}
 	}
+	// Read after the scan: release writes its record before it removes a
+	// sidecar, so one the scan no longer saw is already recorded.
+	records := loadReleased(s.StatePath, key)
+	if !s.DryRun {
+		retireReleased(s.StatePath, sidecars, records)
+	}
+	addReleased(byNode, sidecars, records)
 	if errors.Is(ctx.Err(), context.Canceled) {
 		return stats, ctx.Err()
 	}
@@ -219,7 +243,8 @@ func (s *Syncer) Sync(ctx context.Context) (Stats, error) {
 	}
 	// With no items there is only something to say when it removes what an
 	// earlier snapshot sent.
-	send := digest != st.Posted && (len(items) > 0 || (complete && st.Posted != ""))
+	unrecorded := st.Posted != "" && st.Clean == nil
+	send := (digest != st.Posted || unrecorded) && (len(items) > 0 || (complete && st.Posted != ""))
 	if send {
 		count(&stats, items)
 	}
@@ -240,16 +265,33 @@ func (s *Syncer) Sync(ctx context.Context) (Stats, error) {
 			}
 			return stats, fmt.Errorf("xmpsync: post catalog snapshot: %w", err)
 		}
+		// The server does not say which items it skipped, so none counts
+		// as sent. An unknown node is not an acceptance: the mark never
+		// equals a digest, so the next pass sends again.
+		unapplied := "unapplied:" + digest
+		retried := st.Posted == unapplied
 		st.Posted = digest
+		if total.SkippedUnknownNode > 0 {
+			st.Posted = unapplied
+		}
+		clean := total.SkippedInvalid == 0 && total.SkippedUnknownNode == 0
+		st.Clean = &clean
+		if clean {
+			markSent(st.Entries, covered)
+		}
 		stats.Skipped = total.SkippedUnknownNode + total.SkippedInvalid
 		stats.Removed = total.Removed
 		// The server no longer has a node we named, perhaps a remembered
-		// one: look them all up again next pass.
-		if total.SkippedUnknownNode > 0 {
+		// one: look them all up again next pass, once per snapshot.
+		if total.SkippedUnknownNode > 0 && !retried {
 			st.Entries = recheckAll(st.Entries)
 		}
 		slog.Info("xmp-sync: posted catalog snapshot", "items", len(items), "complete", complete,
 			"applied", total.Applied, "removed", total.Removed, "unknown", stats.Unknown, "unreadable", stats.Unreadable, "unchecked", stats.Unchecked)
+	}
+	// Nothing new to say: the server already has exactly this.
+	if !send && !s.DryRun && digest == st.Posted && st.Clean != nil && *st.Clean {
+		markSent(st.Entries, covered)
 	}
 	s.save(prior, st)
 	return stats, nil
@@ -268,7 +310,7 @@ func recheckAll(entries map[string]entry) map[string]entry {
 
 // save writes st unless it says what prior already does.
 func (s *Syncer) save(prior, st state) {
-	if prior.Server == st.Server && prior.Posted == st.Posted && maps.Equal(prior.Entries, st.Entries) {
+	if prior.Server == st.Server && prior.Posted == st.Posted && prior.Clean == st.Clean && maps.Equal(prior.Entries, st.Entries) {
 		return
 	}
 	if err := saveState(s.StatePath, st); err != nil {

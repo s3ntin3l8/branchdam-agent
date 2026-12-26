@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -95,4 +96,29 @@ func move(path string) error {
 		return nil
 	}
 	return fmt.Errorf("%w: no free name in the trash for %s", ErrUnavailable, base)
+}
+
+// available reports whether path is on the same filesystem as the home
+// trash, which is all move can use (it renames).
+func available(path string) bool {
+	dir, err := trashDir()
+	if err != nil {
+		return false
+	}
+	file, err := os.Lstat(path)
+	if err != nil {
+		return false
+	}
+	// The trash may not exist yet; its nearest existing folder decides.
+	info, err := os.Stat(dir)
+	for errors.Is(err, os.ErrNotExist) && filepath.Dir(dir) != dir {
+		dir = filepath.Dir(dir)
+		info, err = os.Stat(dir)
+	}
+	if err != nil {
+		return false
+	}
+	a, ok1 := file.Sys().(*syscall.Stat_t)
+	b, ok2 := info.Sys().(*syscall.Stat_t)
+	return ok1 && ok2 && a.Dev == b.Dev
 }

@@ -277,7 +277,7 @@ func Answer(ctx context.Context, client Poster, store *queue.Store, agentID, roo
 
 // send posts one EVENT_NODE_DELETED per item and marks each reported once
 // the server accepts it. Each path is checked again right before it is sent
-// (see dropReturned). A failure keeps that item (and every later one)
+// (see dropReturned), and so is its row's state. A failure keeps that item (and every later one)
 // unreported for the next pass.
 func send(ctx context.Context, client Poster, store *queue.Store, agentID, scope string, items []Item) (int, []Item, error) {
 	sent := 0
@@ -289,6 +289,15 @@ func send(ctx context.Context, client Poster, store *queue.Store, agentID, scope
 		}
 		left = append(left, unknown...)
 		if len(gone) == 0 {
+			continue
+		}
+		// Asked after the path check: a release claims the row before it
+		// removes the file, so one that took it since items was loaded shows.
+		due, err := store.AwaitsDeletionReport(ctx, it.RowID)
+		if err != nil {
+			return sent, append(left, items[i:]...), err
+		}
+		if !due {
 			continue
 		}
 		if _, err := client.PostNodeDeleted(ctx, agentID, branchdam.NodeDeletedPayload{NodeUUID: it.NodeUUID, Scope: scope}); err != nil {

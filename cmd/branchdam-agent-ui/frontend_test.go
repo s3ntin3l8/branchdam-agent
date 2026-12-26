@@ -617,6 +617,23 @@ func TestTrashedOnServerSurfacesPinned(t *testing.T) {
 	}
 }
 
+// TestReleaseBindingsPinned keeps the "Free up space" script on the bound
+// methods: a renamed one would only fail at click time.
+func TestReleaseBindingsPinned(t *testing.T) {
+	src := string(readFrontendJS(t))
+	for _, want := range []string{
+		`app.ReleasePlan(paths)`,
+		`app.ReleaseApply(plan.planId)`,
+		`app.ConfirmAction("Release local copies"`,
+		`app.PickFiles(`,
+		`app.PickDirectory("Release local copies`,
+	} {
+		if !strings.Contains(src, want) {
+			t.Errorf("app-release.js lost %q", want)
+		}
+	}
+}
+
 // nodeScriptCmd writes script to a temp file and returns a node command that
 // runs it. Passing it via `node -e` can exceed Windows' ~32K command-line limit.
 func nodeScriptCmd(t *testing.T, node, script string) *exec.Cmd {

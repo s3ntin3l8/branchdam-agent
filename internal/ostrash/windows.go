@@ -54,3 +54,22 @@ func move(path string) error {
 	}
 	return nil
 }
+
+var procGetDriveType = syscall.NewLazyDLL("kernel32.dll").NewProc("GetDriveTypeW")
+
+// driveFixed is DRIVE_FIXED. Network shares and removable drives have no
+// Recycle Bin, and SHFileOperation then deletes for good without asking.
+const driveFixed = 3
+
+func available(path string) bool {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return false
+	}
+	root, err := syscall.UTF16PtrFromString(filepath.VolumeName(abs) + `\`)
+	if err != nil {
+		return false
+	}
+	t, _, _ := procGetDriveType.Call(uintptr(unsafe.Pointer(root)))
+	return t == driveFixed
+}

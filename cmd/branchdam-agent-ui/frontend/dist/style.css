@@ -822,3 +822,5 @@ details.custom-mappings[open] > summary {
   .action-row > .row-actions { flex-wrap: wrap; justify-content: flex-end; }
   .health-grid { grid-template-columns: minmax(0, 1fr); }
 }
+.release-list li { overflow-wrap: anywhere; }
+.release-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }

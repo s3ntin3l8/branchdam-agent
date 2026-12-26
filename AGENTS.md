@@ -59,7 +59,7 @@ make build-darwin-app# Assembles macOS .app bundle via tools/mkbundle
 
 | Package | Responsibility |
 |---|---|
-| `cmd/branchdam-agent` | Subcommand dispatch (`preflight`, `ingest`, `queue-drain`, `tray`, `update`, `prune`, `resort`, `resolve-hook`, `luminar-sync`, `applephotos-sync`, `init`, `pair`, `mcp`, `version`, `help`; `-read-args` (autostart re-exec) and the hidden `dialog` are not for direct use) |
+| `cmd/branchdam-agent` | Subcommand dispatch (`preflight`, `ingest`, `queue-drain`, `tray`, `update`, `prune`, `release`, `resort`, `resolve-hook`, `luminar-sync`, `applephotos-sync`, `init`, `pair`, `mcp`, `version`, `help`; `-read-args` (autostart re-exec) and the hidden `dialog` are not for direct use) |
 | `cmd/branchdam-agent-ui` | The Wails window process (status, settings, prompts), a client of the tray's loopback API |
 | `internal/branchdam` | REST client for branchDAM `/api/v1/agent/*` contract (`hello`, `handshake`, `events`, `rebase`, `node-status`, `check-content`, `upload` (on its own HTTP client with no total timeout), `telemetry` (posted by the tray's own 15-minute timer via `Runner.TriggerTelemetry`, skipped while paused or config-incomplete), `imports` (`PUT /api/v1/agent/imports/{runId}`, posted asynchronously by the tray's per-run reporter, which latches off for that run on 404/405), `removals` (`GET /api/v1/agent/removals` and `POST /api/v1/agent/removals/ack`), `resolve-snapshot`, `catalog-snapshot`) |
 | `internal/ingest` | DualWrite (streaming multi-writer), cache-defeating Verify, EXIF/SRT metadata extraction, naming engine, and the manual re-sort of local edit copies to the server's current paths (`resort.go`: read-only plan by BLAKE3 + `check-content`, then a never-overwrite, never-copy apply confined to `localEditRoot`) |
@@ -78,6 +78,7 @@ make build-darwin-app# Assembles macOS .app bundle via tools/mkbundle
 | `internal/config` | YAML config loader with environment expansion and surgical `yaml.Node` atomic patcher |
 | `internal/exiftool` | Pooled `exiftool -stay_open` subprocess manager (`Pool`), shared by `internal/ingest`'s EXIF extraction and `internal/phash`'s RAW preview fallback |
 | `internal/prune` | **Deletes local files**: removes offline-ingested files' `localEditRoot` copies once the server confirms them verified (invariant 8); behind `prune` and the tray |
+| `internal/release` | **Deletes or trashes local files**: the operator-chosen release of local edit copies the server holds (`release`, the window's "Free up space"); marks `queue.db` rows before removing, and records released sidecars so `internal/xmpsync` keeps sending their values -- see `docs/release-local-copies.md` |
 | `internal/localdelete` | Local edit copy deletions in both directions: reports copies the user deleted (`EVENT_NODE_DELETED`), and **trashes or deletes local files** the server asked to remove (`RemoveTrashed`, falling back to a permanent delete when the OS trash fails) |
 | `internal/ostrash` | **Trashes local files**: moves a file to the Windows Recycle Bin, macOS Trash or freedesktop Trash; used by `localdelete` |
 | `internal/eject` | Safe eject of removable media and the mount-point check that auto-eject relies on |

@@ -362,3 +362,25 @@ func TestAnswerSendsOnlyTheListedRows(t *testing.T) {
 		t.Fatalf("pending = %+v, want b still awaiting", pend)
 	}
 }
+
+// An item loaded before a release claimed its row is not reported.
+func TestSendSkipsARowClaimedSinceItWasLoaded(t *testing.T) {
+	f := newFixture(t, "a.jpg", "b.jpg")
+	f.del(t, "a.jpg")
+	ctx := context.Background()
+	p := &fakePoster{}
+	if _, err := Sweep(ctx, p, f.store, "agent", f.root, branchdam.DeleteDefaultAsk); err != nil {
+		t.Fatal(err)
+	}
+	items, err := Pending(ctx, f.store)
+	if err != nil || len(items) != 1 {
+		t.Fatalf("Pending = %v, %v", items, err)
+	}
+	if ok, _, err := f.store.ClaimLocalCopyRemoval(ctx, items[0].RowID); err != nil || !ok {
+		t.Fatalf("claim = %v, %v", ok, err)
+	}
+	n, left, err := send(ctx, p, f.store, "agent", branchdam.DeleteScopeEverywhere, items)
+	if err != nil || n != 0 || len(left) != 0 || len(p.sent) != 0 {
+		t.Fatalf("send = %d, %v, %v, sent %+v; want nothing", n, left, err, p.sent)
+	}
+}

@@ -305,6 +305,8 @@ func TestAPIRoutesRejectCrossSiteEvenWithValidToken(t *testing.T) {
 // spyActions is a fake ActionRunner recording the last call made to each
 // method, and returning configurable canned results.
 type spyActions struct {
+	releasePaths  []string
+	releaseID     string
 	inboxErr      error
 	ingestSummary IngestSummary
 	drainSummary  DrainSummary
