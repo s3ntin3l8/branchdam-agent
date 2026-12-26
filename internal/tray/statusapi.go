@@ -19,6 +19,7 @@ import (
 
 	"github.com/s3ntin3l8/branchdam-agent/internal/branchdam"
 	"github.com/s3ntin3l8/branchdam-agent/internal/ingest"
+	"github.com/s3ntin3l8/branchdam-agent/internal/release"
 )
 
 // ActionRunner is the subset of *Runner the status server's mutating
@@ -65,6 +66,8 @@ type ActionRunner interface {
 	RetryFailedQueueRows(ctx context.Context, nodeUUID string) (QueueRetryCounts, error)
 	AnswerDeletedCopies(ctx context.Context, rowIDs []string, answer LocalDeleteAnswer) (int, error)
 	OpenInboxPage() error
+	PlanRelease(ctx context.Context, paths []string) (string, *release.Report, error)
+	ApplyRelease(ctx context.Context, planID string) (*release.Report, error)
 }
 
 // UpdateChecker is the one-method subset of the self-update subsystem the
@@ -289,6 +292,8 @@ func (s *StatusServer) registerAPIRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/actions/deleted-copies-answer", s.withAPIAuth(s.handleActionDeletedCopiesAnswer))
 	mux.HandleFunc("POST /api/actions/rollback-update", s.withAPIAuth(s.handleActionRollbackUpdate))
 	mux.HandleFunc("POST /api/actions/open-inbox", s.withAPIAuth(s.handleActionOpenInbox))
+	mux.HandleFunc("POST /api/actions/release-plan", s.withAPIAuth(s.handleActionReleasePlan))
+	mux.HandleFunc("POST /api/actions/release-apply", s.withAPIAuth(s.handleActionReleaseApply))
 }
 
 func (s *StatusServer) writeJSON(w http.ResponseWriter, status int, v any) {

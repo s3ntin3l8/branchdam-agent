@@ -953,6 +953,8 @@ func runTrayCmd(args []string) int {
 		return trayPickDirectoryFrom(ctx, dialog, title, start)
 	}}, trayResortPrompt(dialog), revealFile)
 
+	runner.SetReleaser(&trayReleaser{settings: settings, store: queueStore})
+
 	runner.SetDetectorInterval(time.Duration(cfg.Ingest.PollIntervalSecs) * time.Second)
 	runner.SetDetectorSettle(time.Duration(cfg.Ingest.EffectiveSettleSecs()) * time.Second)
 	runner.SetDetectorRequireDCIM(cfg.Ingest.RequireDCIM)

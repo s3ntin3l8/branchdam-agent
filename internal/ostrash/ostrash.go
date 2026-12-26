@@ -12,3 +12,7 @@ var ErrUnavailable = errors.New("ostrash: OS trash unavailable")
 
 // Move sends the file at path to the OS trash.
 func Move(path string) error { return move(path) }
+
+// Available reports whether Move can be expected to put the file at path in
+// the trash. When it is false, the only way to remove the file is for good.
+func Available(path string) bool { return available(path) }

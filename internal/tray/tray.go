@@ -709,6 +709,7 @@ type Runner struct {
 	pruner        Pruner
 	localDelete   localDeleteState
 	resort        resortState
+	release       releaseState
 	lastDrain     *DrainSummary
 	lastPrune     *PruneSummary
 	inFlightDrain bool
@@ -1137,6 +1138,7 @@ func (r *Runner) CancelIngest() bool {
 	// A re-sort plan holds the gate while it hashes; stopping it is the same
 	// "stop what is running" request.
 	planStopped := r.cancelResortPlan()
+	planStopped = r.cancelRelease() || planStopped
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.ingestStop == nil {

@@ -27,6 +27,7 @@ type fakeServer struct {
 	url    string
 	// skipUnknown is answered as SkippedUnknownNode.
 	skipUnknown int
+	skipInvalid int
 }
 
 func newFakeServer(t *testing.T) *fakeServer {
@@ -45,7 +46,7 @@ func newFakeServer(t *testing.T) *fakeServer {
 			t.Error(err)
 		}
 		f.posts = append(f.posts, s)
-		_ = json.NewEncoder(w).Encode(branchdam.CatalogSnapshotResponse{Applied: len(s.Items), SkippedUnknownNode: f.skipUnknown})
+		_ = json.NewEncoder(w).Encode(branchdam.CatalogSnapshotResponse{Applied: len(s.Items), SkippedUnknownNode: f.skipUnknown, SkippedInvalid: f.skipInvalid})
 	}))
 	t.Cleanup(srv.Close)
 	f.url = srv.URL

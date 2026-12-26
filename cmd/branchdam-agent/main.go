@@ -5,7 +5,8 @@
 // reconnect), `prune` (branchdam#230-adjacent -- deletes an offline-ingested
 // file's LocalEditRoot mirror once the server confirms the Tier-3 copy is
 // live and hash-verified; see internal/config.PruneConfig's doc comment for
-// scope), `tray` (M1's tray shell, issue #3 -- a thin driver over
+// scope), `release` (the same kind of removal for a chosen folder or files;
+// internal/release), `tray` (M1's tray shell, issue #3 -- a thin driver over
 // the same internal/ingest.Engine `ingest` uses; see internal/tray's doc
 // comment), and `update` (the headless equivalent of the tray's
 // "Install and restart" menu item, for hosts that never run a tray; see
@@ -124,6 +125,8 @@ func run(args []string) int {
 		return runQueueDrainCmd(args[1:])
 	case "prune":
 		return runPruneCmd(args[1:])
+	case "release":
+		return runReleaseCmd(args[1:])
 	case "resort":
 		return runResortCmd(args[1:])
 	case "resolve-hook":
@@ -169,6 +172,7 @@ func usage() {
 	fmt.Fprintln(os.Stderr, "  queue-drain   drain queue.db on reconnect: submit queued events, copy archive bytes, rebase to Tier-3")
 	fmt.Fprintln(os.Stderr, "  prune         delete offline-ingested files' LocalEditRoot mirror once the server confirms them verified (-dry-run to preview)")
 	fmt.Fprintln(os.Stderr, "  resort        re-sort local edit copies to the server's current paths: -root <dir> plans, -apply <plan.json> moves")
+	fmt.Fprintln(os.Stderr, "  release       free space: remove local edit copies the server holds: [-dry-run] [-yes] <folder or file>...")
 	fmt.Fprintln(os.Stderr, "  resolve-hook  detect or install DaVinci Resolve's render hook into its Scripts/Utility folder (-install; -dir to override autodetection)")
 	fmt.Fprintln(os.Stderr, "  tray          run the tray-resident shell (windows/darwin only) over the same ingest core")
 	fmt.Fprintln(os.Stderr, "  update        check for (and optionally apply) a newer release (-check, -yes; requires selfUpdate.enabled)")

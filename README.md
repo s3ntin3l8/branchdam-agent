@@ -403,6 +403,18 @@ offline queue (on by default) and the same `ingest.localEditRoot` used by `-offl
 `queue-drain` above. Only files ingested via `ingest -offline` are ever candidates; a plain
 online `ingest` run has nothing for this to check against.
 
+### Release local copies
+
+```sh
+# Show what would go from a folder and what stays; then release it (asks first).
+go run ./cmd/branchdam-agent release -config config.yaml -dry-run /path/to/localEditRoot/2025
+go run ./cmd/branchdam-agent release -config config.yaml /path/to/localEditRoot/2025
+```
+
+Removes local copies the server holds, without telling the server anything was deleted. The
+window has the same under **Free up space**. See
+[`docs/release-local-copies.md`](docs/release-local-copies.md).
+
 ### Edit inbox folder
 
 Set `ingest.editInboxFolder` (Settings window -> Storage -> **Edit inbox folder**) to the folder your
