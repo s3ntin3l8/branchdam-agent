@@ -272,9 +272,10 @@ decoded for contract fidelity only; the agent does not act on it. `/api/status` 
 `/status.json` carry `updateRequired` (string, omitted when empty): "Update required: server needs
 vX" while this build is older than the `minClientVersion` of the last handshake (a `dev` build
 never is). The tray's status line and tooltip and the window's Server card show it, it is logged
-once per run, and nothing is held back. The handshake's `capabilities` gate two requests: without
-`tusUpload` files go as single-request uploads, and without `catalogSnapshot` no snapshot is sent.
-An empty list (an older server) gates nothing, and the agent asks as before. `/api/status` and `/status.json`
+once per run, and nothing is held back. The handshake's `capabilities` gate four requests: without
+`tusUpload` files go as single-request uploads, without `catalogSnapshot` no snapshot is sent,
+without `checkContent` the content check is not asked, and without `imports` no import progress is
+reported. An empty list (an older server) gates nothing, and the agent asks as before. `/api/status` and `/status.json`
 also carry `deletedCopies` (array, omitted when empty; each `rowId`, `nodeUuid`, `fileName`, `localPath`):
 local edit copies deleted on this workstation that the server has not been told about, waiting on
 the "Also trash on server?" answer or a retry, and `deletedCopiesReview` (true while the server

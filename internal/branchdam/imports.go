@@ -2,10 +2,15 @@ package branchdam
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"time"
 )
+
+// ErrImportsUnsupported is ReportImport's answer, with no request sent, when
+// the server's capability list omits imports.
+var ErrImportsUnsupported = errors.New("branchdam: server does not support import progress reports")
 
 // ImportState is the lifecycle state of an import run reported via
 // PUT /api/v1/agent/imports/{runId}.
@@ -45,10 +50,14 @@ type ImportSnapshot struct {
 
 // ReportImport sends an idempotent import progress snapshot to
 // PUT /api/v1/agent/imports/{runId}. Success is 204 (or any 2xx); an older
-// server answers 404 or 405, returned as *HTTPError.
+// server answers 404 or 405, returned as *HTTPError. A server whose capability
+// list omits imports is not asked: the error wraps ErrImportsUnsupported.
 func (c *Client) ReportImport(ctx context.Context, runID string, snap ImportSnapshot) error {
 	if !isValidImportRunID(runID) {
 		return fmt.Errorf("branchdam: invalid import runId %q", runID)
+	}
+	if c.lacksCapability(CapabilityImports) {
+		return fmt.Errorf("%w: not among the server's capabilities", ErrImportsUnsupported)
 	}
 	snap.Source = truncateRunes(snap.Source, maxImportPathLen)
 	snap.CurrentFile = truncateRunes(snap.CurrentFile, maxImportPathLen)

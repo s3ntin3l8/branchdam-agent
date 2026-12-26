@@ -9,6 +9,7 @@ const (
 	CapabilityTusUpload       = "tusUpload"
 	CapabilityCatalogSnapshot = "catalogSnapshot"
 	CapabilityCheckContent    = "checkContent"
+	CapabilityImports         = "imports"
 )
 
 // negotiation is what the last successful handshake said about the server.
