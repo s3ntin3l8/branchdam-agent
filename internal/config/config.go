@@ -350,6 +350,9 @@ type IntegrationsConfig struct {
 	// node index: both ends of an edge resolve by BLAKE3 through
 	// check-content, so even a dry run contacts the server.
 	ApplePhotos CatalogSyncConfig `yaml:"applephotos"`
+	// XMP configures sending ratings and flags from the .xmp sidecars under
+	// ingest.localEditRoot (internal/xmpsync). On by default.
+	XMP XMPSyncConfig `yaml:"xmp"`
 	// Resolve carries DaVinci Resolve render-hook installer state only --
 	// unlike Luminar, the render hook (hooks/resolve/) is a Python script
 	// running inside Resolve's own interpreter with no config read and no
@@ -419,6 +422,44 @@ type CatalogSyncConfig struct {
 	// DefaultIntegrationTimeoutSecs when <= 0 -- matching luminar-sync's
 	// own -timeout flag default.
 	TimeoutSecs int `yaml:"timeoutSecs"`
+}
+
+// XMPSyncConfig is CatalogSyncConfig without a catalog path: the sidecars
+// are always read from ingest.localEditRoot. Unlike the catalog readers it
+// is on, and not a dry run, by default.
+type XMPSyncConfig struct {
+	Enabled bool `yaml:"enabled"`
+	DryRun  bool `yaml:"dryRun"`
+	// SyncIntervalMinutes: 0 means DefaultXMPSyncIntervalMinutes, negative
+	// means manual only.
+	SyncIntervalMinutes int `yaml:"syncIntervalMinutes"`
+	// TimeoutSecs bounds one pass; <= 0 means DefaultXMPTimeoutSecs.
+	TimeoutSecs int `yaml:"timeoutSecs"`
+}
+
+// The XMP sidecar sync polls often: an unchanged pass reads no sidecar and asks
+// the server only about files it has no node for. Its first pass reads and
+// looks up everything, so it gets a long timeout.
+const (
+	DefaultXMPSyncIntervalMinutes = 5
+	DefaultXMPTimeoutSecs         = 300
+)
+
+// SyncIntervalMinutesOrDefault returns x.SyncIntervalMinutes, or the default
+// when zero.
+func (x XMPSyncConfig) SyncIntervalMinutesOrDefault() int {
+	if x.SyncIntervalMinutes == 0 {
+		return DefaultXMPSyncIntervalMinutes
+	}
+	return x.SyncIntervalMinutes
+}
+
+// TimeoutSecsOrDefault returns x.TimeoutSecs, or the default when <= 0.
+func (x XMPSyncConfig) TimeoutSecsOrDefault() int {
+	if x.TimeoutSecs <= 0 {
+		return DefaultXMPTimeoutSecs
+	}
+	return x.TimeoutSecs
 }
 
 // ResolveHookConfig configures the DaVinci Resolve render-hook installer
@@ -742,6 +783,7 @@ func defaultConfig() Config {
 			Luminar:     CatalogSyncConfig{DryRun: true},
 			ApplePhotos: CatalogSyncConfig{DryRun: true},
 			ResolveDB:   ResolveDBConfig{DryRun: true},
+			XMP:         XMPSyncConfig{Enabled: true},
 		},
 		// ConfirmDestructive ON by default (issue #108 / E3 #S2-14): a
 		// destructive click -- "Prune now" against the wrong mount, a
@@ -1075,6 +1117,9 @@ func (c Config) Validate() []Problem {
 	}
 	problems = append(problems, checkCatalogSync("integrations.luminar", c.Integrations.Luminar)...)
 	problems = append(problems, checkCatalogSync("integrations.applephotos", c.Integrations.ApplePhotos)...)
+	if c.Integrations.XMP.TimeoutSecs < 0 {
+		problems = append(problems, Problem{Field: "integrations.xmp.timeoutSecs", Message: "must not be negative"})
+	}
 	// When lrcat (#47) lands, its CatalogSyncConfig goes through this
 	// SAME checkCatalogSync call (one per integration, field-prefixed by
 	// its own key) -- not a hand-copied check.

@@ -1243,6 +1243,8 @@ function renderAdvancedField(f, sv) {
 function renderIntegrationBlock(iv) {
   const isResolve = iv.ID === "resolvedb";
   const isApplePhotos = iv.ID === "applephotos";
+  // "xmp" reads the sidecars under the local edit folder, so it has no path.
+  const isXMP = iv.ID === "xmp";
   const block = document.createElement("div");
   block.className = "integration-block";
 
@@ -1293,7 +1295,9 @@ function renderIntegrationBlock(iv) {
         key: `integrations.${iv.ID}.enabled`,
         label: "Enabled",
         get: () => iv.Enabled,
-        note: "Syncs this app's edits into branchDAM on the schedule below.",
+        note: isXMP
+          ? "Sends the ratings, flags and colour labels in .xmp sidecars under the local edit folder to branchDAM. Sidecars are only read."
+          : "Syncs this app's edits into branchDAM on the schedule below.",
         // Fires after renderCheckboxField's own revert-on-failure, so a
         // rejected save leaves `detail` matching the reverted checkbox
         // state, never the optimistic click.
@@ -1310,7 +1314,9 @@ function renderIntegrationBlock(iv) {
         key: `integrations.${iv.ID}.dryRun`,
         label: "Dry run (log only)",
         get: () => iv.DryRun,
-        note: isApplePhotos
+        note: isXMP
+          ? "On: only logs what would be sent. Still asks branchDAM which files it already has, but writes nothing. Turn off once the log looks right."
+          : isApplePhotos
           ? "On: only logs which links would be made. Still asks branchDAM which files it already has, but writes nothing. Turn off once the log looks right."
           : "On: only logs what would be sent, and contacts branchDAM for nothing. Turn off once the log looks right.",
       },
@@ -1384,7 +1390,7 @@ function renderIntegrationBlock(iv) {
   }
   pathInput.addEventListener("change", commit);
   pathRow.appendChild(pathStatus);
-  detail.appendChild(
+  if (!isXMP) detail.appendChild(
     withNote(
       pathRow,
       isResolve
@@ -1427,7 +1433,14 @@ function renderIntegrationBlock(iv) {
   detail.appendChild(
     renderSelectField(
       "Sync every",
-      isApplePhotos
+      isXMP
+        ? [
+            ["5", "5 minutes (default)"],
+            ["15", "15 minutes"],
+            ["60", "60 minutes"],
+            ["-1", "Never (manual only)"],
+          ]
+        : isApplePhotos
         ? [
             ["60", "60 minutes"],
             ["1440", "Once a day (default)"],
@@ -1438,7 +1451,7 @@ function renderIntegrationBlock(iv) {
             ["60", "60 minutes (default)"],
             ["-1", "Never (manual only)"],
           ],
-      iv.SyncIntervalMinutes || (isApplePhotos ? 1440 : 60),
+      iv.SyncIntervalMinutes || (isXMP ? 5 : isApplePhotos ? 1440 : 60),
       (val, status) => saveSetting(`integrations.${iv.ID}.syncIntervalMinutes`, Number(val), status),
       "How often this integration syncs on its own. \u201cSync now\u201d below always works regardless of this setting.",
     ),
@@ -1453,7 +1466,9 @@ function renderIntegrationBlock(iv) {
   detail.appendChild(
     renderSelectField(
       "Sync timeout",
-      isApplePhotos
+      isXMP
+        ? [["60", "1 minute"], ["300", "5 minutes (default)"], ["600", "10 minutes"]]
+        : isApplePhotos
         ? [
             ["600", "10 minutes"],
             ["1800", "30 minutes (default)"],
@@ -1466,7 +1481,7 @@ function renderIntegrationBlock(iv) {
             ["300", "5 minutes"],
             ["600", "10 minutes"],
           ],
-      iv.TimeoutSecs || (isApplePhotos ? 1800 : 30),
+      iv.TimeoutSecs || (isXMP ? 300 : isApplePhotos ? 1800 : 30),
       (val, status) => saveSetting(`integrations.${iv.ID}.timeoutSecs`, Number(val), status),
       "How long one sync pass is allowed to run before it's given up on.",
     ),

@@ -7,8 +7,11 @@ import (
 	"net/http"
 )
 
-// CatalogAppLuminarNeo is the one catalog.app value the server's allow-list holds.
-const CatalogAppLuminarNeo = "luminar-neo"
+// The catalog.app values the agent sends; the server has an allow-list.
+const (
+	CatalogAppLuminarNeo = "luminar-neo"
+	CatalogAppXMPSidecar = "xmp-sidecar"
+)
 
 // CatalogRef names one desktop photo catalog: the app and a stable key
 // (a hash of the catalog path), 1 to 128 printable characters.

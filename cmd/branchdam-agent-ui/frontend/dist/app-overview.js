@@ -511,7 +511,11 @@ function renderOverview(status, settings) {
     }),
   );
 
-  const integrations = settings.Integrations ?? [];
+  // XMP sidecar sync is on by default and needs no setup: it is left out of
+  // the blocker check, but being enabled marks this step done and shapes the
+  // copy shown when no other integration is on.
+  const integrations = (settings.Integrations ?? []).filter((iv) => iv.ID !== "xmp");
+  const xmpOn = (settings.Integrations ?? []).some((iv) => iv.ID === "xmp" && iv.Enabled);
   const enabled = integrations.filter((iv) => iv.Enabled);
   const issuesByIv = enabled.map((iv) => [iv, integrationIssues(iv, settings)]).filter(([, issues]) => issues.length);
   const integrationsDetail = document.createElement("div");
@@ -526,7 +530,9 @@ function renderOverview(status, settings) {
   } else {
     integrationsDetail.textContent = enabled.length
       ? "Enabled integrations look ready."
-      : "No app integrations enabled — turn one on if you edit in Luminar Neo, DaVinci Resolve or Apple Photos.";
+      : xmpOn
+        ? "XMP sidecar sync is on and needs no setup. Turn on another integration if you edit in Luminar Neo, DaVinci Resolve or Apple Photos."
+        : "No app integrations enabled — turn one on if you use XMP sidecars, Luminar Neo, DaVinci Resolve or Apple Photos.";
   }
   setupEl.appendChild(
     setupStep({
@@ -539,7 +545,7 @@ function renderOverview(status, settings) {
       // still skippable rather than finished). "optional": nothing is
       // enabled at all, which is a legitimate, unfinished-but-fine state
       // this app never requires an operator to leave "done".
-      state: issuesByIv.length ? "needed" : enabled.length ? "done" : "optional",
+      state: issuesByIv.length ? "needed" : enabled.length || xmpOn ? "done" : "optional",
       detailNode: integrationsDetail,
       panel: "panel-integrations",
       jumpLabel: "Go to Integrations",

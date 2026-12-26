@@ -639,6 +639,7 @@ func runTrayCmd(args []string) int {
 	if err != nil {
 		return fail("resolve config path: %v", err)
 	}
+	xmpConfigPath = resolvedPath
 
 	// First-run: if no config file exists, write a starter config so
 	// the tray can start and the user can configure via Settings.

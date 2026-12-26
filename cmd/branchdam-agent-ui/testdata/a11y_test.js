@@ -145,7 +145,7 @@ const settings = {
     { ID: 1, Name: "archive", Tier: "TIER3_MASTER_ARCHIVE", RootPath: "/storage" },
     { ID: 2, Name: "staging", Tier: "TIER0_LOCAL_STAGING", RootPath: "/staging" },
   ],
-  Integrations: ["luminar", "resolvedb", "applephotos"].map((ID) => ({ ID, Title: ID, Enabled: true })),
+  Integrations: ["luminar", "resolvedb", "applephotos", "xmp"].map((ID) => ({ ID, Title: ID, Enabled: true })),
 };
 
 const status = {

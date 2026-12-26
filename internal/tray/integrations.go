@@ -19,6 +19,8 @@ const (
 	IntegrationResolveDB IntegrationID = "resolvedb"
 	// IntegrationApplePhotos is the Apple Photos library reader (macOS).
 	IntegrationApplePhotos IntegrationID = "applephotos"
+	// IntegrationXMP sends ratings and flags from .xmp sidecars.
+	IntegrationXMP IntegrationID = "xmp"
 	// Future entry: IntegrationLrcat ("lrcat", issue #47).
 )
 
@@ -56,6 +58,7 @@ func Integrations() []IntegrationDescriptor {
 		{ID: IntegrationLuminar, Title: "Luminar Neo"},
 		{ID: IntegrationResolveDB, Title: "DaVinci Resolve"},
 		{ID: IntegrationApplePhotos, Title: "Apple Photos"},
+		{ID: IntegrationXMP, Title: "XMP sidecars"},
 	}
 }
 
@@ -85,7 +88,10 @@ type SyncSummary struct {
 	AnnotationsEdited     int // ... edited: adjusted, cropped or cannot tell
 	AnnotationsUnresolved int // annotated catalog items the server doesn't know (no resolved node UUID)
 	AnnotationsSkipped    int // annotated items skipped server-side (unknown node or invalid)
-	Err                   error
+	AnnotationsUnchecked  int // annotated items whose node could not be looked up this pass
+	// AnnotationsOnly marks a sync that never emits links.
+	AnnotationsOnly bool
+	Err             error
 }
 
 // MarshalJSON renders Err as a string -- see

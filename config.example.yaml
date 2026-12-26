@@ -234,6 +234,15 @@ selfUpdate:
 # panel. luminar-sync also reads its catalogPath and nodeIndexPath as flag
 # defaults (explicit flags still win; dryRun is not one of them).
 integrations:
+  # Ratings, flags, colour labels and edit state from the .xmp sidecars under
+  # ingest.localEditRoot (e.g. written by LightCraft). On by default; the
+  # sidecars are only read.
+  xmp:
+    enabled: true
+    dryRun: false
+    syncIntervalMinutes: 0 # 0 = every 5 minutes, negative = manual only
+    timeoutSecs: 0 # 0 = 300
+
   # DEPRECATED -- optional, no longer needed; files resolve via the import
   # queue and content hash. Still read as a silent fallback if set: a JSON
   # file mapping absolute workstation file paths to nodeUuids, matched

@@ -2,8 +2,6 @@ package luminar
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -20,9 +18,7 @@ var maxSnapshotItems = branchdam.MaxCatalogSnapshotItems
 // SnapshotPoster is the part of *branchdam.Client a catalog snapshot needs.
 // Syncer posts snapshots only when its Client also implements it, so a test
 // fake that only attaches edges keeps working.
-type SnapshotPoster interface {
-	PostCatalogSnapshot(ctx context.Context, snapshot branchdam.CatalogSnapshot) (*branchdam.CatalogSnapshotResponse, error)
-}
+type SnapshotPoster = branchdam.CatalogSnapshotPoster
 
 // CatalogKey is the stable catalog.key for a catalog file: the first 32 hex
 // characters of the SHA-256 of its absolute, cleaned path. It identifies the
@@ -33,8 +29,7 @@ func CatalogKey(catalogPath string) string {
 	if abs, err := filepath.Abs(p); err == nil {
 		p = abs
 	}
-	sum := sha256.Sum256([]byte(filepath.ToSlash(filepath.Clean(p))))
-	return hex.EncodeToString(sum[:16])
+	return branchdam.CatalogKeyFor(filepath.ToSlash(filepath.Clean(p)))
 }
 
 // snapshotPostTimeout bounds reading the annotations, and each snapshot post.
@@ -193,11 +188,8 @@ func (s *Syncer) syncSnapshot(ctx context.Context, poster SnapshotPoster, stats 
 		s.logger().Warn("luminar-sync: pass timeout reached while resolving catalog images; sending a partial snapshot, the rest resumes on the next pass",
 			"resolved", stats.SnapshotResolved, "unresolved", stats.SnapshotUnresolved)
 	}
-	// The server caps one request; a catalog over the cap goes as
-	// incomplete batches, since a complete snapshot must be one request.
-	chunked := len(items) > maxSnapshotItems
-	if chunked {
-		complete = false
+	chunks, complete := branchdam.ChunkCatalogSnapshot(items, maxSnapshotItems, complete)
+	if len(chunks) > 1 {
 		s.logger().Info("luminar-sync: catalog snapshot exceeds the per-request cap; sending incomplete batches, removals are skipped for this catalog",
 			"items", len(items), "cap", maxSnapshotItems)
 	}
@@ -218,40 +210,26 @@ func (s *Syncer) syncSnapshot(ctx context.Context, poster SnapshotPoster, stats 
 		return nil
 	}
 
-	chunks := [][]branchdam.CatalogSnapshotItem{items}
-	if chunked {
-		chunks = chunks[:0]
-		for rest := items; len(rest) > 0; {
-			n := min(len(rest), maxSnapshotItems)
-			chunks = append(chunks, rest[:n])
-			rest = rest[n:]
-		}
-	}
-	for _, chunk := range chunks {
-		// The pass deadline may expire before or during any chunk.
-		postCtx, cancelPost := branchdam.DetachDeadline(ctx, snapshotPostTimeout)
-		resp, err := poster.PostCatalogSnapshot(postCtx, branchdam.CatalogSnapshot{Catalog: ref, Complete: complete, Items: chunk})
-		cancelPost()
-		if err != nil {
-			switch {
-			case errors.Is(err, branchdam.ErrCatalogSnapshotUnsupported):
-				// An older server: not an error of this pass.
-				s.logger().Info("luminar-sync: server does not support catalog snapshots yet; skipped")
-				return nil
-			case errors.Is(err, branchdam.ErrCatalogSnapshotInvalid):
-				s.logger().Error("luminar-sync: server refused the catalog snapshot as malformed (400); the server may not support this catalog.app", "err", err)
-			case errors.Is(err, branchdam.ErrCatalogSnapshotTooLarge):
-				s.logger().Error("luminar-sync: server refused the catalog snapshot as too large (413); nothing changed", "items", len(chunk), "err", err)
-			default:
-				s.logger().Error("luminar-sync: catalog snapshot failed", "err", err)
-			}
-			stats.Errors++
+	total, failedItems, err := branchdam.PostCatalogChunks(ctx, poster, ref, chunks, complete, snapshotPostTimeout)
+	stats.SnapshotApplied += total.Applied
+	stats.SnapshotSkippedUnknownNode += total.SkippedUnknownNode
+	stats.SnapshotSkippedInvalid += total.SkippedInvalid
+	stats.SnapshotRemoved += total.Removed
+	if err != nil {
+		switch {
+		case errors.Is(err, branchdam.ErrCatalogSnapshotUnsupported):
+			// An older server: not an error of this pass.
+			s.logger().Info("luminar-sync: server does not support catalog snapshots yet; skipped")
 			return nil
+		case errors.Is(err, branchdam.ErrCatalogSnapshotInvalid):
+			s.logger().Error("luminar-sync: server refused the catalog snapshot as malformed (400); the server may not support this catalog.app", "err", err)
+		case errors.Is(err, branchdam.ErrCatalogSnapshotTooLarge):
+			s.logger().Error("luminar-sync: server refused the catalog snapshot as too large (413); nothing changed", "items", failedItems, "err", err)
+		default:
+			s.logger().Error("luminar-sync: catalog snapshot failed", "err", err)
 		}
-		stats.SnapshotApplied += resp.Applied
-		stats.SnapshotSkippedUnknownNode += resp.SkippedUnknownNode
-		stats.SnapshotSkippedInvalid += resp.SkippedInvalid
-		stats.SnapshotRemoved += resp.Removed
+		stats.Errors++
+		return nil
 	}
 	s.logger().Info("luminar-sync: posted catalog snapshot",
 		"complete", complete, "items", len(items), "applied", stats.SnapshotApplied,

@@ -1082,10 +1082,14 @@ function formatSyncSummary(s) {
   const edited = s.AnnotationsEdited ?? s.annotationsEdited ?? 0;
   const unresolved = s.AnnotationsUnresolved ?? s.annotationsUnresolved ?? 0;
   const skipped = s.AnnotationsSkipped ?? s.annotationsSkipped ?? 0;
+  const unchecked = s.AnnotationsUnchecked ?? s.annotationsUnchecked ?? 0;
 
-  const parts = [
-    dryRun ? `would link ${emitted}` : `${emitted} ${emitted === 1 ? "link" : "links"}`,
-  ];
+  // XMP sidecar passes never link anything, and send only when something changed.
+  const annotationsOnly = Boolean(s.AnnotationsOnly ?? s.annotationsOnly);
+  const errors = s.Errors ?? s.errors ?? 0;
+  const parts = annotationsOnly
+    ? []
+    : [dryRun ? `would link ${emitted}` : `${emitted} ${emitted === 1 ? "link" : "links"}`];
   if (sent > 0 || rated > 0 || picks > 0 || rejects > 0 || edited > 0) {
     const breakdown = [];
     if (rated > 0) breakdown.push(`${rated} rated`);
@@ -1097,11 +1101,20 @@ function formatSyncSummary(s) {
       : `${sent} ratings and flags sent`;
     parts.push(breakdown.length ? `${ann} (${breakdown.join(", ")})` : ann);
   }
+  if (annotationsOnly && sent === 0) {
+    parts.push("nothing new to send");
+  }
+  if (annotationsOnly && errors > 0) {
+    parts.push(`${errors} unreadable`);
+  }
   if (unresolved > 0) {
     parts.push(`${unresolved} not on the server`);
   }
   if (skipped > 0) {
     parts.push(`${skipped} skipped by the server`);
+  }
+  if (unchecked > 0) {
+    parts.push(`${unchecked} could not be looked up`);
   }
   return parts.join(", ") + (dryRun ? " (dry run)" : "");
 }
