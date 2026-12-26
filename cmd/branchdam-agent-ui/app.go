@@ -800,6 +800,11 @@ func (a *App) PickFile(title string, patterns []string) (string, error) {
 	return runtime.OpenFileDialog(ctx, opts)
 }
 
+// maxAgentResponseBytes bounds a loopback API response body, so that a
+// misbehaving or foreign process on the agent's port can't make this one
+// allocate without bound. It matches internal/branchdam's REST client.
+const maxAgentResponseBytes = 16 << 20
+
 // agentRequest issues method to the agent's loopback API at path (e.g.
 // "/api/settings"), with body as the JSON request body (nil for none),
 // and returns the raw response body. StatusJSON and every settings method
@@ -873,9 +878,14 @@ func (a *App) agentRequestWith(client *http.Client, method, path string, body []
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	respBody, err := io.ReadAll(resp.Body)
+	// One byte past the limit tells an oversized response from one that is
+	// exactly at it, so it is refused rather than truncated.
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, maxAgentResponseBytes+1))
 	if err != nil {
 		return nil, fmt.Errorf("reading the agent's response: %w", err)
+	}
+	if len(respBody) > maxAgentResponseBytes {
+		return nil, fmt.Errorf("the agent's response is too large (%s, over %d bytes)", resp.Status, maxAgentResponseBytes)
 	}
 
 	switch resp.StatusCode {
