@@ -52,8 +52,37 @@ default project library, nested project folders included. Symlinks below
 The macOS path is that of Resolve 21.2. The Windows and Linux paths are not
 verified against a real install. A library moved elsewhere is not discovered.
 
-Each database is its own pass with its own snapshot and scope, the configured
-one first. `timeoutSecs` bounds each database, not the whole pass. A database
+### Project servers Resolve lists
+
+With `detectServer` on (unset means on) and `databaseUrl` empty, each pass also
+syncs every PostgreSQL server in Resolve's `dblist.conf`, on port 5432 with
+`sslmode=disable`. A set `databaseUrl` turns detection off; use it for TLS or
+another port. Only the host and database of a server line are read. The
+password Resolve stores there is never read out, used or logged.
+
+| OS | Server list |
+| --- | --- |
+| macOS | `~/Library/Preferences/Blackmagic Design/DaVinci Resolve/dblist.conf` |
+| Windows | `%APPDATA%\Blackmagic Design\DaVinci Resolve\Preferences\dblist.conf` |
+| Linux | `~/.local/share/DaVinciResolve/configs/dblist.conf` |
+
+The Windows and Linux paths are not verified against a real install. A line the
+agent does not understand is skipped, including one whose password or other
+field contains a `:`.
+
+A detected server has the same scope as a hand-written `databaseUrl` with the
+same host, port (written out as `:5432`) and database.
+
+### Login
+
+A PostgreSQL URL with no password, whose user is empty or `postgres`, is first
+tried as `postgres` with Resolve's publicly known default password. Only when
+the server rejects that login (SQLSTATE `28P01` or `28000`) is it tried once
+more with the driver's own lookup (`PGPASSWORD`, `~/.pgpass`). A URL with a
+password, another user or a `service` is used as written.
+
+Each database is its own pass with its own snapshot and scope: the configured
+one first, then local databases, then listed servers. `timeoutSecs` bounds each database, not the whole pass. A database
 that fails is named in the pass's error; the others still sync.
 
 ## Retiring a database
@@ -62,8 +91,9 @@ The agent remembers every scope the server confirmed. A live pass posts one
 empty snapshot for a stored scope that is no longer a source, which
 deactivates its unreviewed edges, then forgets it. It does so only when:
 
-- the source was removed from the config (`databaseUrl` changed or cleared, or
-  `includeLocal` turned off), or
+- the source was removed from the config (`databaseUrl` changed or cleared,
+  `includeLocal` or `detectServer` turned off), or
+- a detected server is gone from a server list that was read whole, or
 - the whole project library was read without an error and the project's
   database is gone (renaming or moving a project folder counts: it is a new
   database).
@@ -72,6 +102,10 @@ A missing or unreadable library, or a database that fails to open or query,
 never retires anything, and neither does a pass whose `databaseUrl` cannot be
 used (a malformed URL or an unset `${VAR}`). A project behind a symlink is
 never retired. A dry run posts nothing and changes no stored scope.
+While detection is on, a missing, unreadable, empty or partly understood server
+list says nothing: no server scope (nor one of unknown origin) is retired, even
+one that came from a `databaseUrl` since cleared.
+
 A scope stored by an older agent version has no recorded origin, so with
 `includeLocal` on it is retired only after the library was read whole.
 

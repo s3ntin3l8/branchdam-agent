@@ -471,6 +471,9 @@ type ResolveDBConfig struct {
 	// IncludeLocal also syncs every local project database found on this
 	// machine. Unset means on when DatabaseURL is empty, off when it is set.
 	IncludeLocal *bool `yaml:"includeLocal,omitempty"`
+	// DetectServer also syncs the project servers Resolve itself lists, with
+	// no DatabaseURL to write. Unset means on. A set DatabaseURL turns it off.
+	DetectServer *bool `yaml:"detectServer,omitempty"`
 	// DryRun, when true, resolves and logs what a sync would emit without
 	// contacting the server. False creates virtual nodes and lineage edges.
 	// Defaults true.
@@ -496,6 +499,12 @@ func (r ResolveDBConfig) IncludeLocalOrDefault() bool {
 		return *r.IncludeLocal
 	}
 	return r.DatabaseURL == ""
+}
+
+// DetectServerOrDefault reports whether the servers Resolve lists are synced:
+// never with a DatabaseURL, else r.DetectServer, on when unset.
+func (r ResolveDBConfig) DetectServerOrDefault() bool {
+	return r.DatabaseURL == "" && (r.DetectServer == nil || *r.DetectServer)
 }
 
 // ResolvePathRewrite maps a Windows path prefix to a NAS/container path
