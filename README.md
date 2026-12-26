@@ -544,9 +544,9 @@ XMP sidecar sync is listed there too, but differs: it has no path to set, and it
 (Dry run off) by default. `integrations.xmp.enabled` switches it off -- see
 [`docs/xmp-sidecars.md`](docs/xmp-sidecars.md).
 
-Resolve database sync reads a configured or auto-discovered SQLite database, or a configured
-PostgreSQL Project Server, using read-only connections. Each successful pass sends the full
-timeline snapshot to the server's synchronous `/api/v1/agent/resolve-snapshot` endpoint: indexed
+Resolve database sync reads a configured SQLite database or PostgreSQL Project Server, every local
+project database (`integrations.resolvedb.includeLocal`), or both, using read-only connections. Each
+successful pass sends one full timeline snapshot per database to the server's synchronous `/api/v1/agent/resolve-snapshot` endpoint: indexed
 media edges are created/refreshed and removed memberships make unreviewed edges inactive (retained
 for audit). Human-reviewed edges remain untouched and are flagged for manual resolution. A server
 without this endpoint returns an actionable sync error; there is no legacy event fallback. The

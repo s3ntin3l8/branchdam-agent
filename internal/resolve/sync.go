@@ -167,6 +167,48 @@ func resolveAgentID(cfgAgentID, machineIDPath, persistentIDPath string, logger *
 	return newID, nil
 }
 
+// ensureAgentID fills an empty AgentID with this install's stable ID.
+func (s *Syncer) ensureAgentID() error {
+	if s.AgentID != "" {
+		return nil
+	}
+	configDir, err := os.UserConfigDir()
+	if err != nil {
+		return fmt.Errorf("resolve: config dir unavailable and agentId not configured: %w", err)
+	}
+	persistentIDPath := filepath.Join(configDir, "branchdam-agent", "resolve-install-id")
+	id, err := resolveAgentID("", "/etc/machine-id", persistentIDPath, s.logger())
+	if err != nil {
+		return err
+	}
+	s.AgentID = id
+	return nil
+}
+
+// RetireScope posts an empty snapshot for scopeID, which deactivates that
+// scope's unreviewed edges. Call it only for a database that is certainly no
+// longer a source. A dry run posts nothing. DB is not used.
+func (s *Syncer) RetireScope(ctx context.Context, scopeID string) (Stats, error) {
+	if s.DryRun {
+		return Stats{}, nil
+	}
+	if s.SnapshotClient == nil {
+		return Stats{}, fmt.Errorf("resolve: snapshot client unavailable")
+	}
+	if err := s.ensureAgentID(); err != nil {
+		return Stats{}, err
+	}
+	response, err := s.SnapshotClient.PostResolveSnapshot(ctx, branchdam.ResolveSnapshot{
+		AgentID: s.AgentID, ScopeID: scopeID,
+		Timelines:   []branchdam.ResolveSnapshotTimeline{},
+		Memberships: []branchdam.ResolveSnapshotMembership{},
+	})
+	if err != nil {
+		return Stats{}, fmt.Errorf("resolve: retire scope: %w", err)
+	}
+	return Stats{Removed: response.Removed, ReviewedConflicts: response.ReviewedConflicts}, nil
+}
+
 // Sync reads timeline clips from s.DB and submits them as one snapshot (see
 // syncSnapshot). In dry-run mode it logs what would be submitted without
 // calling the server.
@@ -175,17 +217,8 @@ func (s *Syncer) Sync(ctx context.Context) (Stats, error) {
 	if query == "" {
 		query = DefaultTimelineQuery
 	}
-	if s.AgentID == "" {
-		configDir, err := os.UserConfigDir()
-		if err != nil {
-			return Stats{}, fmt.Errorf("resolve: config dir unavailable and agentId not configured: %w", err)
-		}
-		persistentIDPath := filepath.Join(configDir, "branchdam-agent", "resolve-install-id")
-		id, err := resolveAgentID("", "/etc/machine-id", persistentIDPath, s.logger())
-		if err != nil {
-			return Stats{}, err
-		}
-		s.AgentID = id
+	if err := s.ensureAgentID(); err != nil {
+		return Stats{}, err
 	}
 	if s.Query == "" {
 		if err := s.DB.CheckSchema(ctx); err != nil {
@@ -257,8 +290,9 @@ func databaseQueryParameterIsTransportOnly(key string) bool {
 }
 
 // StripCredentials removes userinfo and credential-bearing query parameters
-// from a database URL so it can be safely logged. A malformed URL is never
-// echoed because it may contain an unparseable secret.
+// from a database URL so it can be safely logged. A malformed URL, or anything
+// that is not a file: or PostgreSQL URL (a libpq "password=..." string parses
+// as a path), is never echoed because it may contain an unparseable secret.
 //
 // Exported because cmd/branchdam-agent's auto-detect logging path needs
 // to render a discovered URL without leaking its userinfo. PR #196
@@ -269,6 +303,13 @@ func StripCredentials(rawURL string) string {
 	u, err := url.Parse(rawURL)
 	if err != nil {
 		return "<redacted-database-url>"
+	}
+	switch u.Scheme {
+	case "file", "postgres", "postgresql":
+	default:
+		if strings.ContainsAny(rawURL, "=@") {
+			return "<redacted-database-url>"
+		}
 	}
 	u.User = nil
 	q, err := url.ParseQuery(u.RawQuery)

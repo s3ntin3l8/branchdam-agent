@@ -210,16 +210,11 @@ var integrationBuilders = []IntegrationBuilder{
 		New: func(cfg config.Config, client *branchdam.Client) tray.IntegrationSyncer {
 			r := cfg.Integrations.ResolveDB
 
-			// Auto-detect mode: DatabaseURL is empty. The probe is NOT
-			// run here -- it runs inside Sync() on every pass, so a
-			// Resolve database that appears after tray startup is
-			// picked up on the next sync (discover.go's documented
-			// contract), not only at startup/reload. Ready returns
-			// true for Enabled + empty DatabaseURL, so this syncer is
-			// always constructed and the per-pass probe decides whether
-			// each pass has anything to do.
-			databaseURL := r.DatabaseURL
-
+			// Local discovery is NOT run here -- it runs inside Sync() on
+			// every pass, so a project created after tray startup is
+			// picked up on the next sync, not only at startup/reload.
+			// Ready returns true for Enabled alone, so this syncer is
+			// always constructed and each pass decides what it has to do.
 			var snapshotClient resolve.SnapshotSubmitter
 			if !r.DryRun && client != nil {
 				snapshotClient = client
@@ -236,7 +231,8 @@ var integrationBuilders = []IntegrationBuilder{
 				checker:        checker,
 				snapshotClient: snapshotClient,
 				agentID:        cfg.AgentID,
-				databaseURL:    databaseURL,
+				databaseURL:    r.DatabaseURL,
+				includeLocal:   r.IncludeLocalOrDefault(),
 				queueDBPath:    cfg.QueueDBPath(),
 				nodeIndexPath:  cfg.Integrations.NodeIndexPath,
 				dryRun:         r.DryRun,
@@ -430,7 +426,7 @@ func applyIntegrationStringChange(cfg *config.Config, key, v string) (handled bo
 //
 // The returned *resolveDBSyncer (if non-nil) is the concrete wiring
 // target for delta detection -- callers pass it to wireResolveSyncer, which
-// sets prevMemberships, previousScopeID and onSaveScope.
+// connects it to the runtime state file.
 func buildIntegrationDeps(cfg config.Config, client *branchdam.Client) (map[tray.IntegrationID]tray.IntegrationSyncer, *resolveDBSyncer) {
 	deps := make(map[tray.IntegrationID]tray.IntegrationSyncer, len(integrationBuilders))
 	var resolveSyncer *resolveDBSyncer
@@ -644,131 +640,6 @@ func openQueueResolver(ctx context.Context, queueDBPath string) (nodeindex.Resol
 	return nodeindex.NewQueueResolver(ctx, qStore), qStore
 }
 
-// resolveDBSyncer implements tray.IntegrationSyncer over internal/resolve --
-// the concrete wiring cmd/branchdam-agent owns, matching luminarSyncer's own
-// relationship to internal/luminar.
-//
-// It stores PATHS, not open handles: resolve.Open and nodeindex.Load both
-// run inside Sync and are released before it returns -- the database may be
-// actively written to by DaVinci Resolve, and re-resolving the node index
-// per pass means a regenerated index file is picked up without a tray
-// restart. client is nil in dry-run mode, mirroring luminarSyncer's own
-// treatment.
-type resolveDBSyncer struct {
-	checker        nodeindex.ContentChecker
-	snapshotClient resolve.SnapshotSubmitter
-	agentID        string
-	databaseURL    string
-	queueDBPath    string
-	nodeIndexPath  string
-	dryRun         bool
-	pathRewrites   []resolve.PathRewrite
-	virtualRoot    string
-	timeout        time.Duration
-	// prevMemberships is the legacy local membership baseline from
-	// runtime.json. It is only read, to derive the legacy timeline IDs
-	// until the first snapshot is confirmed.
-	prevMemberships []tray.SyncMembershipEntry
-	previousScopeID string
-	onSaveScope     func(scopeID string) error
-	// hashes: see luminarSyncer.hashes.
-	hashes nodeindex.HashCache
-}
-
-func (s *resolveDBSyncer) Sync(ctx context.Context) (tray.SyncSummary, error) {
-	ctx, cancel := context.WithTimeout(ctx, s.timeout)
-	defer cancel()
-
-	// Auto-detect mode: empty configured URL means probe platform-
-	// standard local paths on EVERY pass. This keeps discover.go's
-	// documented contract -- a Resolve DB that appears after tray
-	// startup is picked up on the next sync pass, not only at
-	// startup/reload. Bounded so a future network-path candidate
-	// cannot hang a pass indefinitely.
-	databaseURL := s.databaseURL
-	if databaseURL == "" {
-		dctx, dcancel := context.WithTimeout(ctx, discoveryTimeout)
-		defer dcancel()
-		discovered, derr := resolve.DiscoverDefaultDatabaseURL(dctx)
-		if derr != nil {
-			return tray.SyncSummary{DryRun: s.dryRun}, fmt.Errorf("resolve: auto-detect failed: %w", derr)
-		}
-		if discovered == "" {
-			// No local database at standard paths yet. A no-op pass
-			// (nothing to sync), not an error -- the next pass re-probes.
-			slog.Info("resolve: no local database found at standard paths; set integrations.resolvedb.databaseUrl to enable")
-			return tray.SyncSummary{DryRun: s.dryRun}, nil
-		}
-		slog.Info("resolve: auto-detected local database", "url", resolve.StripCredentials(discovered))
-		databaseURL = discovered
-	}
-
-	db, err := resolve.Open(ctx, databaseURL)
-	if err != nil {
-		return tray.SyncSummary{DryRun: s.dryRun}, err
-	}
-	defer func() { _ = db.Close() }()
-
-	fastIdx, fileIdx, contentIdx, closeResolver, err := buildNodeResolver(ctx, s.queueDBPath, s.nodeIndexPath, s.checker, nodeindex.WithHashCache(&s.hashes))
-	if err != nil {
-		return tray.SyncSummary{DryRun: s.dryRun}, err
-	}
-	defer closeResolver()
-
-	syncer := &resolve.Syncer{
-		DB:             db,
-		Index:          fastIdx,
-		RewrittenIndex: fileIdx,
-		ContentIndex:   contentIdx,
-		SnapshotClient: s.snapshotClient,
-		AgentID:        s.agentID,
-		DatabaseURL:    databaseURL,
-		DryRun:         s.dryRun,
-		PathRewrites:   s.pathRewrites,
-		VirtualRoot:    s.virtualRoot,
-		RetireScopeID:  s.previousScopeID,
-		OnSuccessfulSnapshot: func(scopeID string) error {
-			s.previousScopeID = scopeID
-			if s.onSaveScope != nil {
-				return s.onSaveScope(scopeID)
-			}
-			return nil
-		},
-	}
-	if s.previousScopeID == "" && len(s.prevMemberships) > 0 {
-		seen := make(map[string]bool)
-		for _, m := range s.prevMemberships {
-			if m.TimelineID != "" {
-				seen[m.TimelineID] = true
-			}
-		}
-		for id := range seen {
-			syncer.LegacyTimelineIDs = append(syncer.LegacyTimelineIDs, id)
-		}
-	}
-	if s.previousScopeID == resolve.ScopeID(databaseURL) {
-		syncer.RetireScopeID = ""
-	}
-
-	stats, err := syncer.Sync(ctx)
-	summary := tray.SyncSummary{
-		DryRun:     s.dryRun,
-		PairsFound: stats.ClipsFound,
-		Emitted:    stats.Emitted,
-		// Source-less members still reach the server to protect an existing
-		// edge; the Resolve UI labels this count "unresolved", not "skipped".
-		Skipped: stats.Unresolved + stats.NoRewrite,
-		// Reviewed edges remain intact but need operator attention.
-		// Surface them in the tray's existing error count.
-		Errors:        stats.ReviewedConflicts,
-		VirtualNodes:  stats.VirtualNodes,
-		EdgesAttached: stats.EdgesAttached,
-		Removed:       stats.Removed,
-		FileMissing:   stats.FileMissing,
-	}
-	return summary, err
-}
-
 // startPeriodicVar is startPeriodic (queueagent.go) with a DYNAMIC
 // interval, re-read from interval() before every cycle, rather than
 // captured once at ticker construction. The integration sync timer needs
@@ -846,13 +717,6 @@ const integrationSyncCheckInterval = 30 * time.Second
 // runs at most once an hour by default -- there is no cost to a more
 // generous ceiling.
 const integrationSyncTimeout = 10 * time.Minute
-
-// discoveryTimeout bounds one Resolve database auto-discovery probe.
-// Discovery today only stats platform-standard local paths, so a couple
-// of seconds is generous -- but if candidate probing ever grows a
-// network path (mounted share, NAS), the bound keeps tray startup from
-// hanging on an unreachable host.
-const discoveryTimeout = 5 * time.Second
 
 // formatResolvePathRewrites formats a PathRewrite slice as a
 // comma-separated "from:to" string for display in the tray menu.

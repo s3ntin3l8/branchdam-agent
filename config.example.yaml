@@ -293,7 +293,8 @@ integrations:
 
   # Resolve Project Server/local database integration. Connections are
   # forced read-only. A live pass synchronously reconciles one complete
-  # timeline snapshot; removed unreviewed edges become inactive for audit.
+  # timeline snapshot per database; removed unreviewed edges become inactive
+  # for audit.
   # Upgrade the branchDAM server first. Keep dryRun on until mappings are checked.
   resolvedb:
     enabled: false
@@ -303,8 +304,15 @@ integrations:
     # '?' or '#' characters in the filesystem path so they are not parsed as
     # URI syntax.
     databaseUrl: ""
+    # Also sync every local project database found on this machine (one
+    # Project.db per project in Resolve's default project library). Unset:
+    # on when databaseUrl is empty, off when it is set. true with a
+    # databaseUrl syncs both. Turning it off, or deleting a project, makes the
+    # next live pass deactivate that database's unreviewed edges.
+    # includeLocal: true
     dryRun: true
     syncIntervalMinutes: -1
+    # Bounds each database's own sync, not the whole pass.
     timeoutSecs: 30
     pathRewrites:
       - from: 'D:\Videos\'

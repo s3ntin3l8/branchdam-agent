@@ -20,8 +20,10 @@ package resolve
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"net/url"
+	"path/filepath"
 	"strings"
 
 	// PostgreSQL driver — the Project Server is PostgreSQL 13.
@@ -95,10 +97,49 @@ func (d *DB) Close() error {
 	return d.db.Close()
 }
 
+// CheckDatabaseURL reports whether databaseURL can name a database at all. A
+// URL that fails it (an unexpanded ${VAR} included) says nothing about which
+// database was meant.
+func CheckDatabaseURL(databaseURL string) error {
+	if strings.Contains(databaseURL, "${") {
+		return errors.New("resolve: database URL holds an unexpanded ${VAR} placeholder")
+	}
+	_, _, err := parseURL(databaseURL)
+	return err
+}
+
+// FilePath is the cleaned file path a file: database URL names, or "" for any
+// other URL. Different spellings of one file give the same path.
+func FilePath(databaseURL string) string {
+	u, err := url.Parse(databaseURL)
+	if err != nil || u.Scheme != "file" {
+		return ""
+	}
+	p := u.Path
+	if u.Opaque != "" {
+		if p, err = url.PathUnescape(u.Opaque); err != nil {
+			return ""
+		}
+	}
+	// file:///C:/... and file:C:/... name the same Windows file.
+	if len(p) > 2 && p[0] == '/' && p[2] == ':' {
+		p = p[1:]
+	}
+	if p == "" {
+		return ""
+	}
+	return filepath.Clean(filepath.FromSlash(p))
+}
+
 // parseURL detects the driver and normalizes the DSN from a database URL.
 func parseURL(databaseURL string) (driver, dsn string, err error) {
 	switch {
 	case strings.HasPrefix(databaseURL, "postgres://") || strings.HasPrefix(databaseURL, "postgresql://"):
+		// url.Parse errors quote the whole URL, password included, so the
+		// driver must never be the one to report them.
+		if _, parseErr := url.Parse(databaseURL); parseErr != nil {
+			return "", "", errors.New("resolve: invalid PostgreSQL URL")
+		}
 		return "postgres", databaseURL, nil
 	case strings.HasPrefix(databaseURL, "file:"):
 		if strings.HasPrefix(databaseURL, "file::memory:") {

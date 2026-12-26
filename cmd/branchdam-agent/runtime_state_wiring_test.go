@@ -419,7 +419,12 @@ func TestConcurrentHandshakeAndResolveScopeSavePreservesBoth(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "runtime.json")
 	ops := runtimeStateOps{Load: runtimeState.Load, Save: runtimeState.Save}
 	handshake := handshakeSaveCallback(ops, path)
-	scopeSave := wireResolveScopeCallback(path)
+	writeState := wireResolveStateWriter(path)
+	scopeSave := func(scope string) error {
+		return writeState(func(st *runtimeState.State) {
+			putResolveScope(st, runtimeState.ResolveScope{ScopeID: scope, Configured: true})
+		})
+	}
 	for i := 0; i < 50; i++ {
 		if err := runtimeState.Save(path, runtimeState.State{}); err != nil {
 			t.Fatal(err)
@@ -459,15 +464,25 @@ func TestWireResolveSnapshotMigratesLegacyMembershipState(t *testing.T) {
 	}
 	syncer := &resolveDBSyncer{}
 	wireResolveSyncer(nil, syncer)
-	if syncer.onSaveScope == nil || len(syncer.prevMemberships) != 1 || syncer.previousScopeID != "" {
+	if syncer.loadState == nil || syncer.saveState == nil {
 		t.Fatalf("wiring = %+v", syncer)
 	}
-	scope := "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-	if err := syncer.onSaveScope(scope); err != nil {
+	loaded, err := syncer.loadState()
+	if err != nil || len(loaded.ResolveEmittedMemberships) != 1 {
+		t.Fatalf("loaded = %+v, err = %v", loaded, err)
+	}
+	dbPath := buildTestResolveDB(t, "tl-1", "seq-1", "trk-1", "item-1", `D:\Videos\clip1.mp4`)
+	client := &recordingSnapshotClient{}
+	syncer.databaseURL = "file:" + dbPath + "?mode=ro"
+	syncer.snapshotClient, syncer.agentID, syncer.timeout = client, "agent-a", 5*time.Second
+	if _, err := syncer.Sync(context.Background()); err != nil {
 		t.Fatal(err)
 	}
+	if len(client.requests) != 1 || len(client.requests[0].LegacyTimelineNodeUUIDs) != 1 {
+		t.Fatalf("requests = %+v, want the legacy timeline claimed", client.requests)
+	}
 	state, err := runtimeState.Load(path)
-	if err != nil || state.ResolveScopeID != scope || len(state.ResolveEmittedMemberships) != 0 || !state.LastHandshakeAt.Equal(stamp) {
+	if err != nil || state.ResolveScopeID != resolve.ScopeID(syncer.databaseURL) || len(state.ResolveEmittedMemberships) != 0 || !state.LastHandshakeAt.Equal(stamp) {
 		t.Fatalf("migrated state = %+v, err = %v", state, err)
 	}
 }
@@ -496,37 +511,37 @@ func TestResolveDBSyncerScopeRetirementHandshake(t *testing.T) {
 	}
 	client := &recordingSnapshotClient{}
 	const oldScope = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-	savedScopes := []string{}
 	syncer := &resolveDBSyncer{
 		snapshotClient: client, agentID: "agent-a",
 		databaseURL: "file:" + dbPath + "?mode=ro", nodeIndexPath: indexPath,
 		pathRewrites: []resolve.PathRewrite{{From: `D:\Videos\`, To: "/storage/videos/"}},
-		virtualRoot:  "/virtual/resolve", timeout: 5 * time.Second, previousScopeID: oldScope,
-		onSaveScope: func(scope string) error { savedScopes = append(savedScopes, scope); return nil },
+		virtualRoot:  "/virtual/resolve", timeout: 5 * time.Second,
+		state: runtimeState.State{ResolveScopeID: oldScope},
 	}
 	if _, err := syncer.Sync(context.Background()); err != nil {
 		t.Fatalf("database switch snapshot: %v", err)
 	}
 	currentScope := resolve.ScopeID(syncer.databaseURL)
-	if len(client.requests) != 1 || client.requests[0].RetireScopeID != oldScope || syncer.previousScopeID != currentScope {
-		t.Fatalf("switch handshake = requests=%+v previous=%q", client.requests, syncer.previousScopeID)
+	if len(client.requests) != 2 || client.requests[0].ScopeID != currentScope || client.requests[0].RetireScopeID != "" ||
+		client.requests[1].ScopeID != oldScope || len(client.requests[1].Timelines) != 0 || len(client.requests[1].Memberships) != 0 {
+		t.Fatalf("switch = requests=%+v", client.requests)
+	}
+	if syncer.state.ResolveScopeID != currentScope || len(syncer.state.ResolveScopes) != 1 {
+		t.Fatalf("state = %+v", syncer.state)
 	}
 	if _, err := syncer.Sync(context.Background()); err != nil {
 		t.Fatalf("same-scope snapshot: %v", err)
 	}
-	if len(client.requests) != 2 || client.requests[1].RetireScopeID != "" {
-		t.Fatalf("same-scope snapshot retired scope: %+v", client.requests)
+	if len(client.requests) != 3 {
+		t.Fatalf("same-scope pass retired something: %+v", client.requests)
 	}
 	syncer.databaseURL = "file:" + nextDBPath + "?mode=ro"
 	client.err = errors.New("server rollback")
 	if _, err := syncer.Sync(context.Background()); err == nil {
 		t.Fatal("failed scope-switch snapshot unexpectedly succeeded")
 	}
-	if len(client.requests) != 3 || client.requests[2].RetireScopeID != currentScope {
-		t.Fatalf("failed switch did not carry current scope: %+v", client.requests)
-	}
-	if syncer.previousScopeID != currentScope || len(savedScopes) != 2 {
-		t.Fatalf("failed switch advanced scope: previous=%q saves=%+v", syncer.previousScopeID, savedScopes)
+	if syncer.state.ResolveScopeID != currentScope || len(syncer.state.ResolveScopes) != 1 {
+		t.Fatalf("failed switch changed the stored scopes: %+v", syncer.state)
 	}
 }
 
@@ -695,7 +710,9 @@ func TestStoredSyncStampSurvivesHandshakeAndResolveSaves(t *testing.T) {
 	}
 
 	// 3. Later Resolve scope save must preserve applephotos stamp and LastHandshakeAt.
-	if err := wireResolveScopeCallback(rtPath)("scope-abc"); err != nil {
+	if err := wireResolveStateWriter(rtPath)(func(st *runtimeState.State) {
+		putResolveScope(st, runtimeState.ResolveScope{ScopeID: "scope-abc", Configured: true})
+	}); err != nil {
 		t.Fatal(err)
 	}
 	st, err = runtimeState.Load(rtPath)

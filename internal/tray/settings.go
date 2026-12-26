@@ -336,9 +336,9 @@ type Settings interface {
 	// config.yaml stays the source of truth and stays hand-editable.
 	// cmd/branchdam-agent's TestEveryConfigKeyIsSettable walks every yaml
 	// key of config.Config and fails on one with no setter, except a short
-	// allowlist whose setters belong to other tracked issues (currently
-	// integrations.nodeIndexPath only: its setting was removed, the key stays as
-	// a hand-edited optional fallback).
+	// allowlist: integrations.nodeIndexPath (its setting was removed, the key
+	// stays as a hand-edited optional fallback) and
+	// integrations.resolvedb.includeLocal (its setter is #717).
 	//
 	// See docs/tray-settings-inventory.md. Remove an entry from both
 	// places in the PR that adds its setter.

@@ -6,8 +6,8 @@
 // here.
 //
 // It persists the LastHandshakeAt timestamp the status page renders as
-// "last handshake: <since> ago" and the last confirmed Resolve database
-// scope. Legacy Resolve membership fields are read once for migration to
+// "last handshake: <since> ago" and the confirmed Resolve database
+// scopes. Legacy Resolve membership fields are read once for migration to
 // the server's authoritative snapshot state.
 //
 // Path mirrors internal/agentlog's own platform table for the log file
@@ -45,10 +45,15 @@ type State struct {
 	// must not block the tray from starting).
 	LastHandshakeAt time.Time `json:"lastHandshakeAt,omitempty"`
 
-	// ResolveScopeID identifies the last database scope whose complete
-	// snapshot committed on the server. A later database switch sends this
-	// value as retireScopeId before replacing it after confirmed success.
+	// ResolveScopeID is one confirmed database scope, the configured
+	// database's when there is one. Older versions keep only this field and
+	// send it as retireScopeId after a database switch.
 	ResolveScopeID string `json:"resolveScopeId,omitempty"`
+
+	// ResolveScopes lists every Resolve database scope whose snapshot
+	// committed and has not been retired since. ResolveScopeID stays one of
+	// them, so an older binary still finds a scope after a rollback.
+	ResolveScopes []ResolveScope `json:"resolveScopes,omitempty"`
 
 	// ResolveEmittedMemberships is the legacy local delta baseline.
 	// Snapshot sync reads it once to claim previously-created timeline
@@ -73,6 +78,15 @@ type State struct {
 	// NamingTemplateServer is the server.baseUrl it came from.
 	NamingTemplate       string `json:"namingTemplate,omitempty"`
 	NamingTemplateServer string `json:"namingTemplateServer,omitempty"`
+}
+
+// ResolveScope is one confirmed Resolve database scope and where it came from.
+type ResolveScope struct {
+	ScopeID string `json:"scopeId"`
+	// Path is the database file of a discovered local project.
+	Path string `json:"path,omitempty"`
+	// Configured marks the scope of integrations.resolvedb.databaseUrl.
+	Configured bool `json:"configured,omitempty"`
 }
 
 // MembershipEntry is one (media path, timeline ID) pair of the legacy
@@ -107,7 +121,7 @@ const ResolveMembershipCap = 10_000
 // preventing a fresh install from writing a non-empty JSON object.
 func (s State) MarshalJSON() ([]byte, error) {
 	type stateAlias State // avoid infinite recursion on the custom MarshalJSON
-	if s.LastHandshakeAt.IsZero() && len(s.ResolveEmittedMemberships) == 0 && !s.ResolveMembershipCapReached && s.ResolveScopeID == "" && len(s.IntegrationLastSyncAt) == 0 && s.NamingTemplate == "" {
+	if s.LastHandshakeAt.IsZero() && len(s.ResolveEmittedMemberships) == 0 && !s.ResolveMembershipCapReached && s.ResolveScopeID == "" && len(s.ResolveScopes) == 0 && len(s.IntegrationLastSyncAt) == 0 && s.NamingTemplate == "" {
 		return []byte("{}"), nil
 	}
 	return json.Marshal(stateAlias(s))

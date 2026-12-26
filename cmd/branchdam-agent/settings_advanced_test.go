@@ -34,6 +34,8 @@ var settingsAllowlist = map[string]string{
 	// the import queue and content hash. The key stays as a config-file-only
 	// fallback for existing setups, so it will never gain a setter.
 	"integrations.nodeIndexPath": "deprecated, config-file-only fallback; no UI field (#515)",
+	// Its Settings window field is #717.
+	"integrations.resolvedb.includeLocal": "setter tracked in #717",
 }
 
 // yamlLeafKeys walks t's yaml-tagged fields, recursing into nested structs,

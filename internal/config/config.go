@@ -483,6 +483,9 @@ type ResolveDBConfig struct {
 	// SQLite:     "file:/path/to/project.db?mode=ro"
 	// Must not contain unexpanded ${VAR} placeholders.
 	DatabaseURL string `yaml:"databaseUrl"`
+	// IncludeLocal also syncs every local project database found on this
+	// machine. Unset means on when DatabaseURL is empty, off when it is set.
+	IncludeLocal *bool `yaml:"includeLocal,omitempty"`
 	// DryRun, when true, resolves and logs what a sync would emit without
 	// contacting the server. False creates virtual nodes and lineage edges.
 	// Defaults true.
@@ -499,6 +502,15 @@ type ResolveDBConfig struct {
 	// matching is used. It is editable from the tray and YAML; see
 	// internal/resolve/sync.go's rewritePath.
 	PathRewrites []ResolvePathRewrite `yaml:"pathRewrites"`
+}
+
+// IncludeLocalOrDefault returns r.IncludeLocal, or whether DatabaseURL is
+// empty when unset.
+func (r ResolveDBConfig) IncludeLocalOrDefault() bool {
+	if r.IncludeLocal != nil {
+		return *r.IncludeLocal
+	}
+	return r.DatabaseURL == ""
 }
 
 // ResolvePathRewrite maps a Windows path prefix to a NAS/container path
