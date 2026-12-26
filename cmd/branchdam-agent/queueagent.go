@@ -129,7 +129,8 @@ type queueDrainer struct {
 	// (ingest.WithPreflightTimeoutSecs; 0 is the default, negative
 	// disables it).
 	preflightTimeoutSecs int
-	// deleteDefault receives each successful handshake's delete default
+	// deleteDefault receives each successful handshake's delete setting
+	// (deleteAction, else deleteDefault)
 	// for the local-deletion reporter. Nil when none is wired.
 	deleteDefault *deleteDefaultHolder
 	// onNamingTemplate receives each successful handshake's naming

@@ -13,8 +13,9 @@ import (
 	"github.com/s3ntin3l8/branchdam-agent/internal/tray"
 )
 
-// deleteDefaultHolder carries the delete default of the latest successful
-// handshake from the drain pass to the local-deletion reporter.
+// deleteDefaultHolder carries the delete setting of the latest successful
+// handshake (deleteAction, else deleteDefault) from the drain pass to the
+// local-deletion reporter.
 type deleteDefaultHolder struct {
 	mu    sync.Mutex
 	value string
