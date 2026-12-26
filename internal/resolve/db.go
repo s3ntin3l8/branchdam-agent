@@ -26,8 +26,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	// PostgreSQL driver — the Project Server is PostgreSQL 13.
-	_ "github.com/lib/pq"
 	// SQLite driver — local disk databases use the same schema.
 	_ "modernc.org/sqlite"
 )
@@ -46,12 +44,22 @@ type DB struct {
 // Disk SQLite connections are forced into mode=ro. PostgreSQL uses a
 // pinned session with default_transaction_read_only=on. Both drivers use
 // SetMaxOpenConns(1), matching the Luminar catalog convention.
+//
+// A PostgreSQL URL that names no password, for no user or for "postgres", is
+// tried with Resolve's default login first (see openPostgres).
 func Open(ctx context.Context, databaseURL string) (*DB, error) {
 	driver, dsn, err := parseURL(databaseURL)
 	if err != nil {
 		return nil, err
 	}
+	if driver == "postgres" {
+		return openPostgres(ctx, dsn)
+	}
+	return openDSN(ctx, driver, dsn, databaseURL)
+}
 
+// openDSN connects with dsn; errors name databaseURL without its credentials.
+func openDSN(ctx context.Context, driver, dsn, databaseURL string) (*DB, error) {
 	db, err := sql.Open(driver, dsn)
 	if err != nil {
 		return nil, fmt.Errorf("resolve: open %s: %w", StripCredentials(databaseURL), err)

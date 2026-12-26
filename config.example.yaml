@@ -301,6 +301,13 @@ integrations:
     # databaseUrl syncs both. Turning it off, or deleting a project, makes the
     # next live pass deactivate that database's unreviewed edges.
     # includeLocal: true
+    # Also sync the project servers Resolve itself lists (its dblist.conf), on
+    # port 5432 without TLS. Unset means on; a databaseUrl turns it off. Only
+    # the host and database are read, never the password stored there.
+    # A PostgreSQL URL (listed or written here) with no password, for no user
+    # or for "postgres", is tried with Resolve's default login first, then, if
+    # the server rejects it, with PGPASSWORD or ~/.pgpass.
+    # detectServer: true
     dryRun: true
     syncIntervalMinutes: -1
     # Bounds each database's own sync, not the whole pass.

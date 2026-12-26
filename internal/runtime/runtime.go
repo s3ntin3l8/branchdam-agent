@@ -87,6 +87,8 @@ type ResolveScope struct {
 	Path string `json:"path,omitempty"`
 	// Configured marks the scope of integrations.resolvedb.databaseUrl.
 	Configured bool `json:"configured,omitempty"`
+	// Detected marks a project server taken from Resolve's server list.
+	Detected bool `json:"detected,omitempty"`
 }
 
 // MembershipEntry is one (media path, timeline ID) pair of the legacy

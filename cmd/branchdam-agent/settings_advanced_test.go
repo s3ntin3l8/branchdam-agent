@@ -36,6 +36,7 @@ var settingsAllowlist = map[string]string{
 	"integrations.nodeIndexPath": "deprecated, config-file-only fallback; no UI field (#515)",
 	// Its Settings window field is #717.
 	"integrations.resolvedb.includeLocal": "setter tracked in #717",
+	"integrations.resolvedb.detectServer": "setter tracked in #717",
 }
 
 // yamlLeafKeys walks t's yaml-tagged fields, recursing into nested structs,

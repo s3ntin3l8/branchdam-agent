@@ -233,6 +233,7 @@ var integrationBuilders = []IntegrationBuilder{
 				agentID:        cfg.AgentID,
 				databaseURL:    r.DatabaseURL,
 				includeLocal:   r.IncludeLocalOrDefault(),
+				detectServer:   r.DetectServerOrDefault(),
 				queueDBPath:    cfg.QueueDBPath(),
 				nodeIndexPath:  cfg.Integrations.NodeIndexPath,
 				dryRun:         r.DryRun,

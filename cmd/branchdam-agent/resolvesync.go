@@ -27,8 +27,9 @@ const discoveryTimeout = 5 * time.Second
 // relationship to internal/luminar.
 //
 // One pass runs a resolve.Syncer per database: the configured databaseURL
-// first, then (includeLocal) every local database. Each posts its own snapshot
-// under its own scope.
+// first, then (includeLocal) every local database, then (detectServer) every
+// project server Resolve lists. Each posts its own snapshot under its own
+// scope.
 //
 // It stores PATHS, not open handles: resolve.Open and nodeindex.Load both
 // run inside Sync and are released before it returns -- the database may be
@@ -42,6 +43,7 @@ type resolveDBSyncer struct {
 	agentID        string
 	databaseURL    string
 	includeLocal   bool
+	detectServer   bool
 	queueDBPath    string
 	nodeIndexPath  string
 	dryRun         bool
@@ -52,6 +54,8 @@ type resolveDBSyncer struct {
 	timeout time.Duration
 	// discover lists the local databases; nil means this machine's.
 	discover func(context.Context) resolve.LocalDiscovery
+	// serverList reads Resolve's project server list; nil means this machine's.
+	serverList func() resolve.ServerList
 	// state holds the runtime state's Resolve fields. loadState refreshes it
 	// before each pass and saveState persists each change; both are nil when
 	// there is no state file.
@@ -121,6 +125,22 @@ func (s *resolveDBSyncer) Sync(ctx context.Context) (tray.SyncSummary, error) {
 			add(db.URL, runtimeState.ResolveScope{Path: db.Path}, s.databaseURL == "" && db.Candidate)
 		}
 	}
+	// Servers go last, so one that hangs cannot use up the local projects' time.
+	var listed resolve.ServerList
+	detecting := s.detectServer && s.databaseURL == ""
+	if detecting {
+		serverList := s.serverList
+		if serverList == nil {
+			serverList = resolve.ReadDefaultServerList
+		}
+		listed = serverList()
+		if listed.Err != nil {
+			errs = append(errs, listed.Err)
+		}
+		for _, server := range listed.Servers {
+			add(server.URL(), runtimeState.ResolveScope{Detected: true}, false)
+		}
+	}
 	if len(sources) == 0 {
 		slog.Info("resolve: no database to sync; set integrations.resolvedb.databaseUrl or includeLocal")
 	}
@@ -142,7 +162,9 @@ func (s *resolveDBSyncer) Sync(ctx context.Context) (tray.SyncSummary, error) {
 		if s.dryRun || !retireAllowed || ctx.Err() != nil {
 			break
 		}
-		if known[scope.ScopeID] || !s.certainlyGone(scope, found) {
+		// A scope with no file path may be a server the list speaks for: an
+		// unknown list says nothing about it.
+		if known[scope.ScopeID] || (scope.Path == "" && detecting && !listed.Complete) || !s.certainlyGone(scope, found) {
 			continue
 		}
 		stats, err := s.retire(ctx, scope.ScopeID)
@@ -160,9 +182,11 @@ func (s *resolveDBSyncer) Sync(ctx context.Context) (tray.SyncSummary, error) {
 
 // certainlyGone reports whether a stored scope that matched no source of this
 // pass may be retired: its source was removed from the config, or discovery
-// read the whole library and its database is not there.
+// read the whole library and its database is not there. The caller has already
+// kept a server scope that an unknown server list might still name.
 func (s *resolveDBSyncer) certainlyGone(scope runtimeState.ResolveScope, found resolve.LocalDiscovery) bool {
-	if !s.includeLocal {
+	// A detected server is gone from a whole list, or detection is off.
+	if scope.Detected || !s.includeLocal {
 		return true
 	}
 	if scope.Configured {
