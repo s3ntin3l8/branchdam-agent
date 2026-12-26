@@ -118,7 +118,7 @@ func TestCategoryPanelsGroupSettingsWithTheirStatus(t *testing.T) {
 	}{
 		{"panel-server", "settings-server-config", []string{"server-body"}},
 		{"panel-storage", "settings-storage-config", []string{"ingest-body", "queue-body"}},
-		{"panel-integrations", "settings-integrations-config", []string{"integrations-body", "hooks-body"}},
+		{"panel-integrations", "settings-integrations-config", []string{"integrations-body"}},
 		{"panel-behavior", "settings-behavior-config", nil},
 		{"panel-selfupdate", "settings-selfupdate-config", []string{"selfupdate-body"}},
 		{"panel-advanced", "settings-advanced-config", nil},

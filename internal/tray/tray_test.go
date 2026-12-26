@@ -139,33 +139,6 @@ func (f *fakeIntegrationSyncer) Sync(_ context.Context) (SyncSummary, error) {
 	return f.summary, f.err
 }
 
-// fakeHookInstaller substitutes a real internal/resolvehook-backed
-// installer for Runner tests -- same pattern as fakeIntegrationSyncer.
-type fakeHookInstaller struct {
-	state   HookState
-	err     error
-	started chan struct{}
-	release chan struct{}
-	calls   int
-
-	revealCalls int
-	revealErr   error
-}
-
-func (f *fakeHookInstaller) Install(_ context.Context) (HookState, error) {
-	f.calls++
-	if f.started != nil {
-		close(f.started)
-		<-f.release
-	}
-	return f.state, f.err
-}
-
-func (f *fakeHookInstaller) Reveal() error {
-	f.revealCalls++
-	return f.revealErr
-}
-
 // waitForScratchUsage polls scratchUsageSnapshot until it reflects dir (the
 // background refresh scratchUsageSnapshot itself kicks off has had time to
 // complete), or fails the test after a generous deadline -- the whole point

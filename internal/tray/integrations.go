@@ -42,17 +42,7 @@ type IntegrationDescriptor struct {
 // DaVinci Resolve IS in this list, as IntegrationResolveDB: a project
 // database watcher with a real CatalogSyncConfig and a real
 // IntegrationSyncer (internal/resolve.Syncer, wired by
-// cmd/branchdam-agent/tray.go's wireResolveSyncer). Don't confuse it with
-// HookResolve in hooks.go -- that's a different registry entirely, for
-// the render-hook installer, which really does have no CatalogSyncConfig
-// or IntegrationSyncer. Both descriptors carry the identical Title
-// "DaVinci Resolve" (correct: they're rendered in separately headed
-// sections, "Integrations" vs. "Render hooks" -- see
-// TestRegistryTitlesAreUnique's own doc comment for why that's fine and
-// what it does and doesn't guard). The two registries having the same
-// Title is exactly what produced a duplicate flat top-level tray menu
-// entry before this package's per-integration menu code was removed in
-// favor of the Wails window (issue #211's follow-through).
+// cmd/branchdam-agent/tray.go's wireResolveSyncer).
 func Integrations() []IntegrationDescriptor {
 	return []IntegrationDescriptor{
 		{ID: IntegrationLuminar, Title: "Luminar Neo"},

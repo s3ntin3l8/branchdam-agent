@@ -493,12 +493,6 @@ type Status struct {
 	// run, configured paths) comes from Settings.Snapshot(), never from
 	// here -- Runner never reads config.
 	Integrations []IntegrationStatus `json:"integrations,omitempty"`
-	// Hooks is Integrations' counterpart for installable script hooks
-	// (DaVinci Resolve's render hook, issue #60) -- a SEPARATE list, not
-	// folded into Integrations, since a hook has no CatalogSyncConfig and
-	// isn't in Integrations()'s own registry (see HookID's own doc
-	// comment). Ordered by the compile-time Hooks() registry.
-	Hooks []HookStatus `json:"hooks,omitempty"`
 	// ConfigIncomplete is true when required config fields are missing
 	// (server.apiKey, server.baseUrl, ingest.archiveRoot, etc.). The
 	// tray starts anyway -- it shows a "not configured" icon and menu
@@ -778,18 +772,6 @@ type Runner struct {
 	syncInFlight map[IntegrationID]bool
 	lastSync     map[IntegrationID]*SyncSummary
 
-	// hookInstallers/hookInFlight/hookState mirror syncers/syncInFlight/
-	// lastSync's own shape exactly (issue #60), one map keyed by HookID
-	// instead of IntegrationID -- a hook is a separate concept (see
-	// HookID's own doc comment), not a slot in the integrations maps
-	// above. hookState is populated via SetHookState at tray startup and
-	// updated by TriggerHookInstall on completion -- NEVER computed live
-	// from Status() or a refresh tick; see SetHookState's own doc
-	// comment for why.
-	hookInstallers map[HookID]HookInstaller
-	hookInFlight   map[HookID]bool
-	hookState      map[HookID]*HookState
-
 	// ingestGate gates card ingest on detection (issue #79). Nil means
 	// always proceed (used by tests and headless CLI).
 	ingestGate IngestGate
@@ -901,8 +883,6 @@ func NewRunner(ingester Ingester, watchDirs []string, scratchDir string) *Runner
 		skipped:          map[string]bool{},
 		syncInFlight:     map[IntegrationID]bool{},
 		lastSync:         map[IntegrationID]*SyncSummary{},
-		hookInFlight:     map[HookID]bool{},
-		hookState:        map[HookID]*HookState{},
 		ejectFn:          eject.Eject,
 		isMountPointFn:   eject.IsMountPoint,
 	}
@@ -1322,42 +1302,6 @@ func (r *Runner) UploadGate() (metered bool, err error) {
 		return true, err
 	}
 	return metered, nil
-}
-
-// RefreshHookState overwrites the cached state for id with a fresh
-// snapshot the caller has already computed (typically a
-// resolvehook.Detect result against a freshly reloaded
-// integrations.resolve.scriptsDir). Mirrors SetHookState's own contract:
-// direct cache writer, never calls the registered installer, never
-// recomputes from Status() or a refresh tick -- the "compute" side
-// belongs to the cmd/branchdam-agent reload path, which has the new
-// config in hand and can decide whether the relevant field actually
-// changed (issue #154, audit F-17).
-//
-// The write races with TriggerHookInstall's own post-completion cache
-// write; whichever call grabs r.mu last wins. A slow install that
-// completes AFTER a refresh will still surface its own result, so a user
-// who clicks "Install" right after editing a setting sees the install
-// outcome rather than the pre-install refresh snapshot -- pinned by
-// TestRefreshHookStateAfterInstallWins.
-func (r *Runner) RefreshHookState(id HookID, st HookState) {
-	r.SetHookState(id, st)
-}
-
-// RevealHook opens id's Scripts folder via its registered HookInstaller --
-// a fire-and-forget OS shell-out, same "no meaningful error surface"
-// pattern as cmd/branchdam-agent/settings.go's openWithDefaultApp: Reveal
-// never mutates hook state, so unlike TriggerHookInstall it needs neither
-// hookInFlight tracking nor a SetHookState cache update, and a caller is
-// free to discard the error the same way that helper's own callers do.
-func (r *Runner) RevealHook(id HookID) error {
-	r.mu.Lock()
-	installer := r.hookInstallers[id]
-	r.mu.Unlock()
-	if installer == nil {
-		return fmt.Errorf("tray: no hook installer registered for %q", id)
-	}
-	return installer.Reveal()
 }
 
 // IngestGate returns the registered IngestGate, or nil if none was set.

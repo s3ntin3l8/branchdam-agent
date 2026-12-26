@@ -59,7 +59,7 @@ make build-darwin-app# Assembles macOS .app bundle via tools/mkbundle
 
 | Package | Responsibility |
 |---|---|
-| `cmd/branchdam-agent` | Subcommand dispatch (`preflight`, `ingest`, `queue-drain`, `tray`, `update`, `prune`, `release`, `resort`, `resolve-hook`, `luminar-sync`, `applephotos-sync`, `init`, `pair`, `mcp`, `version`, `help`; `-read-args` (autostart re-exec) and the hidden `dialog` are not for direct use) |
+| `cmd/branchdam-agent` | Subcommand dispatch (`preflight`, `ingest`, `queue-drain`, `tray`, `update`, `prune`, `release`, `resort`, `luminar-sync`, `applephotos-sync`, `init`, `pair`, `mcp`, `version`, `help`; `-read-args` (autostart re-exec) and the hidden `dialog` are not for direct use) |
 | `cmd/branchdam-agent-ui` | The Wails window process (status, settings, prompts), a client of the tray's loopback API |
 | `internal/branchdam` | REST client for branchDAM `/api/v1/agent/*` contract (`hello`, `handshake`, `events`, `rebase`, `node-status`, `check-content`, `upload` (on its own HTTP client with no total timeout), `telemetry` (posted by the tray's own 15-minute timer via `Runner.TriggerTelemetry`, skipped while paused or config-incomplete), `imports` (`PUT /api/v1/agent/imports/{runId}`, posted asynchronously by the tray's per-run reporter, which latches off for that run on 404/405), `removals` (`GET /api/v1/agent/removals` and `POST /api/v1/agent/removals/ack`), `resolve-snapshot`, `catalog-snapshot`) |
 | `internal/ingest` | DualWrite (streaming multi-writer), cache-defeating Verify, EXIF/SRT metadata extraction, naming engine, and the manual re-sort of local edit copies to the server's current paths (`resort.go`: read-only plan by BLAKE3 + `check-content`, then a never-overwrite, never-copy apply confined to `localEditRoot`) |
@@ -72,7 +72,6 @@ make build-darwin-app# Assembles macOS .app bundle via tools/mkbundle
 | `internal/luminar` | Read-only Luminar Neo catalog parser (schema verified against `db_version 155`) generating Tier-2 lineage edges from filename-inferred pairing -- see `docs/luminar-catalog.md` |
 | `internal/applephotos` | Read-only Apple Photos library reader (schema verified against `PLModelVersion 19607`) linking each edited photo's full-size render to its original as a Tier-2 `DERIVED_FROM` edge, and each Live Photo's video half to its still as a Tier-1 `DERIVED_FROM` edge (`-live-photos`, default on), both ends resolved by BLAKE3 through `check-content` (needs Full Disk Access) -- see `docs/apple-photos-library.md` |
 | `internal/bundledexiftool` | The Windows install's versioned `exiftool\<ver>\` folders and their `CURRENT`/`CURRENT.previous` files (version validation, atomic write, rollback restore, startup cleanup), shared by `internal/ingest` and `internal/selfupdate` |
-| `internal/resolvehook` | Detects and installs DaVinci Resolve's render hook into its `Scripts/Utility` folder (`CandidateDirs`/`Detect`/`Install`, atomic temp-then-rename write) |
 | `internal/nodeindex` | File path to `nodeUuid` lookup resolver |
 | `internal/hashing` | Ported xxHash64 `FastHash`, `StreamingFastHasher`, BLAKE3 `FullHash`, and `PerceptualHash` |
 | `internal/config` | YAML config loader with environment expansion and surgical `yaml.Node` atomic patcher |

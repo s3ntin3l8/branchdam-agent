@@ -221,34 +221,6 @@ func (r *Runner) SetIntegrationSyncers(m map[IntegrationID]IntegrationSyncer) {
 	r.syncers = m
 }
 
-// SetHookInstallers swaps in the full set of registered hook installers.
-// Mirrors SetIntegrationSyncers' own contract exactly (issue #60): an
-// absent map entry for a given ID is the honest "not configured" signal,
-// never an error.
-func (r *Runner) SetHookInstallers(m map[HookID]HookInstaller) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.hookInstallers = m
-}
-
-// SetHookState seeds Runner's CACHED view of id's on-disk state -- called
-// once from runTrayCmd at startup, right after a one-time
-// resolvehook.Detect call. Deliberately never called from Status() or the
-// menu-refresh tick: Detect is a filesystem stat plus a checksum read on
-// (potentially) a networked scriptsDir, and computing it live on every 5s
-// refresh -- or on every status-page request -- would reproduce the exact
-// hazard statusQueueReadTimeout (see Status' own doc comment) was added to
-// fix. TriggerHookInstall keeps this cache fresh after an install action
-// completes; RefreshHookState keeps it fresh after a settings reload that
-// changes a field the installer reads (issue #154); nothing else ever
-// needs to call this again.
-func (r *Runner) SetHookState(id HookID, st HookState) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	stamped := st
-	r.hookState[id] = &stamped
-}
-
 // SetIngestGate wires the gate used to confirm card imports before proceeding (issue #79).
 // A nil gate (the default) means always proceed -- preserving existing test and headless
 // behavior.
