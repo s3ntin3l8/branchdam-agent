@@ -743,6 +743,14 @@ assert.strictEqual(
 assert.strictEqual(formatSyncSummary({ dryRun: true, emitted: 2, unidentified: 1 }), "would link 2, 1 clip not identified (dry run)");
 assert.strictEqual(formatSyncSummary({ Emitted: 1, Unidentified: 3 }), "1 link, 3 clips not identified");
 
+// Resolve: finished films linked from render jobs, in a dry run too.
+assert.strictEqual(formatSyncSummary({ Emitted: 2, FilmsLinked: 1 }), "2 links, 1 film linked");
+assert.strictEqual(formatSyncSummary({ emitted: 0, filmsLinked: 3 }), "0 links, 3 films linked");
+assert.strictEqual(
+  formatSyncSummary({ DryRun: true, Emitted: 2, FilmsLinked: 1 }),
+  "would link 2, would link 1 film (dry run)",
+);
+
 // XMP sidecars: annotations only, never links.
 assert.strictEqual(formatSyncSummary({ AnnotationsOnly: true }), "nothing new to send");
 assert.strictEqual(

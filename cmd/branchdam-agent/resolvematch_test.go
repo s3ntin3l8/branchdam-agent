@@ -37,7 +37,7 @@ func newMatchServer(t *testing.T, capabilities ...string) (*matchServer, *branch
 			_ = json.NewEncoder(w).Encode(branchdam.HandshakeResponse{OK: true, Capabilities: capabilities})
 		case "/api/v1/agent/resolve-snapshot":
 			rec.bodies = append(rec.bodies, string(body))
-			_ = json.NewEncoder(w).Encode(branchdam.ResolveSnapshotResponse{Created: 2, Refreshed: 1, Unresolved: 4, MatchedByFastHash: 3})
+			_ = json.NewEncoder(w).Encode(branchdam.ResolveSnapshotResponse{Created: 2, Refreshed: 1, Unresolved: 4, MatchedByFastHash: 3, FilmsLinked: 1})
 		default:
 			rec.other = append(rec.other, r.URL.Path)
 			http.NotFound(w, r)

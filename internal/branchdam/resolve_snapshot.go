@@ -19,6 +19,22 @@ type ResolveSnapshot struct {
 	// DryRun asks for the counts without any change. Send it only to a server
 	// listing CapabilityResolveClipMatching.
 	DryRun bool `json:"dryRun,omitempty"`
+	// Renders are finished render jobs. Send them only to a server listing
+	// CapabilityResolveRenders.
+	Renders []ResolveSnapshotRender `json:"renders,omitempty"`
+}
+
+// ResolveSnapshotRender is one job of Resolve's render queue: the file it
+// wrote, identified by fast hash, size and length, and the clips in the
+// rendered range.
+type ResolveSnapshotRender struct {
+	JobID           string   `json:"jobId"`
+	TimelineID      string   `json:"timelineId"`
+	FastHash        string   `json:"fastHash"`
+	SizeBytes       int64    `json:"sizeBytes"`
+	RenderedAtUnix  int64    `json:"renderedAtUnix"`
+	DurationSeconds float64  `json:"durationSeconds"`
+	MediaFilePaths  []string `json:"mediaFilePaths"`
 }
 
 type ResolveSnapshotTimeline struct {
@@ -49,6 +65,10 @@ type ResolveSnapshotResponse struct {
 	Unresolved        int `json:"unresolved"`
 	ReviewedConflicts int `json:"reviewedConflicts"`
 	MatchedByFastHash int `json:"matchedByFastHash"`
+	MatchedByPath     int `json:"matchedByPath"`
+	MatchedByName     int `json:"matchedByName"`
+	FilmsLinked       int `json:"filmsLinked"`
+	UsedInCreated     int `json:"usedInCreated"`
 }
 
 func (c *Client) PostResolveSnapshot(ctx context.Context, snapshot ResolveSnapshot) (*ResolveSnapshotResponse, error) {

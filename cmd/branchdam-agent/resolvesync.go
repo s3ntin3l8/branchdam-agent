@@ -356,6 +356,7 @@ func addResolveStats(summary *tray.SyncSummary, stats resolve.Stats) {
 	summary.EdgesAttached += stats.EdgesAttached
 	summary.Removed += stats.Removed
 	summary.FileMissing += stats.FileMissing
+	summary.FilmsLinked += stats.FilmsLinked
 }
 
 // storedResolveScopes is st's scope list, including a resolveScopeId written

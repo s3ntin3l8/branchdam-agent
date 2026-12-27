@@ -49,6 +49,7 @@ type Stats struct {
 	FileMissing       int // clips whose workstation path doesn't exist on disk
 	Refreshed         int // existing unreviewed edges whose evidence changed
 	ReviewedConflicts int // human-reviewed edges requiring manual reconciliation
+	FilmsLinked       int // render jobs whose finished film the server found
 }
 
 // Syncer reads a Resolve project database and submits one complete snapshot
@@ -66,7 +67,8 @@ type Syncer struct {
 	// both miss.
 	ContentIndex nodeindex.Resolver
 	// FastHashes keeps fast hashes between passes; nil hashes anew each time.
-	// Used instead of ContentIndex when the server matches clips.
+	// Used instead of ContentIndex when the server matches clips, and for
+	// rendered files.
 	FastHashes     *FastHashCache
 	SnapshotClient SnapshotSubmitter
 	AgentID        string
@@ -246,7 +248,8 @@ func (s *Syncer) Sync(ctx context.Context) (Stats, error) {
 		s.logger().Info("resolve-sync: skipping timeline items with an empty media file path",
 			"count", noMediaPath)
 	}
-	return s.syncSnapshot(ctx, clips)
+	// Read on the same connection as the clips, before any file is read.
+	return s.syncSnapshot(ctx, clips, s.readRenderJobs(ctx))
 }
 
 // databaseIdentity removes credentials and transport-only query parameters
