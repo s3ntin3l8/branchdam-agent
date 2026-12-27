@@ -329,7 +329,8 @@ func (s *Syncer) syncSnapshot(ctx context.Context, clips []TimelineClip, jobs []
 		// The server's count: it may have identified clips this pass could not.
 		stats.Unresolved, stats.NoRewrite = response.Unresolved, 0
 		s.logger().Info("resolve-sync: snapshot matched by the server", "scopeId", scopeID, "dryRun", s.DryRun,
-			"matchedByFastHash", response.MatchedByFastHash, "unresolved", response.Unresolved)
+			"matchedByFastHash", response.MatchedByFastHash,
+			"matchedByPath", response.MatchedByPath, "matchedByName", response.MatchedByName, "unresolved", response.Unresolved)
 	}
 	if response.ReviewedConflicts > 0 {
 		s.logger().Warn("resolve-sync: human-reviewed edges need manual resolution",
