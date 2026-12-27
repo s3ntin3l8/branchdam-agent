@@ -429,6 +429,7 @@ type spySettings struct {
 	lastLocalPath  string
 	lastLocationID int64
 	lastTier0ID    int64
+	lastServer     ResolveServerInput
 }
 
 func (s *spySettings) Snapshot() SettingsView { return s.snapshot }
@@ -450,6 +451,10 @@ func (s *spySettings) SetString(key, v string) error {
 }
 func (s *spySettings) SetIntegrationPath(id IntegrationID, v string) error {
 	s.lastPathID, s.lastPathVal = id, v
+	return s.setErr
+}
+func (s *spySettings) SetResolveServer(in ResolveServerInput) error {
+	s.lastServer = in
 	return s.setErr
 }
 func (s *spySettings) SetIntegrationRewrites(id IntegrationID, v string) error {

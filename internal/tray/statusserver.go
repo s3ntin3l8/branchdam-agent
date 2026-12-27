@@ -329,7 +329,7 @@ func (s *StatusServer) handleStatusJSON(w http.ResponseWriter, r *http.Request) 
 		view.Status = s.StatusFunc()
 	}
 	if s.SettingsFunc != nil {
-		view.Settings = s.SettingsFunc()
+		view.Settings = s.SettingsFunc().withoutResolveServer()
 	}
 	if err := json.NewEncoder(w).Encode(view); err != nil {
 		log.Printf("tray: status json error: %v", err)

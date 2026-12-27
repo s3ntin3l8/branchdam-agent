@@ -145,7 +145,13 @@ const settings = {
     { ID: 1, Name: "archive", Tier: "TIER3_MASTER_ARCHIVE", RootPath: "/storage" },
     { ID: 2, Name: "staging", Tier: "TIER0_LOCAL_STAGING", RootPath: "/staging" },
   ],
-  Integrations: ["luminar", "resolvedb", "applephotos", "xmp"].map((ID) => ({ ID, Title: ID, Enabled: true })),
+  Integrations: ["luminar", "resolvedb", "applephotos", "xmp"].map((ID) => ({
+    ID,
+    Title: ID,
+    Enabled: true,
+    CatalogPathSet: ID === "resolvedb",
+    ResolveServer: ID === "resolvedb" ? { Host: "h", Port: "5432", Database: "d", User: "", PasswordStored: true } : undefined,
+  })),
 };
 
 const status = {
@@ -219,6 +225,21 @@ const statusOf = (btn) => btn.parent.parent.children.find((c) => c.className.sta
   run(`renderSettingsForm(${JSON.stringify(settings)})`);
   assertNamed("upload mode");
   settings.UploadStream = false;
+
+  // The Resolve server form is among the controls just checked.
+  const labels = body.querySelectorAll("label").map((l) => l.textContent);
+  for (const text of [
+    "Use the project server set up in Resolve",
+    "Also read projects stored on this computer",
+    "Host",
+    "Port (default 5432)",
+    "Database",
+    "User (optional)",
+    "Password (optional)",
+    "Use TLS",
+  ]) {
+    assert.ok(labels.includes(text), `no "${text}" field`);
+  }
 
   // Status spans are live regions.
   for (const el of body.querySelectorAll(".field-status")) assert.equal(el.attrs.role, "status");

@@ -1230,9 +1230,8 @@ function renderAdvancedField(f, sv) {
 // integrationsmenu.go, deleted once this block covered everything it did)
 // used to own.
 // "resolvedb" (tray.IntegrationResolveDB) is the one integration with a
-// database URL instead of a catalog file path, and the only one with
-// path rewrites -- both special-cased here the same way
-// SetIntegrationPath/SetIntegrationRewrites special-case it server-side.
+// database server form (renderResolveServer) instead of a catalog file
+// path, and the only one with path rewrites.
 //
 // "applephotos" (tray.IntegrationApplePhotos) reads a .photoslibrary bundle
 // whose empty path means the default library, contacts branchDAM even in a
@@ -1324,44 +1323,39 @@ function renderIntegrationBlock(iv) {
     ),
   );
 
-  const pathRow = document.createElement("div");
-  pathRow.className = "field-row";
-  const pathLabel = document.createElement("label");
-  pathLabel.textContent = isResolve ? "Database URL" : isApplePhotos ? "Library path" : "Catalog path";
-  pathRow.appendChild(pathLabel);
-  const pathInput = document.createElement("input");
-  pathInput.type = isResolve ? "password" : "text";
-  pathInput.value = isResolve ? "" : (iv.CatalogPath ?? "");
-  // Empty means auto-detect for resolvedb (it probes for a local Resolve
-  // database on every sync pass), not "not set" -- the old placeholder
-  // said "(not set)" here regardless of ID, which read as a blocker for a
-  // field that's actually fine left blank.
-  if (isResolve) pathInput.placeholder = iv.CatalogPathSet ? "(configured — leave blank to keep)" : "(auto-detect)";
-  if (isApplePhotos) pathInput.placeholder = "(default: ~/Pictures/Photos Library.photoslibrary)";
-  labelControl(pathLabel, pathInput);
-  pathRow.appendChild(pathInput);
-  const pathStatus = statusSpan();
-  // commit is shared between a manual edit's "change" event and a
-  // successful Browse pick, same reasoning as renderTextField's own
-  // commit() -- assigning pathInput.value programmatically doesn't fire
-  // "change" on its own, so a Browse pick used to fill the box visually
-  // and never actually save.
-  async function commit() {
-    if (isResolve && pathInput.value === "") return; // blank means "leave unchanged"
-    const app = getApp();
-    if (!app) return;
-    setFieldStatus(pathStatus, "Saving…");
-    try {
-      const sent = pathInput.value;
-      await ownSave(() => app.SetIntegrationPath(iv.ID, sent));
-      setFieldStatus(pathStatus, "Saved", "saved");
-      if (isResolve) pathInput.value = "";
-      markSaved(pathInput, isResolve ? "" : sent);
-    } catch (err) {
-      setFieldStatus(pathStatus, String(err), "error");
+  if (isResolve) {
+    detail.appendChild(renderResolveServer(iv));
+  } else if (!isXMP) {
+    const pathRow = document.createElement("div");
+    pathRow.className = "field-row";
+    const pathLabel = document.createElement("label");
+    pathLabel.textContent = isApplePhotos ? "Library path" : "Catalog path";
+    pathRow.appendChild(pathLabel);
+    const pathInput = document.createElement("input");
+    pathInput.type = "text";
+    pathInput.value = iv.CatalogPath ?? "";
+    if (isApplePhotos) pathInput.placeholder = "(default: ~/Pictures/Photos Library.photoslibrary)";
+    labelControl(pathLabel, pathInput);
+    pathRow.appendChild(pathInput);
+    const pathStatus = statusSpan();
+    // commit is shared between a manual edit's "change" event and a
+    // successful Browse pick, same reasoning as renderTextField's own
+    // commit() -- assigning pathInput.value programmatically doesn't fire
+    // "change" on its own, so a Browse pick used to fill the box visually
+    // and never actually save.
+    async function commit() {
+      const app = getApp();
+      if (!app) return;
+      setFieldStatus(pathStatus, "Saving…");
+      try {
+        const sent = pathInput.value;
+        await ownSave(() => app.SetIntegrationPath(iv.ID, sent));
+        setFieldStatus(pathStatus, "Saved", "saved");
+        markSaved(pathInput, sent);
+      } catch (err) {
+        setFieldStatus(pathStatus, String(err), "error");
+      }
     }
-  }
-  if (!isResolve) {
     const browse = document.createElement("button");
     browse.type = "button";
     browse.textContent = "Browse…";
@@ -1387,19 +1381,17 @@ function renderIntegrationBlock(iv) {
       }
     });
     pathRow.appendChild(browse);
-  }
-  pathInput.addEventListener("change", commit);
-  pathRow.appendChild(pathStatus);
-  if (!isXMP) detail.appendChild(
-    withNote(
-      pathRow,
-      isResolve
-        ? "Empty auto-detects a local Resolve database. Or a Postgres URL, or a file: SQLite URI (opened read-only either way)."
-        : isApplePhotos
+    pathInput.addEventListener("change", commit);
+    pathRow.appendChild(pathStatus);
+    detail.appendChild(
+      withNote(
+        pathRow,
+        isApplePhotos
           ? "Your Photos library bundle (read-only). Empty uses the default library. macOS only; the agent needs Full Disk Access."
           : "Your Luminar catalog file (read-only).",
-    ),
-  );
+      ),
+    );
+  }
 
   if (isResolve) {
     const rewriteRow = document.createElement("div");

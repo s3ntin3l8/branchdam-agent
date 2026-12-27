@@ -269,6 +269,7 @@ func (s *StatusServer) registerAPIRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/settings", s.withAPIAuth(s.handleAPISettingsPost))
 	mux.HandleFunc("POST /api/settings/integration-path", s.withAPIAuth(s.handleAPISettingsIntegrationPath))
 	mux.HandleFunc("POST /api/settings/integration-rewrites", s.withAPIAuth(s.handleAPISettingsIntegrationRewrites))
+	mux.HandleFunc("POST /api/settings/resolve-server", s.withAPIAuth(s.handleAPISettingsResolveServer))
 	mux.HandleFunc("POST /api/settings/path-mappings", s.withAPIAuth(s.handleAPISettingsPathMappings))
 	mux.HandleFunc("POST /api/settings/archive-mapping", s.withAPIAuth(s.handleAPISettingsArchiveMapping))
 	mux.HandleFunc("POST /api/settings/tier0-location", s.withAPIAuth(s.handleAPISettingsTier0Location))

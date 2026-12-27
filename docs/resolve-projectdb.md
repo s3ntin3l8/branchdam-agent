@@ -37,6 +37,34 @@ query parameters such as `password`, `passfile`, and TLS key/certificate paths.
 `databaseUrl` is empty and off when it is set; `true` with a `databaseUrl`
 syncs both.
 
+### In the settings window
+
+The DaVinci Resolve block has two boxes, **Use the project server set up in
+Resolve** (`detectServer`) and **Also read projects stored on this computer**
+(`includeLocal`), each showing the effective value while its key is unset, and
+a form for a server that is not detected or has its own login: host, port
+(default 5432), database, user, password and **Use TLS**. **Save server** has
+the agent build `databaseUrl` from them (`POST /api/settings/resolve-server`):
+
+- User and password are needed only when the server does not use Resolve's
+  default login. With both empty the URL has no login.
+- **Use TLS** off writes `sslmode=disable`; on writes `sslmode=require`, or
+  keeps a stored `verify-ca`/`verify-full`. Other query parameters of the
+  stored URL are kept. A file for those modes' certificates still has to be
+  named in `config.yaml`.
+- The stored password is never shown. An empty password field keeps it while
+  host, port and user are unchanged; otherwise the save is refused until the
+  password is entered again. To drop a stored password, remove the server and
+  enter it again without one.
+- A `file:` URL, a `${VAR}` placeholder, several hosts, a `hostaddr` or
+  `service` parameter, a setting given two different values (in the URL and as
+  a query parameter), an unescaped `@` after the host, or a URL that does not
+  parse is shown only as set in the config file. The form returns after **Remove server**, which clears
+  `databaseUrl`.
+
+The box for the detected server is off while a server is entered, because
+`databaseUrl` turns detection off.
+
 Local discovery runs on every pass. It takes the single-file database at
 `.../Support/Manager/Cache/sqlite/DaVinciResolveDatabase.db` when it exists,
 and every `Project.db` under `Resolve Projects/Users/<user>/Projects` in the
