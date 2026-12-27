@@ -35,8 +35,8 @@ const discoveryTimeout = 5 * time.Second
 // run inside Sync and are released before it returns -- the database may be
 // actively written to by DaVinci Resolve, and re-resolving the node index
 // per pass means a regenerated index file is picked up without a tray
-// restart. client is nil in dry-run mode, mirroring luminarSyncer's own
-// treatment.
+// restart. A dry run still has the snapshot client: a server that matches
+// clips answers it without changing anything.
 type resolveDBSyncer struct {
 	checker        nodeindex.ContentChecker
 	snapshotClient resolve.SnapshotSubmitter
@@ -64,6 +64,8 @@ type resolveDBSyncer struct {
 	saveState func(func(*runtimeState.State)) error
 	// hashes: see luminarSyncer.hashes.
 	hashes nodeindex.HashCache
+	// fastHashes is used instead of hashes when the server matches clips.
+	fastHashes resolve.FastHashCache
 }
 
 // resolveSource is one database of a pass.
@@ -76,6 +78,7 @@ type resolveSource struct {
 
 func (s *resolveDBSyncer) Sync(ctx context.Context) (tray.SyncSummary, error) {
 	summary := tray.SyncSummary{DryRun: s.dryRun}
+	s.fastHashes.BeginPass()
 	if s.loadState != nil {
 		if st, err := s.loadState(); err != nil {
 			slog.Warn("resolve: could not read runtime state", "err", err)
@@ -255,6 +258,7 @@ func (s *resolveDBSyncer) syncSource(ctx context.Context, src resolveSource) (re
 		Index:          fastIdx,
 		RewrittenIndex: fileIdx,
 		ContentIndex:   contentIdx,
+		FastHashes:     &s.fastHashes,
 		SnapshotClient: s.snapshotClient,
 		AgentID:        s.agentID,
 		DatabaseURL:    src.url,
@@ -341,6 +345,7 @@ func addResolveStats(summary *tray.SyncSummary, stats resolve.Stats) {
 	// Source-less members still reach the server to protect an existing
 	// edge; the Resolve UI labels this count "unresolved", not "skipped".
 	summary.Skipped += stats.Unresolved + stats.NoRewrite
+	summary.Unidentified += stats.Unresolved + stats.NoRewrite
 	// Reviewed edges remain intact but need operator attention.
 	// Surface them in the tray's existing error count.
 	summary.Errors += stats.ReviewedConflicts

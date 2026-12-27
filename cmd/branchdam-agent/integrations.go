@@ -216,7 +216,7 @@ var integrationBuilders = []IntegrationBuilder{
 			// Ready returns true for Enabled alone, so this syncer is
 			// always constructed and each pass decides what it has to do.
 			var snapshotClient resolve.SnapshotSubmitter
-			if !r.DryRun && client != nil {
+			if client != nil {
 				snapshotClient = client
 			}
 			var checker nodeindex.ContentChecker

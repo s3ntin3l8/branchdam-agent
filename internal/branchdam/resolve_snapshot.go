@@ -16,6 +16,9 @@ type ResolveSnapshot struct {
 	Memberships             []ResolveSnapshotMembership `json:"memberships"`
 	LegacyTimelineNodeUUIDs []string                    `json:"legacyTimelineNodeUuids,omitempty"`
 	RetireScopeID           string                      `json:"retireScopeId,omitempty"`
+	// DryRun asks for the counts without any change. Send it only to a server
+	// listing CapabilityResolveClipMatching.
+	DryRun bool `json:"dryRun,omitempty"`
 }
 
 type ResolveSnapshotTimeline struct {
@@ -31,6 +34,11 @@ type ResolveSnapshotMembership struct {
 	MediaFilePath  string          `json:"mediaFilePath"`
 	SourceNodeUUID string          `json:"sourceNodeUuid,omitempty"`
 	EvidenceJSON   json.RawMessage `json:"evidenceJson,omitempty"`
+	// FastHash and SizeBytes let the server identify a member without a
+	// SourceNodeUUID. Send them only to a server listing
+	// CapabilityResolveClipMatching.
+	FastHash  string `json:"fastHash,omitempty"`
+	SizeBytes int64  `json:"sizeBytes,omitempty"`
 }
 
 type ResolveSnapshotResponse struct {
@@ -40,6 +48,7 @@ type ResolveSnapshotResponse struct {
 	Unchanged         int `json:"unchanged"`
 	Unresolved        int `json:"unresolved"`
 	ReviewedConflicts int `json:"reviewedConflicts"`
+	MatchedByFastHash int `json:"matchedByFastHash"`
 }
 
 func (c *Client) PostResolveSnapshot(ctx context.Context, snapshot ResolveSnapshot) (*ResolveSnapshotResponse, error) {

@@ -66,6 +66,7 @@ type SyncSummary struct {
 	Emitted               int // posted, or -- in a dry run -- that WOULD have been posted
 	Skipped               int // candidates without a resolvable endpoint; snapshot sync may still transmit them as protected unresolved memberships
 	Errors                int // per-edge POST failures; the pass itself still completed
+	Unidentified          int // Resolve clips no node was found for
 	VirtualNodes          int // virtual project nodes created (or, in a dry run, that would have been)
 	EdgesAttached         int // PROJECT_SIDECAR edges emitted (or, in a dry run, that would have been)
 	EvidenceOnly          int // clips whose evidence was logged but no edge emitted (deprecated, kept for compat)

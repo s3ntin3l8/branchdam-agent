@@ -10,6 +10,9 @@ const (
 	CapabilityCatalogSnapshot = "catalogSnapshot"
 	CapabilityCheckContent    = "checkContent"
 	CapabilityImports         = "imports"
+	// CapabilityResolveClipMatching gates request fields an older server
+	// rejects, so it is checked with HasCapability, not lacksCapability.
+	CapabilityResolveClipMatching = "resolveClipMatching"
 )
 
 // negotiation is what the last successful handshake said about the server.
@@ -31,6 +34,13 @@ func (c *Client) noteHandshake(hs *HandshakeResponse) {
 func (c *Client) lacksCapability(name string) bool {
 	n := c.negotiated.Load()
 	return n != nil && len(n.capabilities) > 0 && !slices.Contains(n.capabilities, name)
+}
+
+// HasCapability reports that the last successful handshake listed name. It is
+// false before one and for a server that lists nothing.
+func (c *Client) HasCapability(name string) bool {
+	n := c.negotiated.Load()
+	return n != nil && slices.Contains(n.capabilities, name)
 }
 
 // MinClientVersion is the minClientVersion of the last successful handshake:

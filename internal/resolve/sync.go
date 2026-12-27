@@ -64,7 +64,10 @@ type Syncer struct {
 	// ContentIndex is an optional last-resort resolver (ContentHashResolver)
 	// queried with the workstation path only after Index and RewrittenIndex
 	// both miss.
-	ContentIndex   nodeindex.Resolver
+	ContentIndex nodeindex.Resolver
+	// FastHashes keeps fast hashes between passes; nil hashes anew each time.
+	// Used instead of ContentIndex when the server matches clips.
+	FastHashes     *FastHashCache
 	SnapshotClient SnapshotSubmitter
 	AgentID        string
 	DatabaseURL    string
@@ -210,8 +213,8 @@ func (s *Syncer) RetireScope(ctx context.Context, scopeID string) (Stats, error)
 }
 
 // Sync reads timeline clips from s.DB and submits them as one snapshot (see
-// syncSnapshot). In dry-run mode it logs what would be submitted without
-// calling the server.
+// syncSnapshot). In dry-run mode nothing changes: a server that matches clips
+// is asked for the counts, and any other is not called.
 func (s *Syncer) Sync(ctx context.Context) (Stats, error) {
 	query := s.Query
 	if query == "" {
