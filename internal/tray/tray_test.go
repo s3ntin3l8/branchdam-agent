@@ -274,6 +274,7 @@ func (fakeSettings) SetBool(_ string, _ bool) error                         { re
 func (fakeSettings) SetInt(_ string, _ int) error                           { return nil }
 func (fakeSettings) SetStringSlice(_ string, _ []string) error              { return nil }
 func (fakeSettings) SetString(_, _ string) error                            { return nil }
+func (fakeSettings) SetResolveServer(_ ResolveServerInput) error            { return nil }
 func (fakeSettings) SetIntegrationPath(_ IntegrationID, _ string) error     { return nil }
 func (fakeSettings) SetIntegrationRewrites(_ IntegrationID, _ string) error { return nil }
 func (fakeSettings) SetPathMappings(_ []PathMappingEntry) error             { return nil }

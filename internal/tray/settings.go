@@ -207,6 +207,9 @@ type IntegrationView struct {
 	// Unsupported is true when this integration cannot run on this OS
 	// (Apple Photos off macOS): it never registers a syncer, even enabled.
 	Unsupported bool
+	// ResolveServer is the Resolve project server form's state; nil for
+	// every other integration.
+	ResolveServer *ResolveServerView `json:",omitempty"`
 }
 
 // PathMappingEntry is one workstation-path -> container-path translation
@@ -311,6 +314,12 @@ type Settings interface {
 	// read-only, and Tier-0 receives no bytes.
 	SetTier0Location(locationID int64) error
 
+	// SetResolveServer builds integrations.resolvedb.databaseUrl from the
+	// settings form's fields. It refuses to replace a value only the config
+	// file can express, and to reuse a stored password for another host,
+	// port or user. No error it returns holds the password.
+	SetResolveServer(in ResolveServerInput) error
+
 	// Pair atomically saves server.baseUrl, server.apiKey, and agentId into
 	// the config and reconfigures the running agent/tray.
 	Pair(server, key, agent string) error
@@ -331,13 +340,12 @@ type Settings interface {
 	// SetStringSlice (validated per key by cmd/branchdam-agent's
 	// validate*Change before config.Patch) or a dedicated setter
 	// (SetPathMappings, SetArchiveMapping, SetTier0Location,
-	// SetIntegrationPath, SetIntegrationRewrites, Pair).
+	// SetIntegrationPath, SetIntegrationRewrites, SetResolveServer, Pair).
 	// config.yaml stays the source of truth and stays hand-editable.
 	// cmd/branchdam-agent's TestEveryConfigKeyIsSettable walks every yaml
 	// key of config.Config and fails on one with no setter, except a short
 	// allowlist: integrations.nodeIndexPath (its setting was removed, the key
-	// stays as a hand-edited optional fallback) and
-	// integrations.resolvedb.includeLocal (its setter is #717).
+	// stays as a hand-edited optional fallback).
 	//
 	// See docs/tray-settings-inventory.md. Remove an entry from both
 	// places in the PR that adds its setter.

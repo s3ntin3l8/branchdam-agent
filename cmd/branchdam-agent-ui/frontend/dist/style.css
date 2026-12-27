@@ -367,6 +367,13 @@ ul { margin: 4px 0; padding-left: 18px; }
   background: var(--surface-sunken);
 }
 .field-row > button { grid-column: browse; }
+/* Buttons that act on a whole group of fields (the Resolve server form),
+   under its inputs. */
+.field-row > .row-actions {
+  grid-column: input / span 2;
+  display: flex;
+  gap: 6px;
+}
 .field-row > .field-status {
   grid-column: input / span 2;
   font-size: 11px;

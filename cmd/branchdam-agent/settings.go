@@ -64,8 +64,11 @@ type configSettings struct {
 	// taken by Snapshot, which stays readable while a save runs.
 	saveMu sync.Mutex
 
-	mu              sync.Mutex
-	cfg             config.Config
+	mu  sync.Mutex
+	cfg config.Config
+	// rawResolveURL is resolvedb.databaseUrl as the file writes it, read
+	// along with cfg -- Snapshot's Resolve server form.
+	rawResolveURL   string
 	restartRequired bool
 	// restartKeys lists the restart-only keys whose saved value differs
 	// from the one this process applied at startup (restartRequiredKeys).
@@ -124,6 +127,8 @@ func newConfigSettings(path string, cfg config.Config, runner *tray.Runner) *con
 		cfg:     cfg,
 		runner:  runner,
 		applied: cfg,
+
+		rawResolveURL: rawResolveURL(path),
 	}
 }
 
@@ -250,6 +255,9 @@ func (s *configSettings) Snapshot() tray.SettingsView {
 			PathRewritesSet:     pathRewritesSet,
 			Unsupported:         b.Unsupported != nil && b.Unsupported(),
 		})
+		if b.ID == tray.IntegrationResolveDB {
+			integrations[len(integrations)-1].ResolveServer = resolveServerView(s.rawResolveURL, cfg.Integrations.ResolveDB)
+		}
 	}
 
 	return tray.SettingsView{
@@ -318,9 +326,11 @@ func toServerLocations(locs []branchdam.StorageLocation) []tray.ServerLocation {
 	return out
 }
 
-// databaseURLDisplay never exposes userinfo, hosts, database names, or query
-// parameters on the loopback status page. The full URL remains only in the
-// mode-0600 config file and the in-memory syncer.
+// databaseURLDisplay is IntegrationView.CatalogPath for a database URL: the
+// scheme only, so the unauthenticated status page shows no userinfo, host,
+// database name or query parameter. The settings API also carries the host,
+// port, database and user (ResolveServerView), never the password; the full
+// URL stays in the mode-0600 config file and the in-memory syncer.
 func databaseURLDisplay(raw string) string {
 	u, err := url.Parse(raw)
 	if err != nil || u.Scheme == "" {
@@ -436,6 +446,10 @@ func (s *configSettings) validateBoolChange(key string, v bool) error {
 		// engine (Runner.ReconfigureWithModes), so the whole mode applies
 		// together once that ingest finishes.
 		cfg.Ingest.UploadStream = new(v)
+	case "integrations.resolvedb.includeLocal":
+		cfg.Integrations.ResolveDB.IncludeLocal = new(v)
+	case "integrations.resolvedb.detectServer":
+		cfg.Integrations.ResolveDB.DetectServer = new(v)
 	default:
 		// config.Patch does no schema validation of its own -- these three
 		// switches (this one plus validateIntChange/validateStringChange
@@ -1209,9 +1223,11 @@ func (s *configSettings) reload() error {
 	configIncomplete := len(missingFields) > 0
 
 	engine := ingest.NewEngine(client, newCfg.AgentID, newCfg.Ingest, newCfg.PathMappings)
+	rawURL := rawResolveURL(s.path)
 
 	s.mu.Lock()
 	s.cfg = newCfg
+	s.rawResolveURL = rawURL
 	s.client = client
 	s.applyServerLocationsLocked(locations, newCfg.Server.BaseURL)
 	s.restartKeys = restartRequiredKeys(s.applied, newCfg)

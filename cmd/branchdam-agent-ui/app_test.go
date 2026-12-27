@@ -4,12 +4,14 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"reflect"
 	"regexp"
 	"runtime"
 	"strings"
@@ -254,6 +256,35 @@ func TestSetIntegrationPathPostsIDAndValue(t *testing.T) {
 	}
 	if !strings.Contains(string(gotBody), `"id":"luminar"`) || !strings.Contains(string(gotBody), `"value":"/data/catalog.db"`) {
 		t.Errorf("request body = %s, want id/value pair", gotBody)
+	}
+}
+
+func TestSetResolveServerPostsTheForm(t *testing.T) {
+	withTempAgentDir(t)
+	if _, err := sessiontoken.Generate(); err != nil {
+		t.Fatal(err)
+	}
+
+	var got map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/api/settings/resolve-server" {
+			t.Errorf("method/path = %s %s, want POST /api/settings/resolve-server", r.Method, r.URL.Path)
+		}
+		if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
+			t.Error(err)
+		}
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	defer srv.Close()
+	withStatusServerAddr(t, strings.TrimPrefix(srv.URL, "http://"))
+
+	a := newTestApp(t)
+	if _, err := a.SetResolveServer(ResolveServerInput{Host: "h", Port: "5433", Database: "d", User: "u", Password: "p", UseTLS: true}); err != nil {
+		t.Fatalf("SetResolveServer: %v", err)
+	}
+	want := map[string]any{"host": "h", "port": "5433", "database": "d", "user": "u", "password": "p", "useTls": true}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("request body = %v, want %v", got, want)
 	}
 }
 
