@@ -69,6 +69,7 @@ type ResolveSnapshotResponse struct {
 	MatchedByName     int `json:"matchedByName"`
 	FilmsLinked       int `json:"filmsLinked"`
 	UsedInCreated     int `json:"usedInCreated"`
+	FilmsSuggested    int `json:"filmsSuggested"`
 }
 
 func (c *Client) PostResolveSnapshot(ctx context.Context, snapshot ResolveSnapshot) (*ResolveSnapshotResponse, error) {
