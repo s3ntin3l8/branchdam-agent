@@ -54,6 +54,40 @@ that uses large files straight from a network share may not finish that way.
 
 The window's Resolve row shows how many clips could not be identified.
 
+## Finished films (render jobs)
+
+A server whose handshake lists `resolveRenders` also gets the finished jobs of
+Resolve's render queue, so it can link a film to the clips it was cut from.
+Without the capability, or before the first handshake, they are not read.
+
+Read from the table `SyRecordInfo`, on the same connection as the clips: the
+rows with `Status` `COMPLETE`, their job ID, timeline, first and last frame,
+frame count and frame rate, and from `FieldsBlob` the output path
+(`RenderFilePath`) and the start time (`StartRecordingTime`). Only PostgreSQL
+jobs have been checked against a real library; SQLite databases have the same
+columns.
+
+A job is sent when its timeline is in the snapshot and its output is a regular
+file on this machine that is not older than the job. Of several jobs that name
+one path only the newest counts. The agent sends the file's `fastHash` and size,
+the job's length, and the clips of the timeline that overlap the rendered range
+(a clip whose position cannot be read is included). The file itself is not
+uploaded. A file that changes while it is read is left for the next pass. A
+missing table or column, or a job that cannot be read, is logged; the clips
+sync as usual.
+
+For a film to be linked:
+
+- the job must still be in Resolve's render queue at the next sync (the server
+  keeps a job once it has seen it), and
+- the film itself must be in branchDAM, for example through ingest or the edit
+  inbox. It may arrive later.
+
+A file exported as "individual clips" names only the first one; the server tells
+it apart by its length.
+
+The window's Resolve row shows how many films are linked, in a dry run too.
+
 ## Which databases are synced
 
 `databaseUrl` names one `file:` or `postgres://` database.

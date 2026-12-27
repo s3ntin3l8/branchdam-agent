@@ -68,7 +68,7 @@ func ScopeID(databaseURL string) string {
 // edge) and the snapshot is still posted. No baseline is advanced on transport
 // failure or a server-side rollback; the next pass retries the same
 // authoritative snapshot.
-func (s *Syncer) syncSnapshot(ctx context.Context, clips []TimelineClip) (Stats, error) {
+func (s *Syncer) syncSnapshot(ctx context.Context, clips []TimelineClip, jobs []renderJob) (Stats, error) {
 	groups := make(map[snapshotMembershipKey][]TimelineClip, len(clips))
 	timelineNames := make(map[string]string)
 	uniquePaths := make(map[string]bool)
@@ -296,6 +296,12 @@ func (s *Syncer) syncSnapshot(ctx context.Context, clips []TimelineClip) (Stats,
 	if s.SnapshotClient == nil {
 		return stats, fmt.Errorf("resolve: snapshot client unavailable")
 	}
+	// Rendered files are read last, so they cannot use up the clips' time.
+	renders, err := s.buildRenders(ctx, jobs, clips, timelineNames)
+	if err != nil {
+		return stats, err
+	}
+	snapshot.Renders = renders
 	if s.DryRun {
 		// The server does the whole reconciliation and rolls it back.
 		snapshot.DryRun = true
@@ -314,6 +320,11 @@ func (s *Syncer) syncSnapshot(ctx context.Context, clips []TimelineClip) (Stats,
 	stats.Removed = response.Removed
 	stats.Unchanged = response.Unchanged
 	stats.ReviewedConflicts = response.ReviewedConflicts
+	stats.FilmsLinked = response.FilmsLinked
+	if len(snapshot.Renders) > 0 {
+		s.logger().Info("resolve-sync: render jobs sent", "scopeId", scopeID, "dryRun", s.DryRun,
+			"jobs", len(snapshot.Renders), "filmsLinked", response.FilmsLinked, "usedInCreated", response.UsedInCreated)
+	}
 	if match {
 		// The server's count: it may have identified clips this pass could not.
 		stats.Unresolved, stats.NoRewrite = response.Unresolved, 0

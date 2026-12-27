@@ -1097,6 +1097,7 @@ function formatSyncSummary(s) {
   const skipped = s.AnnotationsSkipped ?? s.annotationsSkipped ?? 0;
   const unchecked = s.AnnotationsUnchecked ?? s.annotationsUnchecked ?? 0;
   const unidentified = s.Unidentified ?? s.unidentified ?? 0;
+  const films = s.FilmsLinked ?? s.filmsLinked ?? 0;
 
   // XMP sidecar passes never link anything, and send only when something changed.
   const annotationsOnly = Boolean(s.AnnotationsOnly ?? s.annotationsOnly);
@@ -1120,6 +1121,10 @@ function formatSyncSummary(s) {
   }
   if (annotationsOnly && errors > 0) {
     parts.push(`${errors} unreadable`);
+  }
+  if (films > 0) {
+    const noun = films === 1 ? "film" : "films";
+    parts.push(dryRun ? `would link ${films} ${noun}` : `${films} ${noun} linked`);
   }
   if (unidentified > 0) {
     parts.push(`${unidentified} ${unidentified === 1 ? "clip" : "clips"} not identified`);

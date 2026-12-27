@@ -5,5 +5,9 @@
   "unchanged": 4,
   "unresolved": 5,
   "reviewedConflicts": 6,
-  "matchedByFastHash": 7
+  "matchedByFastHash": 7,
+  "matchedByPath": 8,
+  "matchedByName": 9,
+  "filmsLinked": 10,
+  "usedInCreated": 11
 }

@@ -13,6 +13,9 @@ const (
 	// CapabilityResolveClipMatching gates request fields an older server
 	// rejects, so it is checked with HasCapability, not lacksCapability.
 	CapabilityResolveClipMatching = "resolveClipMatching"
+	// CapabilityResolveRenders gates the snapshot's renders, likewise with
+	// HasCapability.
+	CapabilityResolveRenders = "resolveRenders"
 )
 
 // negotiation is what the last successful handshake said about the server.
