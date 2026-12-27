@@ -2,9 +2,13 @@ package main
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/s3ntin3l8/branchdam-agent/internal/branchdam"
@@ -134,5 +138,18 @@ func TestRegisterServerProbeWiresRealClient(t *testing.T) {
 	}
 	if !result.OK || result.Version != "1.10.0" {
 		t.Errorf("got %+v, want OK=true Version=1.10.0", result)
+	}
+}
+
+func TestWithLocalNetworkHint(t *testing.T) {
+	orig := &url.Error{Op: "Post", URL: "https://dam.local", Err: fmt.Errorf("dial tcp: %w", syscall.EHOSTUNREACH)}
+	for goos, want := range map[string]bool{"darwin": true, "linux": false} {
+		err := withLocalNetworkHint(goos, orig)
+		if got := strings.Contains(err.Error(), "Local Network"); got != want {
+			t.Errorf("%s: %q has the hint = %v, want %v", goos, err, got, want)
+		}
+		if !errors.Is(err, orig) || !branchdam.IsTransportError(err) {
+			t.Errorf("%s: %q lost the wrapped transport error", goos, err)
+		}
 	}
 }

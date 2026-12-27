@@ -721,9 +721,12 @@ type Runner struct {
 	// server.apiKey or server.baseUrl must not leave this probing a stale
 	// client indefinitely -- the same staleness class SetIntegrationSyncers'
 	// own doc comment describes for issue #57.
-	probe         ServerProbe
-	lastProbe     *ProbeResult
-	inFlightProbe bool
+	probe     ServerProbe
+	lastProbe *ProbeResult
+	// probeSucceeded records that some probe has stored a success, which
+	// ends RunStartupServerProbe.
+	probeSucceeded bool
+	inFlightProbe  bool
 
 	// onSuccessfulHandshake is invoked after every TriggerDrain pass
 	// whose HandshakeOK is true, with the just-stamped

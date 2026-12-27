@@ -728,6 +728,15 @@ func (r *Runner) TriggerServerProbe(ctx context.Context) (result ProbeResult, ra
 		return ProbeResult{}, false
 	}
 
+	result = r.runProbe(ctx, probe)
+	r.storeProbe(result)
+
+	return result, true
+}
+
+// runProbe makes one call to probe without storing the result. The caller
+// holds probeMu.
+func (r *Runner) runProbe(ctx context.Context, probe ServerProbe) ProbeResult {
 	r.mu.Lock()
 	r.inFlightProbe = true
 	r.mu.Unlock()
@@ -743,13 +752,16 @@ func (r *Runner) TriggerServerProbe(ctx context.Context) (result ProbeResult, ra
 	if disabled {
 		err = accountDisabledError{}
 	}
-	result = ProbeResult{At: time.Now(), Version: version, Err: err, OK: err == nil, Redirected: errors.Is(err, ErrProbeRedirected)}
+	return ProbeResult{At: time.Now(), Version: version, Err: err, OK: err == nil, Redirected: errors.Is(err, ErrProbeRedirected)}
+}
 
+// storeProbe publishes result as Status().ServerProbe. The caller holds
+// probeMu.
+func (r *Runner) storeProbe(result ProbeResult) {
 	r.mu.Lock()
+	defer r.mu.Unlock()
 	r.lastProbe = &result
-	r.mu.Unlock()
-
-	return result, true
+	r.probeSucceeded = r.probeSucceeded || result.OK
 }
 
 // TriggerSync runs one Sync pass for id via the registered
