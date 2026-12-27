@@ -155,10 +155,10 @@ func newestPerOutput(jobs []renderJob) []renderJob {
 }
 
 // buildRenders turns jobs into the snapshot's renders: those of a timeline in
-// the snapshot whose output is a file on this machine. Only a cancelled pass is
-// an error.
+// the snapshot whose output is a file on this machine. Online-only outputs are
+// added to onlineOnly. Only a cancelled pass is an error.
 func (s *Syncer) buildRenders(ctx context.Context, jobs []renderJob, clips []TimelineClip,
-	timelines map[string]string) ([]branchdam.ResolveSnapshotRender, error) {
+	timelines map[string]string, onlineOnly map[string]bool) ([]branchdam.ResolveSnapshotRender, error) {
 	cache := s.FastHashes
 	if cache == nil {
 		cache = &FastHashCache{}
@@ -186,6 +186,10 @@ func (s *Syncer) buildRenders(ctx context.Context, jobs []renderJob, clips []Tim
 		file, err := cache.fingerprintFile(ctx, filepath.Clean(job.fields.path))
 		if errors.Is(ctx.Err(), context.Canceled) {
 			return nil, ctx.Err()
+		}
+		if errors.Is(err, errOnlineOnly) {
+			onlineOnly[filepath.Clean(job.fields.path)] = true
+			continue
 		}
 		if err != nil {
 			unreadable++

@@ -81,6 +81,7 @@ make build-darwin-app# Assembles macOS .app bundle via tools/mkbundle
 | `internal/localdelete` | Local edit copy deletions in both directions: reports copies the user deleted (`EVENT_NODE_DELETED`), and **trashes or deletes local files** the server asked to remove (`RemoveTrashed`, falling back to a permanent delete when the OS trash fails) |
 | `internal/ostrash` | **Trashes local files**: moves a file to the Windows Recycle Bin, macOS Trash or freedesktop Trash; used by `localdelete` |
 | `internal/eject` | Safe eject of removable media and the mount-point check that auto-eject relies on |
+| `internal/cloudfile` | Tells from a stat, without opening it, whether a file is online-only in a cloud folder (macOS, Windows), so `internal/resolve` and `internal/nodeindex` do not download it |
 | `internal/netgate` | Metered-connection probe behind the upload and drain gates |
 | `internal/resolve` | Reads DaVinci Resolve's project database (PostgreSQL or SQLite) and sends timeline-to-clip snapshots to the server |
 | `internal/naming` | Port of branchDAM's stem/suffix algorithm (invariant 10) |

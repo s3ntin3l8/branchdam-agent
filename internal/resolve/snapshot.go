@@ -154,6 +154,9 @@ func (s *Syncer) syncSnapshot(ctx context.Context, clips []TimelineClip, jobs []
 		return "", false, err
 	}
 	match := s.serverMatchesClips()
+	// Clips and rendered files left unread, logged together when the pass ends.
+	onlineOnly := make(map[string]bool)
+	defer s.logOnlineOnly(onlineOnly)
 	// evidence builds the evidenceJson of one membership from the clips at
 	// paths in one timeline.
 	evidence := func(timelineID string, paths []string) ([]byte, error) {
@@ -244,7 +247,7 @@ func (s *Syncer) syncSnapshot(ctx context.Context, clips []TimelineClip, jobs []
 	// Only unresolved members are in the snapshot so far. Reading files comes
 	// after every index lookup, so it cannot use up their time.
 	if match {
-		if err := s.addFastHashes(ctx, snapshot.Memberships, evidence); err != nil {
+		if err := s.addFastHashes(ctx, snapshot.Memberships, evidence, onlineOnly); err != nil {
 			return stats, err
 		}
 	}
@@ -297,7 +300,7 @@ func (s *Syncer) syncSnapshot(ctx context.Context, clips []TimelineClip, jobs []
 		return stats, fmt.Errorf("resolve: snapshot client unavailable")
 	}
 	// Rendered files are read last, so they cannot use up the clips' time.
-	renders, err := s.buildRenders(ctx, jobs, clips, timelineNames)
+	renders, err := s.buildRenders(ctx, jobs, clips, timelineNames, onlineOnly)
 	if err != nil {
 		return stats, err
 	}

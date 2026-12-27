@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/s3ntin3l8/branchdam-agent/internal/branchdam"
+	"github.com/s3ntin3l8/branchdam-agent/internal/cloudfile"
 	"github.com/s3ntin3l8/branchdam-agent/internal/hashing"
 )
 
@@ -29,6 +30,7 @@ var (
 	errChanged    = errors.New("resolve: file changed while it was read")
 	errNotReached = errors.New("resolve: pass deadline reached before the file was read")
 	errStalled    = errors.New("resolve: file read did not finish in time")
+	errOnlineOnly = errors.New("resolve: file is online-only; not downloaded")
 )
 
 type fastHashEntry struct {
@@ -45,9 +47,12 @@ type FastHashCache struct {
 	failed  map[string]error // unreadable in this pass
 	reading map[string]bool  // reads not finished yet
 
-	// Test hooks; zero means hashing.FastHash and fastHashReadTimeout.
-	hash    func(io.ReaderAt, int64) (string, error)
-	timeout time.Duration
+	// Test hooks; zero means hashing.FastHash, fastHashReadTimeout, os.Open
+	// and cloudfile.OnlineOnly.
+	hash       func(io.ReaderAt, int64) (string, error)
+	timeout    time.Duration
+	open       func(string) (*os.File, error)
+	onlineOnly func(fs.FileInfo) bool
 }
 
 // BeginPass lets files that could not be read before be tried again.
@@ -150,10 +155,21 @@ func (c *FastHashCache) read(ctx context.Context, path string, hash func(io.Read
 	if ok && e.size == size && e.mtime == mtime {
 		return fastHashResult{hash: e.hash, size: size, mtime: mtime}
 	}
+	onlineOnly, open := c.onlineOnly, c.open
+	if onlineOnly == nil {
+		onlineOnly = cloudfile.OnlineOnly
+	}
+	if open == nil {
+		open = os.Open
+	}
+	// Opening an online-only file would make its provider download it.
+	if onlineOnly(info) {
+		return fastHashResult{err: errOnlineOnly}
+	}
 	if ctx.Err() != nil {
 		return fastHashResult{err: errNotReached}
 	}
-	f, err := os.Open(path)
+	f, err := open(path)
 	if err != nil {
 		return fastHashResult{err: err}
 	}
@@ -193,9 +209,10 @@ func (s *Syncer) serverMatchesClips() bool {
 
 // addFastHashes sets fastHash, sizeBytes and evidence on every member of
 // unresolved whose file can be read. The others are left as they are, so they
-// stay in the snapshot. Only a cancelled pass is an error.
+// stay in the snapshot; online-only files are added to onlineOnly. Only a
+// cancelled pass is an error.
 func (s *Syncer) addFastHashes(ctx context.Context, unresolved []branchdam.ResolveSnapshotMembership,
-	evidence func(timelineID string, paths []string) ([]byte, error)) error {
+	evidence func(timelineID string, paths []string) ([]byte, error), onlineOnly map[string]bool) error {
 	cache := s.FastHashes
 	if cache == nil {
 		cache = &FastHashCache{}
@@ -213,6 +230,8 @@ func (s *Syncer) addFastHashes(ctx context.Context, unresolved []branchdam.Resol
 			return ctx.Err()
 		}
 		switch {
+		case errors.Is(err, errOnlineOnly):
+			onlineOnly[m.MediaFilePath] = true
 		case errors.Is(err, errNotReached):
 			notReached[m.MediaFilePath] = true
 		case err != nil:
@@ -235,4 +254,14 @@ func (s *Syncer) addFastHashes(ctx context.Context, unresolved []branchdam.Resol
 			"files", len(notReached))
 	}
 	return nil
+}
+
+// logOnlineOnly reports the files of one pass that were left unread because
+// they are online-only.
+func (s *Syncer) logOnlineOnly(paths map[string]bool) {
+	if len(paths) == 0 {
+		return
+	}
+	s.logger().Warn("resolve-sync: not downloading online-only files; they are not identified",
+		"files", len(paths), "example", slices.Min(slices.Collect(maps.Keys(paths))))
 }
