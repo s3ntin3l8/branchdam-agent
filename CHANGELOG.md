@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.32.1](https://github.com/s3ntin3l8/branchdam-agent/compare/v1.32.0...v1.32.1) (2026-12-27)
+
+
+### Bug Fixes
+
+* **resolve:** do not download online-only cloud files to identify clips ([9c06c9b](https://github.com/s3ntin3l8/branchdam-agent/commit/9c06c9b0315685aede47d51b2427f86d1e5cc4e8))
+* **tray:** the server shows as unreachable after a self-update until the next check ([c251f12](https://github.com/s3ntin3l8/branchdam-agent/commit/c251f1256df5d35028d48cac7d67f7e87ffd86c2)), refs [#740](https://github.com/s3ntin3l8/branchdam-agent/issues/740)
+
 ## [1.32.0](https://github.com/s3ntin3l8/branchdam-agent/compare/v1.31.0...v1.32.0) (2026-12-27)
 
 
