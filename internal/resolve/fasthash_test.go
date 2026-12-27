@@ -60,36 +60,58 @@ func fingerprinted(s branchdam.ResolveSnapshot) map[string]bool {
 	return got
 }
 
+// manualDeadline is a context whose deadline expires when done is closed.
+type manualDeadline struct {
+	context.Context
+	done chan struct{}
+}
+
+func (c *manualDeadline) Done() <-chan struct{} { return c.done }
+
+func (c *manualDeadline) Err() error {
+	select {
+	case <-c.done:
+		return context.DeadlineExceeded
+	default:
+		return nil
+	}
+}
+
 func TestFastHashStalledReadAndDeadlineStillPost(t *testing.T) {
 	paths := writeClips(t, "a.mov", "b.mov", "c.mov")
 	release := make(chan struct{})
 	defer close(release)
 	var logs bytes.Buffer
 	for _, tc := range []struct {
-		name          string
-		perFile, pass time.Duration
-		want          map[string]bool
-		log           string
+		name    string
+		perFile time.Duration
+		expire  bool // the pass deadline expires while b stalls
+		want    map[string]bool
+		log     string
 	}{
 		// b stalls: it is given up on after its own bound and c is still read.
-		{"per-file bound", 100 * time.Millisecond, 10 * time.Second,
+		// The bound is generous because a and c must be read within it.
+		{"per-file bound", 2 * time.Second, false,
 			map[string]bool{"a.mov": true, "b.mov": false, "c.mov": true}, "cannot read clips"},
 		// b stalls until the pass deadline: b and c go without a hash.
-		{"pass deadline", 10 * time.Second, time.Second,
+		{"pass deadline", time.Minute, true,
 			map[string]bool{"a.mov": true, "b.mov": false, "c.mov": false}, "files=2"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			logs.Reset()
+			// Expired by hand, so a slow database read cannot use it up.
+			ctx := &manualDeadline{Context: context.Background(), done: make(chan struct{})}
 			cache := &FastHashCache{timeout: tc.perFile, hash: func(r io.ReaderAt, size int64) (string, error) {
 				if strings.HasSuffix(r.(*os.File).Name(), "b.mov") {
+					if tc.expire {
+						close(ctx.done)
+					}
 					<-release
 					return "", errors.New("released")
 				}
 				return hashing.FastHash(r, size)
 			}}
 			client := &matchingSubmitter{}
-			ctx, cancel := context.WithTimeout(context.Background(), tc.pass)
-			defer cancel()
 			s := &Syncer{
 				DB: matchFixture(t, paths...), AgentID: "agent-a", DatabaseURL: "file:/tmp/resolve.db",
 				SnapshotClient: client, FastHashes: cache, Logger: slog.New(slog.NewTextHandler(&logs, nil)),
