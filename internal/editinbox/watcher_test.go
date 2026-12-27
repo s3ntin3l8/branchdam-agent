@@ -191,22 +191,32 @@ func (h *harness) waitSent(n int) {
 // idle lets several passes run.
 func idle() { time.Sleep(8 * testInterval) }
 
+// The passes are driven by hand: with Run, a write stalled for longer than
+// testInterval would make the file look stable.
 func TestGrowingFileIsNotSent(t *testing.T) {
 	h := newHarness(t)
+	h.stop()
+	store, err := queue.Open(h.db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = store.Close() }()
+	cfg := h.cfg
+	cfg.Store = store
+	w := &Watcher{}
+	w.Configure(cfg)
 	content := ""
 	for range 20 {
 		content += "x"
 		h.write("render.mov", content)
-		time.Sleep(testInterval / 4)
+		w.Pass(context.Background())
 	}
-	// A pass may have fallen between two writes of a loaded machine, so
-	// only the growth phase is asserted.
 	if got := h.server.sent(); len(got) != 0 {
 		t.Fatalf("sent while growing: %v", got)
 	}
 	before := h.folder()
-	h.waitSent(1)
-	idle()
+	w.Pass(context.Background())
+	w.Pass(context.Background())
 	if got := h.server.sent(); !slices.Equal(got, []string{"render.mov=" + content}) {
 		t.Fatalf("sent %v", got)
 	}
