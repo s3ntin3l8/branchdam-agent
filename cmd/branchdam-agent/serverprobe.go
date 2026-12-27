@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"runtime"
 	"strings"
 	"time"
 
@@ -26,6 +27,10 @@ const serverProbeTimeout = 10 * time.Second
 // adjustable -- see AGENTS.md's "deliberately out of scope" note in the
 // plan this shipped with.
 const serverProbeInterval = 60 * time.Second
+
+// startupProbeDelays are the waits between the tray's startup probe attempts
+// while the server cannot be reached.
+var startupProbeDelays = []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second}
 
 // helloProbe implements tray.ServerProbe over a real *branchdam.Client,
 // the concrete wiring cmd/branchdam-agent owns -- matching
@@ -84,7 +89,7 @@ func mapProbeError(err error) error {
 	}
 	var httpErr *branchdam.HTTPError
 	if !errors.As(err, &httpErr) {
-		return err
+		return withLocalNetworkHint(runtime.GOOS, err)
 	}
 	switch httpErr.StatusCode {
 	case 401:
@@ -102,6 +107,15 @@ func mapProbeError(err error) error {
 	default:
 		return err
 	}
+}
+
+// withLocalNetworkHint appends localNetworkHint's text to err, if it has any
+// for this error, keeping err in the chain.
+func withLocalNetworkHint(goos string, err error) error {
+	if hint := localNetworkHint(goos, err); hint != "" {
+		return fmt.Errorf("%w%s", err, hint)
+	}
+	return err
 }
 
 // registerServerProbe wires (or clears) the tray's Runner with a fresh

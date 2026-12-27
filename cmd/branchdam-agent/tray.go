@@ -771,11 +771,12 @@ func runTrayCmd(args []string) int {
 	// gate -- a probe is never dialed against the dummy client that
 	// function builds while server.baseUrl/apiKey/agentId are incomplete.
 	registerServerProbe(runner, client, cfg)
-	// startPeriodic has no leading tick (its own doc comment), so fire one
-	// probe pass right away too -- otherwise the Server card would show
-	// "not checked" for a full serverProbeInterval after every tray
-	// startup, even on a fully-configured install.
-	go runner.TriggerServerProbe(ctx)
+	// startPeriodic has no leading tick (its own doc comment), so probe
+	// right away too -- otherwise the Server card would show "not checked"
+	// for a full serverProbeInterval after every tray startup, even on a
+	// fully-configured install. Transport failures are retried first: the
+	// network is often not usable yet right after a self-update or login.
+	go runner.RunStartupServerProbe(ctx, startupProbeDelays)
 	go startPeriodic(ctx, serverProbeInterval, serverProbeTimeout, func(pctx context.Context) {
 		runner.TriggerServerProbe(pctx)
 	})
