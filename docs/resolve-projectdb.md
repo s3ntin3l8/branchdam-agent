@@ -48,6 +48,15 @@ seconds, and at most 8 such reads are left running. A clip that is missing,
 empty, not a regular local file, unreadable or not reached before the pass
 timeout is sent without a hash, so its existing edge stays.
 
+Online-only files in a cloud folder (Google Drive, OneDrive, iCloud Drive) are
+not downloaded and so are not identified, with any server: their clips stay
+unresolved and their edges stay. A hash the agent already took while the file
+was stored locally is still used while its size and modification time are
+unchanged; hashes do not survive a restart. Such files are detected on macOS
+and Windows from the file's flags, without opening it. A provider that mounts a
+virtual drive without setting them is not detected. Each pass logs how many
+files were left and one of their paths.
+
 With any other server, and before the first handshake, the agent hashes the
 whole file (BLAKE3, up to 2 GiB per pass) and asks `check-content`. A timeline
 that uses large files straight from a network share may not finish that way.
@@ -68,7 +77,8 @@ jobs have been checked against a real library; SQLite databases have the same
 columns.
 
 A job is sent when its timeline is in the snapshot and its output is a regular
-file on this machine that is not older than the job. Of several jobs that name
+file on this machine that is not older than the job. An online-only output is
+not downloaded, so its job is not sent. Of several jobs that name
 one path only the newest counts. The agent sends the file's `fastHash` and size,
 the job's length, and the clips of the timeline that overlap the rendered range
 (a clip whose position cannot be read is included). The file itself is not

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/s3ntin3l8/branchdam-agent/internal/branchdam"
+	"github.com/s3ntin3l8/branchdam-agent/internal/cloudfile"
 	"github.com/s3ntin3l8/branchdam-agent/internal/hashing"
 )
 
@@ -33,10 +34,15 @@ const (
 	skipTooSlow     = "too slow to hash within the pass timeout"
 	skipUnreadable  = "unreadable"
 	skipCheckFailed = "check-content failed"
+	skipOnlineOnly  = "online-only, not downloaded"
 )
 
-// fullHash is a variable so a test can inject a read failure.
-var fullHash = hashing.FullHash
+// Variables so a test can inject a read failure or an online-only file.
+var (
+	fullHash   = hashing.FullHash
+	openFile   = os.Open
+	onlineOnly = cloudfile.OnlineOnly
+)
 
 type contentCacheKey struct {
 	path      string
@@ -140,6 +146,12 @@ func (r *ContentHashResolver) Resolve(path string) (string, bool, error) {
 		return r.lookup(key, e.hash)
 	}
 
+	// Opening an online-only file would make its provider download it.
+	if onlineOnly(info) {
+		r.skip(path, skipOnlineOnly)
+		return "", false, nil
+	}
+
 	// The first file of a pass may exceed the budget, or a file larger than
 	// the budget would never be hashed.
 	overBudget := size > r.budget-r.hashed
@@ -148,7 +160,7 @@ func (r *ContentHashResolver) Resolve(path string) (string, bool, error) {
 		return "", false, nil
 	}
 
-	f, err := os.Open(path)
+	f, err := openFile(path)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return "", false, nil
@@ -212,8 +224,8 @@ func (r *ContentHashResolver) lookup(key contentCacheKey, hash string) (string, 
 }
 
 // Undetermined reports that this pass left path unresolved without an answer
-// from the server (hash budget, too slow, unreadable or a failed lookup), as
-// opposed to the server not knowing its content.
+// from the server (hash budget, too slow, unreadable, online-only or a failed
+// lookup), as opposed to the server not knowing its content.
 func (r *ContentHashResolver) Undetermined(path string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
