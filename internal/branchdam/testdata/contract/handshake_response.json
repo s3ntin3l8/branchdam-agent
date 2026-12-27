@@ -2,7 +2,7 @@
   "ok": true,
   "serverId": "0f8b6c1e-4d2a-4b7e-9a35-2c6f1d8e7a90",
   "serverVersion": "1.2.3",
-  "apiVersion": 6,
+  "apiVersion": 7,
   "capabilities": [
     "upload",
     "tusUpload",

@@ -9,5 +9,6 @@
   "matchedByPath": 8,
   "matchedByName": 9,
   "filmsLinked": 10,
-  "usedInCreated": 11
+  "usedInCreated": 11,
+  "filmsSuggested": 12
 }
