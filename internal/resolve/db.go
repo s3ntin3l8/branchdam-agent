@@ -174,8 +174,8 @@ func parseURL(databaseURL string) (driver, dsn string, err error) {
 // DefaultTimelineQuery documents: timeline_name, clip_name, media_file_path,
 // in_point, start_frame, duration, item_id, timeline_id.
 //
-// A row with an empty media_file_path is left out and counted in skipped. If
-// every row is empty the query fails, since that points to a schema mismatch.
+// A row with an empty media_file_path is left out and counted in skipped. A
+// nil error means every row was read, even when all of them were skipped.
 func (d *DB) TimelineClips(ctx context.Context, query string) (clips []TimelineClip, skipped int, err error) {
 	var rows *sql.Rows
 	if d.conn != nil {
@@ -218,9 +218,6 @@ func (d *DB) TimelineClips(ctx context.Context, query string) (clips []TimelineC
 	}
 	if err := rows.Err(); err != nil {
 		return nil, 0, fmt.Errorf("resolve: iterate timeline rows: %w", err)
-	}
-	if skipped > 0 && len(clips) == 0 {
-		return nil, 0, fmt.Errorf("resolve: timeline query returned an empty media_file_path in all %d rows — likely a schema mismatch", skipped)
 	}
 	return clips, skipped, nil
 }

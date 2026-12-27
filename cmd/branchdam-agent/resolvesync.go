@@ -74,6 +74,8 @@ type resolveSource struct {
 	scope runtimeState.ResolveScope
 	// legacy marks the database the legacy membership baseline came from.
 	legacy bool
+	// project marks a discovered Project.db, the database of one project.
+	project bool
 }
 
 func (s *resolveDBSyncer) Sync(ctx context.Context) (tray.SyncSummary, error) {
@@ -91,7 +93,7 @@ func (s *resolveDBSyncer) Sync(ctx context.Context) (tray.SyncSummary, error) {
 	var sources []resolveSource
 	known := make(map[string]bool)
 	files := make(map[string]bool)
-	add := func(url string, scope runtimeState.ResolveScope, legacy bool) {
+	add := func(url string, scope runtimeState.ResolveScope, legacy, project bool) {
 		scope.ScopeID = resolve.ScopeID(url)
 		file := resolve.FilePath(url)
 		if known[scope.ScopeID] || (file != "" && files[file]) {
@@ -99,7 +101,7 @@ func (s *resolveDBSyncer) Sync(ctx context.Context) (tray.SyncSummary, error) {
 		}
 		known[scope.ScopeID] = true
 		files[file] = true
-		sources = append(sources, resolveSource{url: url, scope: scope, legacy: legacy})
+		sources = append(sources, resolveSource{url: url, scope: scope, legacy: legacy, project: project})
 	}
 	// An unusable databaseUrl names no scope, so no stored scope can be told
 	// apart from the one it was meant to name: retire nothing.
@@ -109,7 +111,7 @@ func (s *resolveDBSyncer) Sync(ctx context.Context) (tray.SyncSummary, error) {
 			retireAllowed = false
 			errs = append(errs, fmt.Errorf("%s: %w", resolve.StripCredentials(s.databaseURL), err))
 		} else {
-			add(s.databaseURL, runtimeState.ResolveScope{Configured: true, Path: resolve.FilePath(s.databaseURL)}, true)
+			add(s.databaseURL, runtimeState.ResolveScope{Configured: true, Path: resolve.FilePath(s.databaseURL)}, true, false)
 		}
 	}
 	var found resolve.LocalDiscovery
@@ -125,7 +127,7 @@ func (s *resolveDBSyncer) Sync(ctx context.Context) (tray.SyncSummary, error) {
 			errs = append(errs, found.Err)
 		}
 		for _, db := range found.Databases {
-			add(db.URL, runtimeState.ResolveScope{Path: db.Path}, s.databaseURL == "" && db.Candidate)
+			add(db.URL, runtimeState.ResolveScope{Path: db.Path}, s.databaseURL == "" && db.Candidate, !db.Candidate)
 		}
 	}
 	// Servers go last, so one that hangs cannot use up the local projects' time.
@@ -141,7 +143,7 @@ func (s *resolveDBSyncer) Sync(ctx context.Context) (tray.SyncSummary, error) {
 			errs = append(errs, listed.Err)
 		}
 		for _, server := range listed.Servers {
-			add(server.URL(), runtimeState.ResolveScope{Detected: true}, false)
+			add(server.URL(), runtimeState.ResolveScope{Detected: true}, false, false)
 		}
 	}
 	if len(sources) == 0 {
@@ -254,17 +256,18 @@ func (s *resolveDBSyncer) syncSource(ctx context.Context, src resolveSource) (re
 	defer closeResolver()
 
 	syncer := &resolve.Syncer{
-		DB:             db,
-		Index:          fastIdx,
-		RewrittenIndex: fileIdx,
-		ContentIndex:   contentIdx,
-		FastHashes:     &s.fastHashes,
-		SnapshotClient: s.snapshotClient,
-		AgentID:        s.agentID,
-		DatabaseURL:    src.url,
-		DryRun:         s.dryRun,
-		PathRewrites:   s.pathRewrites,
-		VirtualRoot:    s.virtualRoot,
+		AllowNoMediaPaths: src.project,
+		DB:                db,
+		Index:             fastIdx,
+		RewrittenIndex:    fileIdx,
+		ContentIndex:      contentIdx,
+		FastHashes:        &s.fastHashes,
+		SnapshotClient:    s.snapshotClient,
+		AgentID:           s.agentID,
+		DatabaseURL:       src.url,
+		DryRun:            s.dryRun,
+		PathRewrites:      s.pathRewrites,
+		VirtualRoot:       s.virtualRoot,
 		OnSuccessfulSnapshot: func(string) error {
 			return s.updateState(func(st *runtimeState.State) {
 				putResolveScope(st, src.scope)

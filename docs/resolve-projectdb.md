@@ -15,9 +15,14 @@ snapshot.
 
 A timeline item whose `MediaFilePath` is an empty string (not null) passes that
 query filter and is skipped on its own: the rest of the project still syncs, and
-the pass logs an info line with the number of items skipped. If every returned
-row has an empty path, the pass fails as a likely schema mismatch and posts no
-snapshot.
+the pass logs an info line with the number of items skipped.
+
+If every returned row has an empty path, what happens depends on the database.
+A discovered `Project.db` holds one project, which may consist of titles and
+generators only: it syncs as an empty snapshot, deactivating any automatic edges
+it had. For every other database (`databaseUrl`, even one naming a
+`Project.db`, a project server, and the single-file local database) the pass
+fails as a likely schema mismatch and posts no snapshot.
 
 Set `integrations.resolvedb.enabled: true` and keep `dryRun: true` for the first
 pass. Workstation clip paths are resolved automatically from `queue.db` and

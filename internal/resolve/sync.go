@@ -76,6 +76,12 @@ type Syncer struct {
 	PathRewrites   []PathRewrite
 	VirtualRoot    string // root prefix for virtual paths, e.g. "/virtual/resolve"
 	Logger         *slog.Logger
+	// AllowNoMediaPaths syncs a database whose rows all have an empty media
+	// file path as an empty snapshot; otherwise that fails as a likely schema
+	// mismatch. Set it only for a database of a single project, which may hold
+	// only titles and generators. It has no effect with a custom Query, which
+	// skips the schema check.
+	AllowNoMediaPaths bool
 
 	LegacyTimelineNodeUUIDs []string
 	LegacyTimelineIDs       []string // derive UUID after resolving effective AgentID
@@ -232,6 +238,9 @@ func (s *Syncer) Sync(ctx context.Context) (Stats, error) {
 	clips, noMediaPath, err := s.DB.TimelineClips(ctx, query)
 	if err != nil {
 		return Stats{}, fmt.Errorf("resolve: read timeline clips: %w", err)
+	}
+	if noMediaPath > 0 && len(clips) == 0 && (!s.AllowNoMediaPaths || s.Query != "") {
+		return Stats{}, fmt.Errorf("resolve: read timeline clips: timeline query returned an empty media_file_path in all %d rows — likely a schema mismatch", noMediaPath)
 	}
 	if noMediaPath > 0 {
 		s.logger().Info("resolve-sync: skipping timeline items with an empty media file path",

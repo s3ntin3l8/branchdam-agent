@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -334,4 +335,59 @@ func TestResolveSyncConfiguredProjectSyncsOnce(t *testing.T) {
 	f.syncer.databaseURL = ""
 	f.home = t.TempDir()
 	assertScopes(t, postedScopes(f.sync(t)))
+}
+
+// execProject runs a statement against project i's database.
+func (f *resolveFixture) execProject(t *testing.T, i int, stmt string) {
+	t.Helper()
+	db, err := sql.Open("sqlite", filepath.Join(f.projects[i], "Project.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	if _, err := db.ExecContext(context.Background(), stmt); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestResolveSyncProjectWithoutMediaPathsPostsEmptySnapshot(t *testing.T) {
+	f := newResolveFixture(t)
+	f.syncer.databaseURL = ""
+	f.sync(t)
+	f.execProject(t, 0, `UPDATE "Sm2TiItem" SET "MediaFilePath" = ''`)
+	posts := f.sync(t)
+	assertScopes(t, postedScopes(posts), f.scope(1), f.scope(2))
+	if p := posts[0]; p.Memberships == nil || len(p.Memberships) != 0 || len(p.Timelines) != 0 {
+		t.Fatalf("snapshot = %+v, want no timelines or memberships", p)
+	}
+}
+
+func TestResolveSyncProjectQueryFailurePostsNothing(t *testing.T) {
+	f := newResolveFixture(t)
+	f.syncer.databaseURL = ""
+	f.execProject(t, 0, `UPDATE "Sm2TiItem" SET "MediaFilePath" = ''`)
+	// Passes the schema check, then fails while the rows are read.
+	f.execProject(t, 0, `UPDATE "Sm2Timeline" SET "Name" = NULL`)
+	_, err := f.syncer.Sync(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "scan timeline row") {
+		t.Fatalf("err = %v, want the query failure", err)
+	}
+	assertScopes(t, postedScopes(f.server.take()), f.scope(2))
+	assertScopes(t, f.stored(t), f.scope(2))
+}
+
+func TestResolveSyncConfiguredDatabaseWithoutMediaPathsFails(t *testing.T) {
+	f := newResolveFixture(t)
+	f.syncer.includeLocal = false
+	configured, err := sqliteuri.File(filepath.Join(f.projects[0], "Project.db"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.syncer.databaseURL = configured
+	f.execProject(t, 0, `UPDATE "Sm2TiItem" SET "MediaFilePath" = ''`)
+	_, err = f.syncer.Sync(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "likely a schema mismatch") {
+		t.Fatalf("err = %v, want a schema mismatch", err)
+	}
+	assertScopes(t, postedScopes(f.server.take()))
 }
