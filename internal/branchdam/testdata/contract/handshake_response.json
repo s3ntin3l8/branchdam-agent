@@ -2,7 +2,7 @@
   "ok": true,
   "serverId": "0f8b6c1e-4d2a-4b7e-9a35-2c6f1d8e7a90",
   "serverVersion": "1.2.3",
-  "apiVersion": 3,
+  "apiVersion": 4,
   "capabilities": [
     "upload",
     "tusUpload",
@@ -13,7 +13,8 @@
     "resolveSnapshot",
     "checkContent",
     "telemetry",
-    "imports"
+    "imports",
+    "resolveClipMatching"
   ],
   "minClientVersion": "0.9.0",
   "serverTimeUnix": 1760000000,

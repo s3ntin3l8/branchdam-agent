@@ -47,12 +47,6 @@ type resolvedSnapshotKey struct {
 	sourceNodeUUID string
 }
 
-type resolvedSnapshotMembership struct {
-	mediaFilePaths []string
-	rewrittenPaths []string
-	placements     []snapshotPlacement
-}
-
 // snapshotPostTimeout bounds posting a snapshot after the pass deadline
 // already expired.
 const snapshotPostTimeout = 30 * time.Second
@@ -65,12 +59,15 @@ func ScopeID(databaseURL string) string {
 	return hex.EncodeToString(h[:])
 }
 
-// syncSnapshot submits a complete database read. When the pass deadline
-// expires while paths are being resolved, the rest stay in the snapshot as
-// unresolved members (an absent member would detach its edge) and the
-// snapshot is still posted. No baseline is advanced on
-// transport failure or a server-side rollback; the next pass retries the
-// same authoritative snapshot.
+// syncSnapshot submits a complete database read. For a server that matches
+// clips itself (serverMatchesClips), clips no index knows carry a fast hash
+// instead of being looked up by content, and a dry run is posted as one.
+//
+// When the pass deadline expires while paths are being resolved, the rest stay
+// in the snapshot as unresolved members (an absent member would detach its
+// edge) and the snapshot is still posted. No baseline is advanced on transport
+// failure or a server-side rollback; the next pass retries the same
+// authoritative snapshot.
 func (s *Syncer) syncSnapshot(ctx context.Context, clips []TimelineClip) (Stats, error) {
 	groups := make(map[snapshotMembershipKey][]TimelineClip, len(clips))
 	timelineNames := make(map[string]string)
@@ -143,7 +140,7 @@ func (s *Syncer) syncSnapshot(ctx context.Context, clips []TimelineClip) (Stats,
 		}
 		return keys[i].path < keys[j].path
 	})
-	resolved := make(map[resolvedSnapshotKey]*resolvedSnapshotMembership)
+	resolved := make(map[resolvedSnapshotKey][]string) // media paths
 	// lookup treats a lookup cut short by the pass deadline as a miss.
 	// A cancelled pass is still an error.
 	lookup := func(r nodeindex.Resolver, path string) (string, bool, error) {
@@ -155,6 +152,36 @@ func (s *Syncer) syncSnapshot(ctx context.Context, clips []TimelineClip) (Stats,
 			return "", false, nil
 		}
 		return "", false, err
+	}
+	match := s.serverMatchesClips()
+	// evidence builds the evidenceJson of one membership from the clips at
+	// paths in one timeline.
+	evidence := func(timelineID string, paths []string) ([]byte, error) {
+		var rewrittenPaths []string
+		var placements []snapshotPlacement
+		for _, path := range paths {
+			rewritten, _ := rewritePath(s.PathRewrites, path)
+			rewrittenPaths = append(rewrittenPaths, rewritten)
+			for _, clip := range groups[snapshotMembershipKey{path: path, timelineID: timelineID}] {
+				placements = append(placements, snapshotPlacement{
+					ItemID: clip.ItemID, ClipName: clip.ClipName,
+					InPoint: clip.InPoint.String, StartFrame: clip.StartFrame.String,
+					Duration: clip.Duration.String,
+				})
+			}
+		}
+		sort.Slice(placements, func(i, j int) bool {
+			a, b := placements[i], placements[j]
+			return a.ItemID+"\x00"+a.ClipName+"\x00"+a.InPoint+"\x00"+a.StartFrame+"\x00"+a.Duration <
+				b.ItemID+"\x00"+b.ClipName+"\x00"+b.InPoint+"\x00"+b.StartFrame+"\x00"+b.Duration
+		})
+		return json.Marshal(snapshotEvidence{
+			SchemaMapping: SchemaMappingVersion, DatabaseURL: schemeOnly(s.DatabaseURL),
+			TimelineID: timelineID, TimelineName: timelineNames[timelineID],
+			MediaFilePath: paths[0], RewrittenPath: rewrittenPaths[0],
+			MediaFilePaths: paths, RewrittenPaths: rewrittenPaths,
+			Placements: placements,
+		})
 	}
 	for _, key := range keys {
 		member := branchdam.ResolveSnapshotMembership{TimelineID: key.timelineID, MediaFilePath: key.path}
@@ -195,7 +222,7 @@ func (s *Syncer) syncSnapshot(ctx context.Context, clips []TimelineClip) (Stats,
 				}
 			}
 		}
-		if !found && s.ContentIndex != nil {
+		if !found && !match && s.ContentIndex != nil {
 			var err error
 			nodeUUID, found, err = lookup(s.ContentIndex, key.path)
 			if err != nil {
@@ -212,19 +239,13 @@ func (s *Syncer) syncSnapshot(ctx context.Context, clips []TimelineClip) (Stats,
 			continue
 		}
 		resolvedKey := resolvedSnapshotKey{timelineID: key.timelineID, sourceNodeUUID: nodeUUID}
-		group := resolved[resolvedKey]
-		if group == nil {
-			group = &resolvedSnapshotMembership{}
-			resolved[resolvedKey] = group
-		}
-		group.mediaFilePaths = append(group.mediaFilePaths, key.path)
-		group.rewrittenPaths = append(group.rewrittenPaths, rewritten)
-		for _, clip := range groups[key] {
-			group.placements = append(group.placements, snapshotPlacement{
-				ItemID: clip.ItemID, ClipName: clip.ClipName,
-				InPoint: clip.InPoint.String, StartFrame: clip.StartFrame.String,
-				Duration: clip.Duration.String,
-			})
+		resolved[resolvedKey] = append(resolved[resolvedKey], key.path)
+	}
+	// Only unresolved members are in the snapshot so far. Reading files comes
+	// after every index lookup, so it cannot use up their time.
+	if match {
+		if err := s.addFastHashes(ctx, snapshot.Memberships, evidence); err != nil {
+			return stats, err
 		}
 	}
 	resolvedKeys := make([]resolvedSnapshotKey, 0, len(resolved))
@@ -238,30 +259,18 @@ func (s *Syncer) syncSnapshot(ctx context.Context, clips []TimelineClip) (Stats,
 		return resolvedKeys[i].sourceNodeUUID < resolvedKeys[j].sourceNodeUUID
 	})
 	for _, key := range resolvedKeys {
-		group := resolved[key]
 		// The source groups were traversed in timeline/path order, so aliases
-		// are already deterministic and each rewritten path remains paired by
-		// index with its workstation-native media path.
-		sort.Slice(group.placements, func(i, j int) bool {
-			a, b := group.placements[i], group.placements[j]
-			return a.ItemID+"\x00"+a.ClipName+"\x00"+a.InPoint+"\x00"+a.StartFrame+"\x00"+a.Duration <
-				b.ItemID+"\x00"+b.ClipName+"\x00"+b.InPoint+"\x00"+b.StartFrame+"\x00"+b.Duration
-		})
-		member := branchdam.ResolveSnapshotMembership{
-			TimelineID: key.timelineID, MediaFilePath: group.mediaFilePaths[0], SourceNodeUUID: key.sourceNodeUUID,
-		}
-		ev, err := json.Marshal(snapshotEvidence{
-			SchemaMapping: SchemaMappingVersion, DatabaseURL: schemeOnly(s.DatabaseURL),
-			TimelineID: key.timelineID, TimelineName: timelineNames[key.timelineID],
-			MediaFilePath: group.mediaFilePaths[0], RewrittenPath: group.rewrittenPaths[0],
-			MediaFilePaths: group.mediaFilePaths, RewrittenPaths: group.rewrittenPaths,
-			Placements: group.placements,
-		})
+		// are already deterministic and each rewritten path is paired by index
+		// with its workstation-native media path.
+		paths := resolved[key]
+		ev, err := evidence(key.timelineID, paths)
 		if err != nil {
 			return stats, err
 		}
-		member.EvidenceJSON = ev
-		snapshot.Memberships = append(snapshot.Memberships, member)
+		snapshot.Memberships = append(snapshot.Memberships, branchdam.ResolveSnapshotMembership{
+			TimelineID: key.timelineID, MediaFilePath: paths[0], SourceNodeUUID: key.sourceNodeUUID,
+			EvidenceJSON: ev,
+		})
 	}
 	sort.Slice(snapshot.Memberships, func(i, j int) bool {
 		if snapshot.Memberships[i].TimelineID != snapshot.Memberships[j].TimelineID {
@@ -272,7 +281,11 @@ func (s *Syncer) syncSnapshot(ctx context.Context, clips []TimelineClip) (Stats,
 		}
 		return snapshot.Memberships[i].SourceNodeUUID < snapshot.Memberships[j].SourceNodeUUID
 	})
-	if s.DryRun {
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		s.logger().Warn("resolve-sync: pass timeout reached while resolving clips; keeping the rest unresolved",
+			"unresolved", stats.Unresolved+stats.NoRewrite)
+	}
+	if s.DryRun && !match {
 		stats.Emitted = len(snapshot.Memberships) - stats.Unresolved - stats.NoRewrite
 		stats.EvidenceOnly = stats.Emitted
 		s.logger().Info("resolve-sync: dry-run snapshot", "scopeId", scopeID,
@@ -283,9 +296,10 @@ func (s *Syncer) syncSnapshot(ctx context.Context, clips []TimelineClip) (Stats,
 	if s.SnapshotClient == nil {
 		return stats, fmt.Errorf("resolve: snapshot client unavailable")
 	}
-	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		s.logger().Warn("resolve-sync: pass timeout reached while resolving clips; posting with the rest unresolved",
-			"unresolved", stats.Unresolved+stats.NoRewrite)
+	if s.DryRun {
+		// The server does the whole reconciliation and rolls it back.
+		snapshot.DryRun = true
+		snapshot.RetireScopeID = ""
 	}
 	// The pass deadline may expire before or during the post.
 	postCtx, cancel := branchdam.DetachDeadline(ctx, snapshotPostTimeout)
@@ -300,9 +314,19 @@ func (s *Syncer) syncSnapshot(ctx context.Context, clips []TimelineClip) (Stats,
 	stats.Removed = response.Removed
 	stats.Unchanged = response.Unchanged
 	stats.ReviewedConflicts = response.ReviewedConflicts
+	if match {
+		// The server's count: it may have identified clips this pass could not.
+		stats.Unresolved, stats.NoRewrite = response.Unresolved, 0
+		s.logger().Info("resolve-sync: snapshot matched by the server", "scopeId", scopeID, "dryRun", s.DryRun,
+			"matchedByFastHash", response.MatchedByFastHash, "unresolved", response.Unresolved)
+	}
 	if response.ReviewedConflicts > 0 {
 		s.logger().Warn("resolve-sync: human-reviewed edges need manual resolution",
 			"count", response.ReviewedConflicts, "scopeId", scopeID)
+	}
+	if s.DryRun {
+		stats.EvidenceOnly = stats.Emitted
+		return stats, nil
 	}
 	if s.OnSuccessfulSnapshot != nil {
 		if saveErr := s.OnSuccessfulSnapshot(scopeID); saveErr != nil {

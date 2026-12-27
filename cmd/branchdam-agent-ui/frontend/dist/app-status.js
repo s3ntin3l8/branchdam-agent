@@ -1096,6 +1096,7 @@ function formatSyncSummary(s) {
   const unresolved = s.AnnotationsUnresolved ?? s.annotationsUnresolved ?? 0;
   const skipped = s.AnnotationsSkipped ?? s.annotationsSkipped ?? 0;
   const unchecked = s.AnnotationsUnchecked ?? s.annotationsUnchecked ?? 0;
+  const unidentified = s.Unidentified ?? s.unidentified ?? 0;
 
   // XMP sidecar passes never link anything, and send only when something changed.
   const annotationsOnly = Boolean(s.AnnotationsOnly ?? s.annotationsOnly);
@@ -1119,6 +1120,9 @@ function formatSyncSummary(s) {
   }
   if (annotationsOnly && errors > 0) {
     parts.push(`${errors} unreadable`);
+  }
+  if (unidentified > 0) {
+    parts.push(`${unidentified} ${unidentified === 1 ? "clip" : "clips"} not identified`);
   }
   if (unresolved > 0) {
     parts.push(`${unresolved} not on the server`);

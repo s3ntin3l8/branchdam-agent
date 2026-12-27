@@ -30,6 +30,25 @@ scope identity retains database-selecting query parameters such as `dbname`,
 settings are excluded. Logged connection URLs redact userinfo and sensitive
 query parameters such as `password`, `passfile`, and TLS key/certificate paths.
 
+## Clips the agent cannot identify
+
+A clip that is in neither `queue.db` nor the node index is identified by its
+content. How depends on the server.
+
+A server whose handshake lists `resolveClipMatching` does the match itself. The
+agent sends each such clip's `fastHash` (6 MiB read per file), `sizeBytes` and
+evidence, and asks `check-content` nothing. Hashes are kept in memory while the
+file's size and mtime are unchanged. One file's read is given up on after 5
+seconds, and at most 8 such reads are left running. A clip that is missing,
+empty, not a regular local file, unreadable or not reached before the pass
+timeout is sent without a hash, so its existing edge stays.
+
+With any other server, and before the first handshake, the agent hashes the
+whole file (BLAKE3, up to 2 GiB per pass) and asks `check-content`. A timeline
+that uses large files straight from a network share may not finish that way.
+
+The window's Resolve row shows how many clips could not be identified.
+
 ## Which databases are synced
 
 `databaseUrl` names one `file:` or `postgres://` database.
@@ -101,7 +120,7 @@ deactivates its unreviewed edges, then forgets it. It does so only when:
 A missing or unreadable library, or a database that fails to open or query,
 never retires anything, and neither does a pass whose `databaseUrl` cannot be
 used (a malformed URL or an unset `${VAR}`). A project behind a symlink is
-never retired. A dry run posts nothing and changes no stored scope.
+never retired. A dry run never retires a database and changes no stored scope.
 While detection is on, a missing, unreadable, empty or partly understood server
 list says nothing: no server scope (nor one of unknown origin) is retired, even
 one that came from a `databaseUrl` since cleared.
@@ -117,7 +136,9 @@ same sequence for an active local SQLite database and a PostgreSQL Project
 Server when both are available:
 
 1. In dry run, confirm timeline count, rewritten container paths, and node
-   index hits; no server graph change should occur.
+   index hits; no server graph change should occur. A server listing
+   `resolveClipMatching` receives the snapshot with `dryRun: true` and returns
+   the counts; any other server receives nothing.
 2. Turn dry run off and use **Sync now**. Confirm each timeline has one
    virtual Resolve node and each resolved media/timeline pair has one
    `PROJECT_SIDECAR` edge at confidence 1.00.
@@ -144,5 +165,5 @@ one transaction; a runtime scope is stored or dropped only after a successful
 response.
 
 When the sync timeout expires while clips are still being resolved, the pass
-posts the snapshot anyway: the remaining clips stay in it as unresolved
-members, which protects their edges.
+logs how many and posts the snapshot anyway: the remaining clips stay in it as
+unresolved members, which protects their edges.

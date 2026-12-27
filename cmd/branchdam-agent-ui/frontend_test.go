@@ -735,6 +735,14 @@ assert.strictEqual(formatSyncSummary({ Emitted: 3 }), "3 links");
 assert.strictEqual(formatSyncSummary({ Emitted: 1, AnnotationsSkipped: 2 }), "1 link, 2 skipped by the server");
 assert.strictEqual(formatSyncSummary({ dryRun: true, emitted: 1 }), "would link 1 (dry run)");
 
+// Resolve: clips no node was found for, in a dry run too.
+assert.strictEqual(
+  formatSyncSummary({ DryRun: true, Emitted: 0, Unidentified: 47 }),
+  "would link 0, 47 clips not identified (dry run)",
+);
+assert.strictEqual(formatSyncSummary({ dryRun: true, emitted: 2, unidentified: 1 }), "would link 2, 1 clip not identified (dry run)");
+assert.strictEqual(formatSyncSummary({ Emitted: 1, Unidentified: 3 }), "1 link, 3 clips not identified");
+
 // XMP sidecars: annotations only, never links.
 assert.strictEqual(formatSyncSummary({ AnnotationsOnly: true }), "nothing new to send");
 assert.strictEqual(

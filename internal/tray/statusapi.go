@@ -823,6 +823,7 @@ type syncActionResult struct {
 	Emitted               int       `json:"emitted,omitempty"`
 	Skipped               int       `json:"skipped,omitempty"`
 	Errors                int       `json:"errors,omitempty"`
+	Unidentified          int       `json:"unidentified,omitempty"`
 	VirtualNodes          int       `json:"virtualNodes,omitempty"`
 	EdgesAttached         int       `json:"edgesAttached,omitempty"`
 	Removed               int       `json:"removed,omitempty"`
@@ -848,6 +849,7 @@ func newSyncActionResult(sum SyncSummary, ran bool) syncActionResult {
 		Emitted:               sum.Emitted,
 		Skipped:               sum.Skipped,
 		Errors:                sum.Errors,
+		Unidentified:          sum.Unidentified,
 		VirtualNodes:          sum.VirtualNodes,
 		EdgesAttached:         sum.EdgesAttached,
 		Removed:               sum.Removed,

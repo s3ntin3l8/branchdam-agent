@@ -474,9 +474,10 @@ type ResolveDBConfig struct {
 	// DetectServer also syncs the project servers Resolve itself lists, with
 	// no DatabaseURL to write. Unset means on. A set DatabaseURL turns it off.
 	DetectServer *bool `yaml:"detectServer,omitempty"`
-	// DryRun, when true, resolves and logs what a sync would emit without
-	// contacting the server. False creates virtual nodes and lineage edges.
-	// Defaults true.
+	// DryRun, when true, resolves and logs what a sync would emit and changes
+	// nothing on the server: one listing resolveClipMatching is asked for the
+	// counts, any other is sent no snapshot. False creates virtual nodes and
+	// lineage edges. Defaults true.
 	DryRun bool `yaml:"dryRun"`
 	// SyncIntervalMinutes is how often the tray runs a sync pass on its
 	// own timer once this integration is enabled. Zero means the default

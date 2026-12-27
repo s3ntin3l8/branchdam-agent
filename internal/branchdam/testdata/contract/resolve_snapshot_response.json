@@ -4,5 +4,6 @@
   "removed": 3,
   "unchanged": 4,
   "unresolved": 5,
-  "reviewedConflicts": 6
+  "reviewedConflicts": 6,
+  "matchedByFastHash": 7
 }
