@@ -1,5 +1,25 @@
 # Changelog
 
+## [1.32.0](https://github.com/s3ntin3l8/branchdam-agent/compare/v1.31.0...v1.32.0) (2026-12-27)
+
+
+### Features
+
+* **resolve:** find the project server and try its default login ([f534134](https://github.com/s3ntin3l8/branchdam-agent/commit/f534134023aa6880e7cafdf8ead43b41a2bd9f1f))
+* **resolve:** remove the DaVinci Resolve render hook ([#718](https://github.com/s3ntin3l8/branchdam-agent/issues/718)) ([29875e8](https://github.com/s3ntin3l8/branchdam-agent/commit/29875e8cb15bb7d6b76847a403e239b4b8c3ae6f))
+* **resolve:** send fast hashes for clips it cannot identify ([9940653](https://github.com/s3ntin3l8/branchdam-agent/commit/99406531edb56d816bee53f27788a057d2fdbe04))
+* **resolve:** send finished render jobs with the timeline snapshot ([c2735c9](https://github.com/s3ntin3l8/branchdam-agent/commit/c2735c9d1c16eb6889379b86662e0efae52bfb82))
+* **resolve:** sync every local project database alongside the PostgreSQL server ([3336939](https://github.com/s3ntin3l8/branchdam-agent/commit/33369396a2c1de61ce4b56c46dd0663335498eb8))
+* **tray:** gate import progress reports on a server capability ([6f8bc89](https://github.com/s3ntin3l8/branchdam-agent/commit/6f8bc89ed772affcaae83ac5bfed79e9d8d9bf3f))
+* **tray:** show the server's permanently failed event count from the handshake ([6d780c4](https://github.com/s3ntin3l8/branchdam-agent/commit/6d780c49a6d613c42e6a072ace7d4e9346ff4a54))
+* **ui:** enter the Resolve project server and local projects in settings ([715309e](https://github.com/s3ntin3l8/branchdam-agent/commit/715309e7610a6fe54d0b393c4e3421b913b58871))
+
+
+### Bug Fixes
+
+* **ingest:** a hung exiftool stalls the whole import ([6d8d4b0](https://github.com/s3ntin3l8/branchdam-agent/commit/6d8d4b07935c4adcf24e379871faaee2840cab6f))
+* **resolve:** a project with only titles fails every sync pass ([e97f257](https://github.com/s3ntin3l8/branchdam-agent/commit/e97f257529f0071ebad356a66655d78f30039287))
+
 ## [1.31.0](https://github.com/s3ntin3l8/branchdam-agent/compare/v1.30.0...v1.31.0) (2026-12-26)
 
 
