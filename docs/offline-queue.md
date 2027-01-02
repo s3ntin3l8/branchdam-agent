@@ -153,8 +153,8 @@ size and mtime come from the stat the ingest already does -- the card is still r
 copy (invariant 1). A file that ends up neither copied, resumed nor deliberately skipped counts as
 failed, so the card is never reported safe to eject on its strength.
 
-A resume also looks at the row's steps. A row with a `FAILED` step (`archive_copy`, `rebase` or
-`upload_status`) fails the file, with the step's recorded error, so the card is not reported safe to
+A resume also looks at the row's steps. A row with a `FAILED` step (`node_created`, `archive_copy`,
+`rebase` or `upload_status`) fails the file, with the step's recorded error, so the card is not reported safe to
 eject. The one exception is an `archive_copy` that failed because the local edit copy no longer
 matches its queued hash: the card is copied again under a free name beside the edited file (which is
 left as it is), verified against the row's hash, and the row is pointed at the new copy and put back

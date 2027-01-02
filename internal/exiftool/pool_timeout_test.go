@@ -102,12 +102,11 @@ func TestPoolExecuteTimeoutKillsProcessWithoutFork(t *testing.T) {
 func TestPoolExecuteAfterTimeoutUsesNewProcess(t *testing.T) {
 	path, log := fakeExiftool(t)
 	pool := NewPool(path)
-	pool.Timeout = time.Second
+	pool.Timeout = 3 * time.Second
 	defer pool.Close()
 
 	executeTimesOut(t, pool, []string{"HANG"})
 
-	pool.Timeout = 30 * time.Second
 	out, err := pool.Execute(context.Background(), []string{"next"})
 	if err != nil || strings.TrimSpace(string(out)) != "pooled" {
 		t.Fatalf("Execute after a timeout = %q, %v", out, err)

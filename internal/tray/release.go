@@ -118,7 +118,7 @@ func (r *Runner) ApplyRelease(ctx context.Context, planID string) (*release.Repo
 	st.mu.Unlock()
 
 	// Busy is what the window's Cancel button keys on.
-	r.setBusy(true, "release")
+	r.setBusy(true, busyRelease)
 	defer r.setBusy(false, "")
 	return rs.Apply(ctx, plan)
 }

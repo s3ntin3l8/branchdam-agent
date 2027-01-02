@@ -1182,10 +1182,19 @@ func TestUpdateStatusNoteShowsExiftoolWarning(t *testing.T) {
 }
 
 func TestQuitWaitTitle(t *testing.T) {
-	if got := quitWaitTitle(true); got != "Quitting after this import..." {
-		t.Errorf("ingesting: %q", got)
-	}
-	if got := quitWaitTitle(false); got != "Quitting after this operation..." {
-		t.Errorf("other gate holder: %q", got)
+	const ingest, operation = "Quitting after this import...", "Quitting after this operation..."
+	for _, tc := range []struct {
+		name, busyCard string
+		busy           bool
+		want           string
+	}{
+		{"ingest", "/media/CANON R5", true, ingest},
+		{"release", busyRelease, true, operation},
+		{"re-sort", busyResort, true, operation},
+		{"other gate holder", "", false, operation},
+	} {
+		if got := quitWaitTitle(tc.busyCard, tc.busy); got != tc.want {
+			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
+		}
 	}
 }

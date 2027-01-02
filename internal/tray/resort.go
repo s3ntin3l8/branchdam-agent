@@ -184,7 +184,7 @@ func (r *Runner) TriggerResort(ctx context.Context) (summary ResortSummary, ran 
 	info, err := resortUnderGate(r, func() (ResortPlanInfo, error) {
 		// Show the plan as running work: Status().Busy is what the window's
 		// Cancel button keys on, and CancelIngest stops the plan.
-		r.setBusy(true, "re-sort")
+		r.setBusy(true, busyResort)
 		defer r.setBusy(false, "")
 		return rs.Plan(planCtx, root)
 	})

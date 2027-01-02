@@ -280,9 +280,10 @@ go run ./cmd/branchdam-agent ingest -config config.yaml -card /media/$USER/UNTIT
 go run ./cmd/branchdam-agent queue-drain -config config.yaml
 # Or keep draining until connectivity returns:
 go run ./cmd/branchdam-agent queue-drain -config config.yaml -watch
-# After fixing whatever a permanently failed archive copy or rebase reported
-# (archive_copy_last_error / rebase_last_error in queue.db),
-# put those rows back to pending and drain again:
+# After fixing whatever a permanently failed registration (node_created),
+# archive copy, rebase or upload reported (node_created_last_error,
+# archive_copy_last_error, rebase_last_error or upload_last_error in queue.db),
+# put those steps back to pending and drain again:
 go run ./cmd/branchdam-agent queue-drain -config config.yaml -retry-failed
 ```
 
