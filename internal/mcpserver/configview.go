@@ -130,6 +130,8 @@ func redactUserinfoText(dsn string) string {
 // identifier. The scan stays on the original string:
 // strings.ToLower is not length-preserving for some non-ASCII runes, and
 // indexes into a lowercased copy would miss the key or slice the wrong bytes.
+// A single-quoted value (lib/pq keyword DSN) is consumed through its closing
+// quote; an unterminated one consumes the rest of the DSN.
 func redactPasswordParam(dsn string) string {
 	const key = "password="
 	var b strings.Builder
@@ -149,12 +151,34 @@ func redactPasswordParam(dsn string) string {
 		b.WriteString(dsn[start:idx])
 		b.WriteString("password=xxxxx") // pragma: allowlist secret
 		val := idx + len(key)
+		if val < len(dsn) && dsn[val] == '\'' {
+			val = quotedEnd(dsn, val)
+		}
+		// Also swallows anything glued to a closing quote.
 		for val < len(dsn) && dsn[val] != '&' && dsn[val] != ' ' {
 			val++
 		}
 		start = val
 	}
 	return b.String()
+}
+
+// quotedEnd returns the index just past the quote that closes the value
+// opening at dsn[open], or len(dsn) if none does. A quote after a backslash,
+// or doubled, is an escaped quote rather than a closing one.
+func quotedEnd(dsn string, open int) int {
+	for i := open + 1; i < len(dsn); i++ {
+		switch dsn[i] {
+		case '\\':
+			i++
+		case '\'':
+			if i+1 >= len(dsn) || dsn[i+1] != '\'' {
+				return i + 1
+			}
+			i++
+		}
+	}
+	return len(dsn)
 }
 
 // indexFold returns the byte index of sub in s, matching ASCII case
