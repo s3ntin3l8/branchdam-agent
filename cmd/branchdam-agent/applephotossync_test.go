@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	_ "modernc.org/sqlite"
 
@@ -339,5 +341,50 @@ func TestRunApplePhotosSyncLivePhotosDisabled(t *testing.T) {
 	}
 	if _, posts, _ := fake2.counts(); posts != 1 {
 		t.Errorf("posts = %d, want only the edit edge", posts)
+	}
+}
+
+// The tray builds a new applephotos.Syncer per pass, so the digests have to
+// live on applePhotosSyncer. Content swapped behind an unchanged size and
+// mtime shows whether the second pass read the files again.
+func TestApplePhotosSyncerKeepsHashesBetweenPasses(t *testing.T) {
+	var mu sync.Mutex
+	var hashes []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hash := r.URL.Query().Get("fullHash")
+		mu.Lock()
+		hashes = append(hashes, hash)
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(branchdam.ContentCheckResult{Found: true, NodeUUID: "node-" + hash})
+	}))
+	defer srv.Close()
+	lib := createTestPhotosLibrary(t)
+	s := &applePhotosSyncer{
+		client:      branchdam.New(srv.URL, "0123456789abcdef0123456789abcdef"),
+		libraryPath: lib,
+		dryRun:      true,
+		timeout:     time.Minute,
+	}
+	for pass := 1; pass <= 2; pass++ {
+		if sum, err := s.Sync(context.Background()); err != nil || sum.Emitted != 1 {
+			t.Fatalf("pass %d: summary = %+v, err = %v; want one edge", pass, sum, err)
+		}
+		original := filepath.Join(lib, "originals", "A", testPhotoUUID+".jpeg")
+		info, err := os.Stat(original)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(original, []byte("ORIGINAL"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(original, info.ModTime(), info.ModTime()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(hashes) != 4 || hashes[2] != hashes[0] || hashes[3] != hashes[1] {
+		t.Errorf("fullHash queries = %v, want the second pass to repeat the first", hashes)
 	}
 }

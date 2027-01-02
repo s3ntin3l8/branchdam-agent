@@ -301,9 +301,9 @@ var integrationBuilders = []IntegrationBuilder{
 }
 
 // Apple Photos hashes every edited original, render and Live Photo pair on
-// each pass (there is no incremental cursor), so its defaults are far
-// longer than the catalog readers': applephotos-sync's own -timeout default
-// of 30 minutes, and one pass a day.
+// the first pass after a start (later ones reuse unchanged files' digests),
+// so its defaults are far longer than the catalog readers': applephotos-sync's
+// own -timeout default of 30 minutes, and one pass a day.
 const (
 	applePhotosDefaultTimeoutSecs     = 30 * 60
 	applePhotosDefaultIntervalMinutes = 24 * 60
@@ -528,6 +528,9 @@ type applePhotosSyncer struct {
 	libraryPath string
 	dryRun      bool
 	timeout     time.Duration
+	// hashes carries file digests between passes, so each pass reads only
+	// new and changed files.
+	hashes nodeindex.HashCache
 }
 
 func (s *applePhotosSyncer) Sync(ctx context.Context) (tray.SyncSummary, error) {
@@ -552,6 +555,7 @@ func (s *applePhotosSyncer) Sync(ctx context.Context) (tray.SyncSummary, error) 
 		AgentID:    s.agentID,
 		DryRun:     s.dryRun,
 		LivePhotos: true,
+		Hashes:     &s.hashes,
 	}
 	if !s.dryRun {
 		syncer.Client = s.client

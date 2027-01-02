@@ -50,7 +50,7 @@ func quietLogger() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard
 
 func hashOf(t *testing.T, path string) string {
 	t.Helper()
-	h, err := fileBLAKE3(path)
+	h, _, err := fileBLAKE3(context.Background(), path)
 	if err != nil {
 		t.Fatal(err)
 	}

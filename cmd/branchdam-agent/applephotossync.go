@@ -12,6 +12,7 @@ import (
 	"github.com/s3ntin3l8/branchdam-agent/internal/applephotos"
 	"github.com/s3ntin3l8/branchdam-agent/internal/branchdam"
 	"github.com/s3ntin3l8/branchdam-agent/internal/config"
+	"github.com/s3ntin3l8/branchdam-agent/internal/nodeindex"
 )
 
 // defaultPhotosLibrary returns ~/Pictures/Photos Library.photoslibrary, or ""
@@ -116,6 +117,8 @@ func runApplePhotosSync(args []string, stdout io.Writer) int {
 		AgentID:    cfg.AgentID,
 		DryRun:     *dryRun,
 		LivePhotos: *livePhotos,
+		// An edited Live Photo's original is also its still: read it once.
+		Hashes: &nodeindex.HashCache{},
 	}
 	stats, err := syncer.Sync(ctx)
 	prefix := "applephotos-sync"

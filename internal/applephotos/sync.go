@@ -16,6 +16,7 @@ import (
 	"github.com/zeebo/blake3"
 
 	"github.com/s3ntin3l8/branchdam-agent/internal/branchdam"
+	"github.com/s3ntin3l8/branchdam-agent/internal/nodeindex"
 )
 
 // Tier, Confidence and the relationship are the same conservative values
@@ -39,6 +40,12 @@ const (
 // extension is deliberately not fixed (a JPEG original rendered to .jpeg;
 // a HEIC original's render extension is unobserved).
 const renderSuffix = "_1_201_a."
+
+// Variables so a test can count directory listings and file reads.
+var (
+	readDir  = os.ReadDir
+	openFile = os.Open
+)
 
 // EdgeAttacher is the subset of *branchdam.Client Syncer posts edges with.
 type EdgeAttacher interface {
@@ -72,8 +79,8 @@ type Stats struct {
 	OriginalMissing    int // no single local master resource, or the originals/ file is absent
 	RenderMissing      int // no local render resource row, or no <UUID>_1_201_a.* file on disk
 	RenderAmbiguous    int // more than one render resource row or more than one render file
-	OriginalUnresolved int // branchDAM holds no node with the original's BLAKE3
-	RenderUnresolved   int // branchDAM holds no node with the render's BLAKE3
+	OriginalUnresolved int // branchDAM holds no live node with the original's BLAKE3
+	RenderUnresolved   int // branchDAM holds no live node with the render's BLAKE3
 	Emitted            int // edges posted (or, in a dry run, that would have been)
 	Errors             int // I/O, check-content, validation or post failures
 
@@ -81,8 +88,8 @@ type Stats struct {
 	LiveStillMissing    int // no single local still master row, or the originals/ still is absent
 	LiveVideoRowCount   int // not exactly one video-half resource row
 	LiveVideoMissing    int // the video row is not local, or no <UUID>_3.mov on disk
-	LiveStillUnresolved int // branchDAM holds no node with the still's BLAKE3
-	LiveVideoUnresolved int // branchDAM holds no node with the video's BLAKE3
+	LiveStillUnresolved int // branchDAM holds no live node with the still's BLAKE3
+	LiveVideoUnresolved int // branchDAM holds no live node with the video's BLAKE3
 	LiveEmitted         int // Live Photo edges posted (or, in a dry run, that would have been)
 	LiveErrors          int // I/O, check-content, validation or post failures on a Live Photo
 }
@@ -118,7 +125,7 @@ type evidence struct {
 
 // Syncer links each edited photo's full-size render to its original. Both
 // files are hashed (BLAKE3) and resolved by content through check-content;
-// an edge is emitted only when BOTH resolve to a found node, because
+// an edge is emitted only when BOTH resolve to a live node, because
 // branchDAM's applyEdgeAttached resolves both node UUIDs and an unknown one
 // silently burns the event's retry budget (docs/luminar-catalog.md, "Node
 // resolution scope").
@@ -136,6 +143,9 @@ type Syncer struct {
 	DryRun     bool
 	LivePhotos bool // also pair Live Photo stills with their video halves
 	Logger     *slog.Logger
+	// Hashes carries file digests between passes, so an unchanged file is
+	// read once. Nil hashes every file each time it is resolved.
+	Hashes *nodeindex.HashCache
 }
 
 func (s *Syncer) logger() *slog.Logger {
@@ -158,11 +168,12 @@ func (s *Syncer) Sync(ctx context.Context) (Stats, error) {
 		return Stats{}, err
 	}
 	stats := Stats{EditedAssets: len(assets)}
+	renders := make(renderDirs)
 	for _, a := range assets {
 		if err := ctx.Err(); err != nil {
 			return stats, err
 		}
-		s.syncOne(ctx, a, &stats)
+		s.syncOne(ctx, a, renders, &stats)
 	}
 	if err := ctx.Err(); err != nil {
 		return stats, err
@@ -188,7 +199,7 @@ func (s *Syncer) Sync(ctx context.Context) (Stats, error) {
 }
 
 // syncOne puts asset a into exactly one Stats bucket.
-func (s *Syncer) syncOne(ctx context.Context, a EditedAsset, stats *Stats) {
+func (s *Syncer) syncOne(ctx context.Context, a EditedAsset, renders renderDirs, stats *Stats) {
 	log := s.logger().With("assetUuid", a.UUID)
 	lib := s.Library.Path()
 
@@ -235,7 +246,7 @@ func (s *Syncer) syncOne(ctx context.Context, a EditedAsset, stats *Stats) {
 		return
 	}
 	renderDir := filepath.Join(lib, "resources", "renders", a.Directory)
-	matches, err := findRenders(renderDir, a.UUID)
+	matches, err := renders.find(renderDir, a.UUID)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			stats.RenderMissing++
@@ -259,11 +270,15 @@ func (s *Syncer) syncOne(ctx context.Context, a EditedAsset, stats *Stats) {
 		return
 	}
 	renderPath := matches[0]
-	if a.RenderLength > 0 {
-		if fi, err := os.Stat(renderPath); err == nil && fi.Size() != a.RenderLength {
-			log.Warn("applephotos-sync: render file size differs from its resource row's ZDATALENGTH",
-				"renderPath", renderPath, "size", fi.Size(), "dataLength", a.RenderLength)
-		}
+	// The listing may be as old as the pass, so Photos may have removed the
+	// render since.
+	if fi, err := os.Stat(renderPath); errors.Is(err, fs.ErrNotExist) {
+		stats.RenderMissing++
+		log.Info("applephotos-sync: skipping asset, render file is missing", "renderPath", renderPath)
+		return
+	} else if err == nil && a.RenderLength > 0 && fi.Size() != a.RenderLength {
+		log.Warn("applephotos-sync: render file size differs from its resource row's ZDATALENGTH",
+			"renderPath", renderPath, "size", fi.Size(), "dataLength", a.RenderLength)
 	}
 
 	// 3. Resolve the original by content. The render is hashed only if the
@@ -276,7 +291,7 @@ func (s *Syncer) syncOne(ctx context.Context, a EditedAsset, stats *Stats) {
 	}
 	if !ok {
 		stats.OriginalUnresolved++
-		log.Info("applephotos-sync: skipping asset, branchDAM has no node with the original's content", "originalPath", originalPath)
+		log.Info("applephotos-sync: skipping asset, branchDAM has no live node with the original's content", "originalPath", originalPath)
 		return
 	}
 
@@ -289,7 +304,7 @@ func (s *Syncer) syncOne(ctx context.Context, a EditedAsset, stats *Stats) {
 	}
 	if !ok {
 		stats.RenderUnresolved++
-		log.Info("applephotos-sync: skipping asset, branchDAM has no node with the render's content", "renderPath", renderPath)
+		log.Info("applephotos-sync: skipping asset, branchDAM has no live node with the render's content", "renderPath", renderPath)
 		return
 	}
 
@@ -357,10 +372,11 @@ func (s *Syncer) syncOne(ctx context.Context, a EditedAsset, stats *Stats) {
 }
 
 // resolve hashes path with BLAKE3 and asks branchDAM for a node with that
-// content. Only Found with a non-empty NodeUUID resolves; PossibleMatch
-// alone never does.
+// content. Only Found with a non-empty NodeUUID in a live lifecycle state
+// resolves; PossibleMatch alone never does. The server is asked on every
+// pass, even for a cached digest, because a node's state can change.
 func (s *Syncer) resolve(ctx context.Context, path string) (string, bool, error) {
-	hash, err := fileBLAKE3(path)
+	hash, err := s.digest(ctx, path)
 	if err != nil {
 		return "", false, err
 	}
@@ -368,38 +384,95 @@ func (s *Syncer) resolve(ctx context.Context, path string) (string, bool, error)
 	if err != nil {
 		return "", false, fmt.Errorf("check-content for %s: %w", path, err)
 	}
-	if !res.Found || res.NodeUUID == "" {
+	if !res.Found || res.NodeUUID == "" || !nodeindex.IsLiveLifecycleState(res.LifecycleState) {
 		return "", false, nil
 	}
 	return res.NodeUUID, true, nil
 }
 
-// fileBLAKE3 returns the lowercase hex BLAKE3 of the file at path, the same
-// digest internal/ingest records as fullHash.
-func fileBLAKE3(path string) (string, error) {
-	f, err := os.Open(path)
+// digest returns path's BLAKE3, from Hashes while the file keeps the size and
+// mtime it was hashed with.
+func (s *Syncer) digest(ctx context.Context, path string) (string, error) {
+	info, err := os.Stat(path)
 	if err != nil {
 		return "", err
 	}
-	defer func() { _ = f.Close() }()
-	h := blake3.New()
-	if _, err := io.Copy(h, f); err != nil {
-		return "", fmt.Errorf("read %s: %w", path, err)
+	if hash, ok := s.Hashes.Digest(path, info); ok {
+		return hash, nil
 	}
-	return hex.EncodeToString(h.Sum(nil)), nil
+	hash, info, err := fileBLAKE3(ctx, path)
+	if err != nil {
+		return "", err
+	}
+	if info != nil {
+		s.Hashes.PutDigest(path, info, hash)
+	}
+	return hash, nil
 }
 
-// findRenders returns the regular files in dir named <uuid>_1_201_a.<ext>.
-// It lists the directory rather than using filepath.Glob, which would
-// misread glob metacharacters in the library path.
-func findRenders(dir, uuid string) ([]string, error) {
-	entries, err := os.ReadDir(dir)
+// fileBLAKE3 returns the lowercase hex BLAKE3 of the file at path, the same
+// digest internal/ingest records as fullHash, and the stat of the file it
+// read. The stat is nil when the file changed during the read, so the digest
+// must not be cached. A done ctx stops the read.
+func fileBLAKE3(ctx context.Context, path string) (string, fs.FileInfo, error) {
+	f, err := openFile(path)
 	if err != nil {
-		return nil, err
+		return "", nil, err
+	}
+	defer func() { _ = f.Close() }()
+	before, err := f.Stat()
+	if err != nil {
+		return "", nil, err
+	}
+	h := blake3.New()
+	if _, err := io.Copy(h, ctxReader{ctx: ctx, r: f}); err != nil {
+		return "", nil, fmt.Errorf("read %s: %w", path, err)
+	}
+	hash := hex.EncodeToString(h.Sum(nil))
+	after, err := f.Stat()
+	if err != nil || after.Size() != before.Size() || !after.ModTime().Equal(before.ModTime()) {
+		return hash, nil, nil
+	}
+	return hash, after, nil
+}
+
+// ctxReader fails with ctx's error once ctx is done.
+type ctxReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (c ctxReader) Read(p []byte) (int, error) {
+	if err := c.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return c.r.Read(p)
+}
+
+// renderDirs holds the render directory listings of one pass, so each shard
+// directory is read once however many edited assets it holds.
+type renderDirs map[string]renderListing
+
+type renderListing struct {
+	entries []os.DirEntry
+	err     error
+}
+
+// find returns the regular files in dir named <uuid>_1_201_a.<ext>. It lists
+// the directory rather than using filepath.Glob, which would misread glob
+// metacharacters in the library path.
+func (d renderDirs) find(dir, uuid string) ([]string, error) {
+	listing, ok := d[dir]
+	if !ok {
+		listing.entries, listing.err = readDir(dir)
+		d[dir] = listing
+	}
+	if listing.err != nil {
+		return nil, listing.err
 	}
 	prefix := uuid + renderSuffix
 	var out []string
-	for _, e := range entries {
+	for _, e := range listing.entries {
 		name := e.Name()
 		if !strings.HasPrefix(name, prefix) || len(name) == len(prefix) || !e.Type().IsRegular() {
 			continue
