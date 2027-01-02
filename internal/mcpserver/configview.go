@@ -22,6 +22,10 @@ const redactedKey = "[redacted]"
 // still points at the environment.
 var wholePlaceholder = regexp.MustCompile(`^\$\{[^}]+\}$`)
 
+// urlScheme tells a URL DSN (postgres://, file:) from a keyword/value one,
+// which starts with a key and an equals sign.
+var urlScheme = regexp.MustCompile(`^\s*[a-zA-Z][a-zA-Z0-9+.-]*:`)
+
 // redactedConfig loads path the same way the agent does (defaults
 // applied) and then puts on-disk placeholders back when the whole value
 // is an unexpanded ${VAR}. A literal API key is replaced, and a database
@@ -129,16 +133,20 @@ func redactUserinfoText(dsn string) string {
 
 // redactPasswordParam replaces a password= value (query string or keyword DSN) with xxxxx. // pragma: allowlist secret
 // lib/pq allows whitespace (any unicode.IsSpace rune) on both sides of the
-// equals sign, and ends an unquoted value at one.
+// equals sign.
 // The key match is case-insensitive and does not fire inside a longer
 // identifier. The scan stays on the original string:
 // strings.ToLower is not length-preserving for some non-ASCII runes, and
 // indexes into a lowercased copy would miss the key or slice the wrong bytes.
 // A single-quoted value (lib/pq keyword DSN) is consumed through its closing
 // quote; an unterminated one consumes the rest of the DSN. In an unquoted
-// value a backslash escapes the byte after it, including a space.
+// keyword DSN value whitespace ends it and a backslash escapes the rune after
+// it, including a space. In a URL DSN only & ends it: lib/pq takes spaces and
+// backslashes in a query value literally. A # is consumed too, so a password
+// holding an unencoded one does not leave its tail behind.
 func redactPasswordParam(dsn string) string {
 	const key = "password"
+	isURL := urlScheme.MatchString(dsn)
 	var b strings.Builder
 	start := 0
 	for start < len(dsn) {
@@ -163,11 +171,11 @@ func redactPasswordParam(dsn string) string {
 		// Also swallows anything glued to a closing quote.
 		for val < len(dsn) && dsn[val] != '&' {
 			r, size := utf8.DecodeRuneInString(dsn[val:])
-			if unicode.IsSpace(r) {
+			if !isURL && unicode.IsSpace(r) {
 				break
 			}
 			val += size
-			if r == '\\' && val < len(dsn) {
+			if !isURL && r == '\\' && val < len(dsn) {
 				_, size = utf8.DecodeRuneInString(dsn[val:])
 				val += size
 			}
