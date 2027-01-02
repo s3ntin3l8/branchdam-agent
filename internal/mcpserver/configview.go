@@ -126,14 +126,16 @@ func redactUserinfoText(dsn string) string {
 }
 
 // redactPasswordParam replaces a password= value (query string or keyword DSN) with xxxxx. // pragma: allowlist secret
+// lib/pq allows whitespace on both sides of the equals sign.
 // The key match is case-insensitive and does not fire inside a longer
 // identifier. The scan stays on the original string:
 // strings.ToLower is not length-preserving for some non-ASCII runes, and
 // indexes into a lowercased copy would miss the key or slice the wrong bytes.
 // A single-quoted value (lib/pq keyword DSN) is consumed through its closing
-// quote; an unterminated one consumes the rest of the DSN.
+// quote; an unterminated one consumes the rest of the DSN. In an unquoted
+// value a backslash escapes the byte after it, including a space.
 func redactPasswordParam(dsn string) string {
-	const key = "password="
+	const key = "password"
 	var b strings.Builder
 	start := 0
 	for start < len(dsn) {
@@ -143,24 +145,37 @@ func redactPasswordParam(dsn string) string {
 			break
 		}
 		idx := start + rel
-		if idx > 0 && isKeyChar(dsn[idx-1]) {
+		eq := skipSpace(dsn, idx+len(key))
+		if (idx > 0 && isKeyChar(dsn[idx-1])) || eq >= len(dsn) || dsn[eq] != '=' {
 			b.WriteString(dsn[start : idx+len(key)])
 			start = idx + len(key)
 			continue
 		}
 		b.WriteString(dsn[start:idx])
 		b.WriteString("password=xxxxx") // pragma: allowlist secret
-		val := idx + len(key)
+		val := skipSpace(dsn, eq+1)
 		if val < len(dsn) && dsn[val] == '\'' {
 			val = quotedEnd(dsn, val)
 		}
 		// Also swallows anything glued to a closing quote.
 		for val < len(dsn) && dsn[val] != '&' && dsn[val] != ' ' {
+			if dsn[val] == '\\' {
+				val++
+			}
 			val++
 		}
-		start = val
+		start = min(val, len(dsn))
 	}
 	return b.String()
+}
+
+// skipSpace returns the index of the first byte at or after i that is not
+// ASCII whitespace, or len(s).
+func skipSpace(s string, i int) int {
+	for i < len(s) && strings.IndexByte(" \t\n\v\f\r", s[i]) >= 0 {
+		i++
+	}
+	return i
 }
 
 // quotedEnd returns the index just past the quote that closes the value
