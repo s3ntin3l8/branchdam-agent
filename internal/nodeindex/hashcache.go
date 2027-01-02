@@ -1,6 +1,7 @@
 package nodeindex
 
 import (
+	"io/fs"
 	"sync"
 	"time"
 )
@@ -72,6 +73,23 @@ func (c *HashCache) put(k contentCacheKey, e hashEntry) {
 		c.entries = make(map[string]hashEntry)
 	}
 	c.entries[k.path] = e
+}
+
+// Digest returns the digest kept for path, if info still has the size and
+// mtime the digest was stored with. A nil cache holds nothing.
+func (c *HashCache) Digest(path string, info fs.FileInfo) (string, bool) {
+	e, ok := c.get(digestKey(path, info))
+	return e.hash, ok && e.hash != ""
+}
+
+// PutDigest keeps path's digest for as long as the file matches info, which
+// must describe the content that was hashed.
+func (c *HashCache) PutDigest(path string, info fs.FileInfo, hash string) {
+	c.put(digestKey(path, info), hashEntry{hash: hash})
+}
+
+func digestKey(path string, info fs.FileInfo) contentCacheKey {
+	return contentCacheKey{path: path, size: info.Size(), mtimeUnix: info.ModTime().UnixNano()}
 }
 
 // WithHashCache makes the resolver reuse, and add to, the digests in c.

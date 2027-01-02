@@ -99,7 +99,13 @@ them. Both ends are resolved by content instead:
 1. BLAKE3 (lowercase hex) of the file, with the same `github.com/zeebo/blake3` package
    `internal/ingest` uses for `fullHash`.
 2. `GET /api/v1/agent/check-content?fullHash=<hex>` through `(*branchdam.Client).CheckContent`.
-3. Only `found` with a non-empty `nodeUuid` resolves. `possibleMatch` alone never does.
+3. Only `found` with a non-empty `nodeUuid` in a live `lifecycleState` (`ACTIVE` or `HIDDEN`, or
+   none from an older server) resolves. A `MISSING`, `ARCHIVED` or `TRASHED` node counts as
+   unresolved, and `possibleMatch` alone never resolves.
+
+A digest is kept in memory for as long as the file's size and mtime stay the same, so the tray's
+later passes read only new and changed files. The server is still asked on every pass, because a
+node's state can change. Each render directory is listed once per pass.
 
 An edge is emitted only when **both** the original and the render resolve. branchDAM's
 `applyEdgeAttached` resolves both node UUIDs, and an unknown UUID silently burns the event's retry
@@ -119,8 +125,8 @@ Every edited asset lands in exactly one bucket, checked in this order:
 | original missing or not local | not exactly one master row, the master is not local, or the `originals/` file is absent |
 | render ambiguous | more than one render row, or more than one render file |
 | render missing | no render row, the render is not local, or no `<ZUUID>_1_201_a.*` file |
-| original unresolved | branchDAM has no node with the original's BLAKE3 |
-| render unresolved | branchDAM has no node with the render's BLAKE3, or it resolves to the original's own node |
+| original unresolved | branchDAM has no live node with the original's BLAKE3 |
+| render unresolved | branchDAM has no live node with the render's BLAKE3, or it resolves to the original's own node |
 | emitted | edge posted (or, in a dry run, would have been) |
 | error | an I/O error other than "not found", a check-content failure, a validation failure, or a failed POST |
 
@@ -202,7 +208,7 @@ the agent report the same pair, which they resolve to the same two nodes by cont
 merge into one. No server change is needed.
 
 Both halves are resolved by BLAKE3 through `check-content`, exactly as in
-[Matching by content](#matching-by-content-not-by-path): only `found` with a `nodeUuid` resolves,
+[Matching by content](#matching-by-content-not-by-path): only a live `found` node resolves,
 `possibleMatch` never does, and the video is hashed only after the still resolves.
 
 ### Live Photo outcome counts
@@ -214,8 +220,8 @@ Every Live Photo lands in exactly one bucket, checked in this order:
 | still missing or not local | not exactly one still master row, it is not local, or the `originals/` still is absent |
 | video row not exactly one | zero or more than one video-half row (type 3, subtype 18, version 0) |
 | video missing or not local | the video row is not local, or `<ZUUID>_3.mov` is absent |
-| still unresolved | branchDAM has no node with the still's BLAKE3 |
-| video unresolved | branchDAM has no node with the video's BLAKE3, or it resolves to the still's own node |
+| still unresolved | branchDAM has no live node with the still's BLAKE3 |
+| video unresolved | branchDAM has no live node with the video's BLAKE3, or it resolves to the still's own node |
 | emitted | edge posted (or, in a dry run, would have been) |
 | error | an I/O error other than "not found", a check-content failure, a validation failure, or a failed POST |
 
@@ -239,9 +245,9 @@ and the server address, API key and agent ID are set: no node index is needed, b
 resolve by content, but even a dry run calls the server. Live Photo pairing is always on in the
 tray. A dry run still calls `check-content`, and only skips posting edges.
 
-Each pass hashes every edited photo and Live Photo pair, so the defaults are longer than the
-catalog readers': one pass a day (`syncIntervalMinutes: 0` → 1440) and a 30-minute timeout
-(`timeoutSecs: 0` → 1800). The library is opened per pass, so a missing Full Disk Access grant
+The first pass after a start hashes every edited photo and Live Photo pair, so the defaults are
+longer than the catalog readers': one pass a day (`syncIntervalMinutes: 0` → 1440) and a 30-minute
+timeout (`timeoutSecs: 0` → 1800). The library is opened per pass, so a missing Full Disk Access grant
 shows up as that pass's error in the tray's status. The tray persists each integration's last
 successful sync timestamp in its runtime state file (`runtime.json`), so restarting the tray,
 logging in, or self-updating does not immediately re-run a recent pass; failed, timed-out, or

@@ -137,7 +137,7 @@ func (s *Syncer) syncLivePhoto(ctx context.Context, a LivePhotoAsset, stats *Sta
 	}
 	if !ok {
 		stats.LiveStillUnresolved++
-		log.Info("applephotos-sync: skipping Live Photo, branchDAM has no node with the still's content", "stillPath", stillPath)
+		log.Info("applephotos-sync: skipping Live Photo, branchDAM has no live node with the still's content", "stillPath", stillPath)
 		return
 	}
 
@@ -150,7 +150,7 @@ func (s *Syncer) syncLivePhoto(ctx context.Context, a LivePhotoAsset, stats *Sta
 	}
 	if !ok {
 		stats.LiveVideoUnresolved++
-		log.Info("applephotos-sync: skipping Live Photo, branchDAM has no node with the video's content", "videoPath", videoPath)
+		log.Info("applephotos-sync: skipping Live Photo, branchDAM has no live node with the video's content", "videoPath", videoPath)
 		return
 	}
 	if videoUUID == stillUUID {

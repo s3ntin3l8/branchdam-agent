@@ -214,7 +214,7 @@ func (r *ContentHashResolver) lookup(key contentCacheKey, hash string) (string, 
 		return "", false, nil
 	}
 
-	ok := res.Found && res.NodeUUID != "" && isLiveLifecycleState(res.LifecycleState)
+	ok := res.Found && res.NodeUUID != "" && IsLiveLifecycleState(res.LifecycleState)
 	uuid := ""
 	if ok {
 		uuid = res.NodeUUID
@@ -297,6 +297,8 @@ func (c ctxReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-func isLiveLifecycleState(state string) bool {
+// IsLiveLifecycleState reports whether a check-content match is a live node:
+// ACTIVE or HIDDEN, or empty from a server that does not send the state.
+func IsLiveLifecycleState(state string) bool {
 	return state == "" || strings.EqualFold(state, "ACTIVE") || strings.EqualFold(state, "HIDDEN")
 }
