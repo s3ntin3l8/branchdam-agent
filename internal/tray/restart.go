@@ -17,10 +17,18 @@ func trayQuitBlocked(status UpdateStatus, trayApplying, rollingBack, gateHeld bo
 	return trayApplying || rollingBack || gateHeld || updatePhaseOwnsBinary(status.Phase)
 }
 
-// quitWaitTitle is the Quit item's title while Quit is deferred. A prune, a
-// self-update or a rollback can hold it up with no import running.
-func quitWaitTitle(ingesting bool) string {
-	if ingesting {
+// busyRelease and busyResort are the Busy() card values of the two jobs that
+// show as busy without being an import.
+const (
+	busyRelease = "release"
+	busyResort  = "re-sort"
+)
+
+// quitWaitTitle is the Quit item's title while Quit is deferred, given what
+// Runner.Busy() reports. A release, a re-sort, a prune, a self-update or a
+// rollback can hold it up with no import running.
+func quitWaitTitle(busyCard string, busy bool) string {
+	if busy && busyCard != busyRelease && busyCard != busyResort {
 		return "Quitting after this import..."
 	}
 	return "Quitting after this operation..."

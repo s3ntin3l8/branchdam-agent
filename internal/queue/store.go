@@ -928,9 +928,11 @@ type ResetCounts struct {
 	Uploads       int64
 }
 
-// ResetFailed puts every FAILED archive_copy and every FAILED rebase back
-// to PENDING with a fresh attempt counter and no backoff, so the next Drain
-// pass retries them, in one transaction. FAILED is terminal to Drain, but
+// ResetFailed puts every FAILED registration (node_created), archive_copy,
+// rebase and upload back to PENDING so the next Drain pass retries them, in
+// one transaction. A reset registration gets a new event UUID; the other
+// three steps get a fresh attempt counter and no backoff, and a reset upload
+// also drops its saved resume URL. FAILED is terminal to Drain, but
 // a "permanent" failure is only permanent until an operator fixes its
 // cause: moving aside the file that occupied the archive path or
 // restoring the local copy (archive_copy), re-pairing a device, correcting

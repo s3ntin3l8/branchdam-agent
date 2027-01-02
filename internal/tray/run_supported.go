@@ -522,8 +522,8 @@ func Run(
 			// stops it so the deferred quit can complete.
 			r.cancelResortPlan()
 			quitRequested = true
-			_, _, ingesting := r.Busy()
-			quitItem.SetTitle(quitWaitTitle(ingesting))
+			busyCard, _, busy := r.Busy()
+			quitItem.SetTitle(quitWaitTitle(busyCard, busy))
 			return true
 		}
 
