@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -15,6 +16,9 @@ import (
 
 func TestHandleActionIngest(t *testing.T) {
 	cardPath := filepath.Join(t.TempDir(), "Card..2024")
+	if err := os.Mkdir(cardPath, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	actions := &spyActions{ingestSummary: IngestSummary{CardPath: cardPath, Submitted: 3, Queued: 2, QueuedRedirected: 1, Deferred: 4, DeferredRedirected: 4}}
 	s := &StatusServer{Addr: "127.0.0.1:38080", Token: "tok", Actions: actions}
 	mux := http.NewServeMux()
@@ -67,6 +71,117 @@ func TestHandleActionIngestRejectsInvalidCardPath(t *testing.T) {
 			}
 			if actions.lastCardPath != "" {
 				t.Errorf("TriggerIngest called with %q", actions.lastCardPath)
+			}
+		})
+	}
+}
+
+func TestHandleActionIngestRejectsWatchDirAndNonDirectory(t *testing.T) {
+	watchDir := t.TempDir()
+	file := filepath.Join(t.TempDir(), "clip.mov")
+	if err := os.WriteFile(file, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tests := map[string]string{
+		"watch dir parent": watchDir,
+		"regular file":     file,
+		"missing":          filepath.Join(t.TempDir(), "gone"),
+	}
+	for name, cardPath := range tests {
+		t.Run(name, func(t *testing.T) {
+			actions := &spyActions{watchDirs: []string{watchDir}}
+			s := &StatusServer{Addr: "127.0.0.1:38080", Token: "tok", Actions: actions}
+			mux := http.NewServeMux()
+			s.registerAPIRoutes(mux)
+
+			body, _ := json.Marshal(ingestActionRequest{CardPath: cardPath})
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, newAuthedRequest(http.MethodPost, "/api/actions/ingest", body))
+
+			if rec.Code != http.StatusBadRequest {
+				t.Errorf("status = %d, want %d, body = %s", rec.Code, http.StatusBadRequest, rec.Body.String())
+			}
+			if actions.lastCardPath != "" {
+				t.Errorf("TriggerIngest called with %q", actions.lastCardPath)
+			}
+		})
+	}
+}
+
+func TestAPIRoutesRejectOversizedBody(t *testing.T) {
+	s := &StatusServer{Addr: "127.0.0.1:38080", Token: "tok", Actions: &spyActions{}, Settings: &spySettings{}}
+	mux := http.NewServeMux()
+	s.registerAPIRoutes(mux)
+	body := []byte(`{"pad":"` + strings.Repeat("a", maxAPIBodyBytes) + `"}`)
+
+	for _, path := range []string{
+		"/api/settings",
+		"/api/settings/integration-path",
+		"/api/settings/integration-rewrites",
+		"/api/settings/resolve-server",
+		"/api/settings/path-mappings",
+		"/api/settings/archive-mapping",
+		"/api/settings/tier0-location",
+		"/api/actions/ingest",
+		"/api/actions/sync",
+		"/api/actions/pause",
+		"/api/actions/pair",
+		"/api/actions/ingest-start",
+		"/api/actions/queue-retry",
+		"/api/actions/deleted-copies-answer",
+		"/api/actions/release-plan",
+		"/api/actions/release-apply",
+	} {
+		t.Run(path, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, newAuthedRequest(http.MethodPost, path, body))
+			if rec.Code != http.StatusBadRequest {
+				t.Errorf("status = %d, want %d", rec.Code, http.StatusBadRequest)
+			}
+		})
+	}
+}
+
+// A body far larger than a real settings or release request still decodes.
+func TestAPIRoutesAcceptLargeLegitimateBody(t *testing.T) {
+	s := &StatusServer{Addr: "127.0.0.1:38080", Token: "tok", Actions: &spyActions{}}
+	mux := http.NewServeMux()
+	s.registerAPIRoutes(mux)
+	ids := make([]string, 20000)
+	for i := range ids {
+		ids[i] = fmt.Sprintf("00000000-0000-0000-0000-%012d", i)
+	}
+	body, _ := json.Marshal(map[string]any{"trash": false, "rowIds": ids})
+
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, newAuthedRequest(http.MethodPost, "/api/actions/deleted-copies-answer", body))
+	if rec.Code != http.StatusOK {
+		t.Errorf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestAPIRoutesCheckOriginAgainstBoundPort(t *testing.T) {
+	tests := []struct {
+		name, addr, origin string
+		want               int
+	}{
+		{"ephemeral port", "127.0.0.1:0", "http://127.0.0.1:54321", http.StatusOK},
+		{"configured name kept", "localhost:0", "http://localhost:54321", http.StatusOK},
+		{"configured port rejected", "127.0.0.1:0", "http://127.0.0.1:0", http.StatusForbidden},
+		{"other port rejected", "127.0.0.1:0", "http://127.0.0.1:54322", http.StatusForbidden},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := &StatusServer{Addr: tt.addr, boundAddr: "127.0.0.1:54321", Token: "tok", Actions: &spyActions{}}
+			mux := http.NewServeMux()
+			s.registerAPIRoutes(mux)
+
+			req := newAuthedRequest(http.MethodPost, "/api/actions/cancel-ingest", nil)
+			req.Header.Set("Origin", tt.origin)
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, req)
+			if rec.Code != tt.want {
+				t.Errorf("status = %d, want %d", rec.Code, tt.want)
 			}
 		})
 	}

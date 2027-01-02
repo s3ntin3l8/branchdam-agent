@@ -201,7 +201,7 @@ func (s *StatusServer) loopbackOnly() bool {
 //   - Sec-Fetch-Site, when a browser sends it (Chrome/Firefox on same-site
 //     or cross-site navigations and fetches) -- "cross-site" is rejected
 //     outright regardless of Origin.
-//   - Origin, when present, must match this server's own addr exactly.
+//   - Origin, when present, must match addr (originAddr) exactly.
 //
 // A request with neither header (curl, or a native Wails frontend's HTTP
 // client, which doesn't run inside a browser's fetch sandbox) passes this
@@ -237,13 +237,30 @@ func (s *StatusServer) tokenValid(r *http.Request) bool {
 	return subtle.ConstantTimeCompare([]byte(got), []byte(s.Token)) == 1
 }
 
+// originAddr is the host:port a same-origin request names: the configured
+// host with the port the listener actually holds, which differs from the
+// configured one for ":0". The configured string serves before a bind.
+func (s *StatusServer) originAddr() string {
+	host, _, hostErr := net.SplitHostPort(s.Addr)
+	_, port, portErr := net.SplitHostPort(s.boundAddr)
+	if hostErr != nil || portErr != nil {
+		return s.Addr
+	}
+	return net.JoinHostPort(host, port)
+}
+
+// maxAPIBodyBytes caps every /api/* request body. The largest legitimate
+// ones are path and row-id lists, which stay far below it.
+const maxAPIBodyBytes = 4 << 20
+
 // withAPIAuth wraps every /api/* handler with the origin check and the
 // token check, in that order -- origin first, since it's the cheaper
 // check and rejects the browser-CSRF shape before even looking at the
-// token.
+// token. It also caps the body, so a handler's decode fails past
+// maxAPIBodyBytes.
 func (s *StatusServer) withAPIAuth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if !originAllowed(r, s.Addr) {
+		if !originAllowed(r, s.originAddr()) {
 			http.Error(w, "cross-origin request rejected", http.StatusForbidden)
 			return
 		}
@@ -251,6 +268,7 @@ func (s *StatusServer) withAPIAuth(next http.HandlerFunc) http.HandlerFunc {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
+		r.Body = http.MaxBytesReader(w, r.Body, maxAPIBodyBytes)
 		next(w, r)
 	}
 }
@@ -633,6 +651,10 @@ func (s *StatusServer) handleActionIngest(w http.ResponseWriter, r *http.Request
 	cardPath, ok := cleanIngestCardPath(req.CardPath)
 	if !ok {
 		http.Error(w, `cardPath must be absolute and cannot contain a ".." component`, http.StatusBadRequest)
+		return
+	}
+	if err := s.checkImportFolder(cardPath); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 	summary := s.Actions.TriggerIngest(context.WithoutCancel(r.Context()), cardPath)
@@ -1052,6 +1074,23 @@ func cleanIngestCardPath(cardPath string) (string, bool) {
 	return filepath.Clean(cardPath), true
 }
 
+// checkImportFolder refuses a cleaned card path that neither ingest route
+// may import. Same refusal as the tray menu's "Import from folder…"
+// (handleImportFolder): a watched cardRoots parent holds every mounted
+// disk, the NAS and the edit SSD included.
+func (s *StatusServer) checkImportFolder(cardPath string) error {
+	for _, dir := range s.Actions.WatchDirs() {
+		if samePath(dir, cardPath) {
+			return errors.New("already ingesting this path -- pick a card or folder inside it")
+		}
+	}
+	info, err := os.Stat(cardPath)
+	if err != nil || !info.IsDir() {
+		return fmt.Errorf("%s is not a folder that can be read", cardPath)
+	}
+	return nil
+}
+
 // handleActionIngestStart starts an ingest batch and returns at once
 // (202): unlike POST /api/actions/ingest (synchronous, kept for scripted
 // callers), a card ingest runs for minutes and the window must stay
@@ -1123,21 +1162,12 @@ func (s *StatusServer) handleActionIngestStart(w http.ResponseWriter, r *http.Re
 			refuse(errFolderPath)
 			return
 		}
-		// Same refusal as the tray menu's "Import from folder…"
-		// (handleImportFolder): a watched cardRoots parent holds every
-		// mounted disk, the NAS and the edit SSD included.
-		for _, dir := range s.Actions.WatchDirs() {
-			if samePath(dir, cardPath) {
-				refuse(errors.New("already ingesting this path -- pick a card or folder inside it"))
-				return
-			}
-		}
-		info, err := os.Stat(cardPath)
-		if err != nil || !info.IsDir() {
-			refuse(fmt.Errorf("%s is not a folder that can be read", cardPath))
+		if err := s.checkImportFolder(cardPath); err != nil {
+			refuse(err)
 			return
 		}
 		if !req.PickedInWindow {
+			var err error
 			if cardPath, err = s.scopedIngestPath(cardPath); err != nil {
 				refuse(err)
 				return

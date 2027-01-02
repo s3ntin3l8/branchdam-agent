@@ -425,3 +425,25 @@ func userVersion(t *testing.T, path string) int {
 	}
 	return version
 }
+
+func TestRedactPasswordParamQuoted(t *testing.T) {
+	tests := []struct{ name, dsn, want string }{
+		{"spaces", `host=h password='my secret pass' dbname=r`, `host=h password=xxxxx dbname=r`},                    // pragma: allowlist secret
+		{"backslash quote", `host=h password='a\' b c' dbname=r`, `host=h password=xxxxx dbname=r`},                  // pragma: allowlist secret
+		{"doubled quote", `host=h password='a'' b c' dbname=r`, `host=h password=xxxxx dbname=r`},                    // pragma: allowlist secret
+		{"trailing escaped backslash", `password='a b\\' dbname=r`, `password=xxxxx dbname=r`},                       // pragma: allowlist secret
+		{"empty", `password='' dbname=r`, `password=xxxxx dbname=r`},                                                 // pragma: allowlist secret
+		{"text glued to closing quote", `password='a b'cd dbname=r`, `password=xxxxx dbname=r`},                      // pragma: allowlist secret
+		{"unterminated", `host=h password='a b dbname=r`, `host=h password=xxxxx`},                                   // pragma: allowlist secret
+		{"unterminated after backslash", `host=h password='a b\`, `host=h password=xxxxx`},                           // pragma: allowlist secret
+		{"lone quote", `password='`, `password=xxxxx`},                                                               // pragma: allowlist secret
+		{"two quoted", `password='a b' sslpassword=x password='c d'`, `password=xxxxx sslpassword=x password=xxxxx`}, // pragma: allowlist secret
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := redactPasswordParam(tt.dsn); got != tt.want {
+				t.Errorf("redactPasswordParam(%q) = %q, want %q", tt.dsn, got, tt.want)
+			}
+		})
+	}
+}
