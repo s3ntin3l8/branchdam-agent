@@ -6,6 +6,8 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"gopkg.in/yaml.v3"
 
@@ -19,6 +21,10 @@ const redactedKey = "[redacted]"
 // contains one. Those stay visible so the operator can see the file
 // still points at the environment.
 var wholePlaceholder = regexp.MustCompile(`^\$\{[^}]+\}$`)
+
+// urlScheme tells a URL DSN (postgres://, file:) from a keyword/value one,
+// which starts with a key and an equals sign.
+var urlScheme = regexp.MustCompile(`^\s*[a-zA-Z][a-zA-Z0-9+.-]*:`)
 
 // redactedConfig loads path the same way the agent does (defaults
 // applied) and then puts on-disk placeholders back when the whole value
@@ -126,14 +132,21 @@ func redactUserinfoText(dsn string) string {
 }
 
 // redactPasswordParam replaces a password= value (query string or keyword DSN) with xxxxx. // pragma: allowlist secret
+// lib/pq allows whitespace (any unicode.IsSpace rune) on both sides of the
+// equals sign.
 // The key match is case-insensitive and does not fire inside a longer
 // identifier. The scan stays on the original string:
 // strings.ToLower is not length-preserving for some non-ASCII runes, and
 // indexes into a lowercased copy would miss the key or slice the wrong bytes.
 // A single-quoted value (lib/pq keyword DSN) is consumed through its closing
-// quote; an unterminated one consumes the rest of the DSN.
+// quote; an unterminated one consumes the rest of the DSN. In an unquoted
+// keyword DSN value whitespace ends it and a backslash escapes the rune after
+// it, including a space. In a URL DSN only & ends it: lib/pq takes spaces and
+// backslashes in a query value literally. A # is consumed too, so a password
+// holding an unencoded one does not leave its tail behind.
 func redactPasswordParam(dsn string) string {
-	const key = "password="
+	const key = "password"
+	isURL := urlScheme.MatchString(dsn)
 	var b strings.Builder
 	start := 0
 	for start < len(dsn) {
@@ -143,24 +156,46 @@ func redactPasswordParam(dsn string) string {
 			break
 		}
 		idx := start + rel
-		if idx > 0 && isKeyChar(dsn[idx-1]) {
+		eq := skipSpace(dsn, idx+len(key))
+		if (idx > 0 && isKeyChar(dsn[idx-1])) || eq >= len(dsn) || dsn[eq] != '=' {
 			b.WriteString(dsn[start : idx+len(key)])
 			start = idx + len(key)
 			continue
 		}
 		b.WriteString(dsn[start:idx])
 		b.WriteString("password=xxxxx") // pragma: allowlist secret
-		val := idx + len(key)
+		val := skipSpace(dsn, eq+1)
 		if val < len(dsn) && dsn[val] == '\'' {
 			val = quotedEnd(dsn, val)
 		}
 		// Also swallows anything glued to a closing quote.
-		for val < len(dsn) && dsn[val] != '&' && dsn[val] != ' ' {
-			val++
+		for val < len(dsn) && dsn[val] != '&' {
+			r, size := utf8.DecodeRuneInString(dsn[val:])
+			if !isURL && unicode.IsSpace(r) {
+				break
+			}
+			val += size
+			if !isURL && r == '\\' && val < len(dsn) {
+				_, size = utf8.DecodeRuneInString(dsn[val:])
+				val += size
+			}
 		}
 		start = val
 	}
 	return b.String()
+}
+
+// skipSpace returns the index of the first rune at or after i that is not
+// whitespace as lib/pq defines it (unicode.IsSpace), or len(s).
+func skipSpace(s string, i int) int {
+	for i < len(s) {
+		r, size := utf8.DecodeRuneInString(s[i:])
+		if !unicode.IsSpace(r) {
+			break
+		}
+		i += size
+	}
+	return i
 }
 
 // quotedEnd returns the index just past the quote that closes the value
