@@ -442,6 +442,12 @@ func TestRedactPasswordParam(t *testing.T) {
 		{"spaced equals unquoted", "host=h password \t=\n secret dbname=r", `host=h password=xxxxx dbname=r`},        // pragma: allowlist secret
 		{"escaped space", `host=h password=my\ secret dbname=r`, `host=h password=xxxxx dbname=r`},                   // pragma: allowlist secret
 		{"spaced equals escaped space", `host=h PASSWORD = my\ secret dbname=r`, `host=h password=xxxxx dbname=r`},   // pragma: allowlist secret
+		{"nbsp before equals", "host=h password\u00a0= 'my secret' dbname=r", `host=h password=xxxxx dbname=r`},      // pragma: allowlist secret
+		{"nbsp after equals", "host=h password =\u00a0'my secret' dbname=r", `host=h password=xxxxx dbname=r`},       // pragma: allowlist secret
+		{"tab ends value", "host=h password=secret\tdbname=r", "host=h password=xxxxx\tdbname=r"},                    // pragma: allowlist secret
+		{"newline ends value", "host=h password=secret\ndbname=r", "host=h password=xxxxx\ndbname=r"},                // pragma: allowlist secret
+		{"nbsp ends value", "host=h password=secret\u00a0dbname=r", "host=h password=xxxxx\u00a0dbname=r"},           // pragma: allowlist secret
+		{"escaped nbsp", "host=h password=my\\\u00a0secret dbname=r", `host=h password=xxxxx dbname=r`},              // pragma: allowlist secret
 		{"trailing backslash", `host=h password=secret\`, `host=h password=xxxxx`},                                   // pragma: allowlist secret
 		{"no equals sign", `host=password dbname=r`, `host=password dbname=r`},                                       // pragma: allowlist secret
 		{"spaced longer identifier", `sslpassword = x dbname=r`, `sslpassword = x dbname=r`},                         // pragma: allowlist secret

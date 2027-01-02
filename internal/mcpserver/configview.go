@@ -6,6 +6,8 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"gopkg.in/yaml.v3"
 
@@ -126,7 +128,8 @@ func redactUserinfoText(dsn string) string {
 }
 
 // redactPasswordParam replaces a password= value (query string or keyword DSN) with xxxxx. // pragma: allowlist secret
-// lib/pq allows whitespace on both sides of the equals sign.
+// lib/pq allows whitespace (any unicode.IsSpace rune) on both sides of the
+// equals sign, and ends an unquoted value at one.
 // The key match is case-insensitive and does not fire inside a longer
 // identifier. The scan stays on the original string:
 // strings.ToLower is not length-preserving for some non-ASCII runes, and
@@ -158,22 +161,31 @@ func redactPasswordParam(dsn string) string {
 			val = quotedEnd(dsn, val)
 		}
 		// Also swallows anything glued to a closing quote.
-		for val < len(dsn) && dsn[val] != '&' && dsn[val] != ' ' {
-			if dsn[val] == '\\' {
-				val++
+		for val < len(dsn) && dsn[val] != '&' {
+			r, size := utf8.DecodeRuneInString(dsn[val:])
+			if unicode.IsSpace(r) {
+				break
 			}
-			val++
+			val += size
+			if r == '\\' && val < len(dsn) {
+				_, size = utf8.DecodeRuneInString(dsn[val:])
+				val += size
+			}
 		}
-		start = min(val, len(dsn))
+		start = val
 	}
 	return b.String()
 }
 
-// skipSpace returns the index of the first byte at or after i that is not
-// ASCII whitespace, or len(s).
+// skipSpace returns the index of the first rune at or after i that is not
+// whitespace as lib/pq defines it (unicode.IsSpace), or len(s).
 func skipSpace(s string, i int) int {
-	for i < len(s) && strings.IndexByte(" \t\n\v\f\r", s[i]) >= 0 {
-		i++
+	for i < len(s) {
+		r, size := utf8.DecodeRuneInString(s[i:])
+		if !unicode.IsSpace(r) {
+			break
+		}
+		i += size
 	}
 	return i
 }
