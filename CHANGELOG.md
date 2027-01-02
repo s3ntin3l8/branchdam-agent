@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.32.2](https://github.com/s3ntin3l8/branchdam-agent/compare/v1.32.1...v1.32.2) (2027-01-02)
+
+
+### Bug Fixes
+
+* **applephotos:** resolve only live nodes and reuse file hashes between passes ([32a3de0](https://github.com/s3ntin3l8/branchdam-agent/commit/32a3de054b653d299863cf765a3f6452bc5de7e0))
+* **mcp:** redact single-quoted PostgreSQL DSN passwords and harden loopback statusapi ([96030ca](https://github.com/s3ntin3l8/branchdam-agent/commit/96030ca26bba55e3a48c62d6cbd010c6a42a8040))
+* **mcp:** redact spaced and backslash-escaped DSN password values ([82bbc8f](https://github.com/s3ntin3l8/branchdam-agent/commit/82bbc8f8abe8475817741b4f2c07c8f95d0f11aa))
+
 ## [1.32.1](https://github.com/s3ntin3l8/branchdam-agent/compare/v1.32.0...v1.32.1) (2026-12-27)
 
 
